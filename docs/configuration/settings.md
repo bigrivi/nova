@@ -149,7 +149,7 @@ cd frontend && npm run dev -- --host
 
 ## Config File Shape
 
-`~/.nova/config.json` is the only file `Settings.load_config` reads. The loader understands eleven top-level keys:
+`~/.nova/config.json` is the only file `Settings.load_config` reads. The loader understands twelve top-level keys:
 
 ```json
 {
@@ -162,6 +162,7 @@ cd frontend && npm run dev -- --host
   "web_search": {},
   "learning": {},
   "approval_review": {},
+  "code_mode": {"enabled": false},
   "terminal": {},
   "server": {
     "host": "127.0.0.1",
@@ -172,19 +173,20 @@ cd frontend && npm run dev -- --host
 ```
 
 * `providers`: object mapping alias to provider config. Missing, `null`, or absent defaults to `{}`. Each entry must be an object with a `type` string. Optional fields: `name` (defaults to the alias), `options` (object, defaults to `{}`), `models` (object, defaults to `{}`). Model values that are not objects are normalized to `{"name": value}`.
-* `mcp_servers`: object mapping name to server config. Non-object values are ignored and replaced with `{}`. See `docs/advanced/mcp.md` for the stdio and HTTP shapes.
+* `mcp_servers`: object mapping name to server config. Non-object values are ignored and replaced with `{}`. See `docs/advanced/mcp.md` for the stdio and HTTP shapes. Each server accepts an optional `codemode` boolean (default `true`): with `code_mode.enabled` on, its tools ride Code Mode instead of direct calls; `codemode: false` keeps them direct. With the master switch off, every server stays direct even when opted in.
 * `mcp_prefix_tool_names`: whether an MCP tool is exposed as `mcp__<server>__<tool>`. Default `true`; a non-boolean value falls back to the default. See [Tool names](../advanced/mcp.md#tool-names).
 * `mcp_non_prefixed_servers`: array of server names exempt from the prefix, while the prefix still applies to the rest. A non-array value is ignored.
 * `compaction`: object with tuning keys. See `docs/advanced/compaction.md` for the real keys and defaults.
 * `transcription`: object configuring voice-to-text. See [Voice to Text](#voice-to-text) below.
 * `approval_review`: object configuring the model second opinion on flagged actions (off by default). See [Tool permissions](../tools/shell.md#model-review).
+* `code_mode`: object with `enabled` (default `false`). When `true` and the `nova[codemode]` runtime is installed, the `code_mode` tool is registered; otherwise it stays unregistered. With the switch on, MCP servers follow it by default: their tools enter the Code Mode guest catalog with no explicit permission rule (a deny still excludes them), unless the server sets `codemode: false`.
 * `web_search`: object configuring search backends and optional keys. See [Web Tools](../tools/web.md).
 * `learning`: object configuring the closed learning loop (off by default except session search). Keys: `enabled`, `nudge_interval_turns` (default 5), `skill_extraction_min_tool_calls` (default 4), `user_model_enabled` (default false), `session_search_enabled` (default true). See [Memory](../memory/index.md).
 * `server`: object with `host` (default `127.0.0.1`), `port` (default `51789`, must be 1-65535), `log_level` (default `INFO`), and optional `auth_user` / `auth_password` for LAN auth (see above). A non-object `server` or an invalid port raises `ValueError` at startup. `port` also accepts a numeric string, and `0` is refused: every client asks for this one fixed port, so a backend that cannot bind backs off to the one that holds it. `nova serve --port` overrides it for one run.
 * `terminal`: where `shell` commands run. `backend` is `local` (default), `ssh`, or `docker`; the matching `ssh_host` / `ssh_user` / `ssh_port` / `ssh_key` and `docker_image` / `docker_container` / `docker_workdir` fields are only consulted when that backend is selected.
 * `gateway`: not read by `Settings.load_config`; the messaging gateway reads it from the same file (`nova/gateway/config.py`), keyed under `platforms`, plus `nova_url` and `allowed_senders`. See [Messaging Gateway](../advanced/messaging-gateway.md).
 
-The loader understands these eleven keys; an unknown key is ignored.
+The loader understands these twelve keys; an unknown key is ignored.
 
 ## Voice to Text { #voice-to-text }
 

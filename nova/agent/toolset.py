@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from novakit.tools.registry import ToolRegistry
+from novakit.tools.registry import Tool, ToolRegistry
 
 from nova.mcp.manager import MCPManager
 from nova.tools.approval import ApprovalManager
@@ -59,6 +59,7 @@ class ToolsetBuilder:
         permission_mode: str = "ask",
         shell_read_only: bool = False,
         learning_loop: LearningLoop | None = None,
+        code_mode_enabled: bool = False,
     ) -> None:
         self._registry = registry
         self._skill_service = skill_service
@@ -78,6 +79,8 @@ class ToolsetBuilder:
         self.memory_tools: MemoryTools | None = None
         self.learning_tools: LearningTools | None = None
         self._learning_loop = learning_loop
+        # Code Mode is opt-in: config must enable it and the runtime present.
+        self._code_mode_enabled = code_mode_enabled
 
     def _allows(self, tool_name: str) -> bool:
         return self._allowed_tools is None or tool_name in self._allowed_tools
@@ -92,6 +95,43 @@ class ToolsetBuilder:
             await self._register_mcp_tools()
         self._register_behaviors()
         self._register_tool_policies()
+        self._register_code_mode()
+
+    def _apply_tool_policy(self, name: str, tool: Tool, policy: ToolPolicy) -> None:
+        """Bind the policy behaviour to one tool; deny unregisters it."""
+        from nova.tools.behavior import PolicyToolBehavior
+
+        if name == "shell" or not self._allows(name):
+            return
+        if policy.effect_for(name) == "deny":
+            self._registry.unregister(name)
+            return
+        # Wraps whatever behaviour the tool already had. Binding a bare
+        # PolicyToolBehavior instead would discard ``read_image``'s image
+        # extraction and ``ask_user``'s question numbering, because both live
+        # in the behaviour this pass runs after ``_register_behaviors``.
+        inner = (
+            self._registry.behavior_for(name)
+            if self._registry.has_behavior(name)
+            else None
+        )
+        self._registry.set_behavior(
+            name,
+            PolicyToolBehavior(
+                name,
+                policy,
+                self._approval,
+                self._reviewer,
+                inner,
+                tool.description,
+                permission_mode=self._permission_mode,
+                is_sub_agent=self._is_sub_agent,
+                # Read off the registration rather than assumed: an MCP tool
+                # keeps its own behaviour entirely, which is not the same as a
+                # built-in that happens to be read-only.
+                from_mcp=tool.from_mcp,
+            ),
+        )
 
     def _register_tool_policies(self) -> None:
         """Give every registered tool the policy behaviour, except the shell.
@@ -102,43 +142,57 @@ class ToolsetBuilder:
         reach the model's schema and cannot be asked for at all -- Claude Code's
         documented behaviour for a bare deny.
         """
-        from nova.tools.behavior import PolicyToolBehavior
         from nova.tools.tool_policy import ToolPolicy
 
         policy = self._tool_policy if self._tool_policy is not None else ToolPolicy()
         for tool in list(self._registry.list_tools()):
-            name = tool.name
-            if name == "shell" or not self._allows(name):
-                continue
-            if policy.effect_for(name) == "deny":
-                self._registry.unregister(name)
-                continue
-            # Wraps whatever behaviour the tool already had. Binding a bare
-            # PolicyToolBehavior instead would discard ``read_image``'s image
-            # extraction and ``ask_user``'s question numbering, because both live
-            # in the behaviour this pass runs after ``_register_behaviors``.
-            inner = (
-                self._registry.behavior_for(name)
-                if self._registry.has_behavior(name)
-                else None
-            )
-            self._registry.set_behavior(
-                name,
-                PolicyToolBehavior(
-                    name,
-                    policy,
-                    self._approval,
-                    self._reviewer,
-                    inner,
-                    tool.description,
-                    permission_mode=self._permission_mode,
-                    is_sub_agent=self._is_sub_agent,
-                    # Read off the registration rather than assumed: an MCP tool
-                    # keeps its own behaviour entirely, which is not the same as a
-                    # built-in that happens to be read-only.
-                    from_mcp=tool.from_mcp,
-                ),
-            )
+            self._apply_tool_policy(tool.name, tool, policy)
+
+    def _register_code_mode(self) -> None:
+        """Register Code Mode after policy denies, so its catalog cannot see them.
+
+        The guest's inline catalog snapshots the registry at ``CodeModeService``
+        construction; a tool denied above is already unregistered by then, so it
+        never appears in the schema the model is offered. Primary agents only:
+        sub-agents run scoped throwaway tasks, and a read-only posture never
+        allows ``code_mode`` in the first place.
+        """
+        if self._is_sub_agent or not self._allows("code_mode"):
+            return
+        if not self._code_mode_enabled:
+            return
+        from nova.code_mode import is_available
+        from nova.code_mode.service import CodeModeService, code_mode_tool_names
+        from nova.tools.tool_policy import ToolPolicy
+
+        if not is_available():
+            return
+        policy = self._tool_policy if self._tool_policy is not None else ToolPolicy()
+        service = CodeModeService(
+            self._registry, code_mode_tool_names(self._registry, policy)
+        )
+        self._registry.register_direct(
+            name="code_mode",
+            description=service.description,
+            func=service.execute,
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "code": {"type": "string"},
+                    "description": {"type": "string"},
+                    "timeout_seconds": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 120,
+                        "default": 30,
+                    },
+                },
+                "required": ["code"],
+            },
+        )
+        tool = self._registry.get("code_mode")
+        if tool is not None:
+            self._apply_tool_policy("code_mode", tool, policy)
 
     def _register_memory_tools(self) -> None:
         """Register memory tools bound to this agent's key.

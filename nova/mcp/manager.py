@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from novakit.llm import ToolResult
 from novakit.tools.registry import ToolRegistry
@@ -16,10 +17,48 @@ from nova.settings import get_settings
 log = logging.getLogger(__name__)
 
 
+def effective_mcp_codemode(
+    server_config: Mapping[str, Any] | None, code_mode_enabled: bool
+) -> bool:
+    """Whether one MCP server's tools ride Code Mode instead of direct calls.
+
+    The master switch wins: with Code Mode off everything stays direct, even a
+    server that opts in. With it on, a server rides along by default and only
+    an explicit ``codemode: false`` stays direct; any other value (missing,
+    ``true``, or garbage) follows the default.
+    """
+    if not code_mode_enabled:
+        return False
+    if not isinstance(server_config, Mapping):
+        return True
+    return server_config.get("codemode", True) is not False
+
+
+def _register_mcp_tool(
+    registry: ToolRegistry,
+    *,
+    name: str,
+    description: str,
+    func: Callable[..., Awaitable[ToolResult]],
+    params_schema: dict,
+    codemode: bool,
+) -> None:
+    """Register one MCP tool, carrying its Code Mode flag."""
+    registry.register_direct(
+        name=name,
+        description=description,
+        func=func,
+        params_schema=params_schema,
+        from_mcp=True,
+        codemode=codemode,
+    )
+
+
 async def init_mcp_servers(
     server_configs: dict[str, dict], registry: ToolRegistry
 ) -> list[McpClient]:
     clients: list[McpClient] = []
+    code_mode_enabled = get_settings().code_mode.enabled
     for server_name, config in server_configs.items():
         try:
             transport = create_transport(config)
@@ -34,12 +73,13 @@ async def init_mcp_servers(
                 tool_func = _build_wrapper(name, client)
                 if name in registry.tools:
                     log.warning("MCP tool '%s' overrides existing tool", name)
-                registry.register_direct(
+                _register_mcp_tool(
+                    registry,
                     name=name,
                     description=desc,
                     func=tool_func,
                     params_schema=schema,
-                    from_mcp=True,
+                    codemode=effective_mcp_codemode(config, code_mode_enabled),
                 )
             clients.append(client)
             log.info("Registered %d MCP tool(s) from '%s'", len(tools), server_name)
@@ -272,24 +312,35 @@ class MCPManager:
         A server's tool is registered as ``mcp__<server>__<tool>``, never under
         the bare name it chose, so it cannot displace a built-in and two servers
         cannot collide. The wrapper still calls the tool by its original name --
-        the namespace is for the model's benefit, not the protocol's.
+        the namespace is for the model's benefit, not the protocol's. Each tool
+        carries its server's Code Mode flag, so the guest catalog knows which
+        ones ride ``code_mode`` and which stay direct.
         """
         if not self._initialized:
             return
+        settings = get_settings()
+        code_mode_enabled = settings.code_mode.enabled
+        server_configs = settings.mcp_servers
         for client in self._mcp_clients:
             entry = self._plan.get(client.name)
             if entry is None:
                 continue
+            raw_config = server_configs.get(client.name)
+            config: Mapping[str, Any] | None = (
+                raw_config if isinstance(raw_config, dict) else None
+            )
+            codemode = effective_mcp_codemode(config, code_mode_enabled)
             defs = {str(d.get("name") or "").strip(): d for d in client._tools}
             for raw, registry_name in entry.tools:
-                registry.register_direct(
+                _register_mcp_tool(
+                    registry,
                     name=registry_name,
                     description=str(defs[raw].get("description") or ""),
                     # The wrapper calls the tool by the name the *server* knows
                     # it as; the namespace only exists for the model.
                     func=_build_wrapper(raw, client),
                     params_schema=defs[raw].get("inputSchema", {}),
-                    from_mcp=True,
+                    codemode=codemode,
                 )
 
     def load_report(self) -> list[LoadedTool]:

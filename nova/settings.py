@@ -162,6 +162,17 @@ class ApprovalReviewSettings:
 
 
 @dataclass(frozen=True)
+class CodeModeSettings:
+    """Code Mode execution, overridable via config.json ``code_mode`` block.
+
+    Off by default. Enabling it still requires the ``nova[codemode]``
+    runtime; without it the tool stays unregistered.
+    """
+
+    enabled: bool = False
+
+
+@dataclass(frozen=True)
 class LearningSettings:
     """Closed learning loop configuration, overridable via config.json ``learning`` block.
 
@@ -273,6 +284,7 @@ def _resolve_openai_base_url() -> str:
 def _build_default_config_payload() -> dict[str, Any]:
     return {
         "providers": {},
+        "code_mode": {"enabled": False},
         "server": {
             "host": "127.0.0.1",
             "port": DEFAULT_SERVER_PORT,
@@ -651,6 +663,17 @@ def _parse_approval_review_config(raw: object) -> ApprovalReviewSettings:
     )
 
 
+def _parse_code_mode_config(raw: object) -> CodeModeSettings:
+    if raw is None:
+        return CodeModeSettings()
+    if not isinstance(raw, dict):
+        raise ValueError("Invalid Nova config: 'code_mode' must be an object")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("Invalid Nova config: 'code_mode.enabled' must be a boolean")
+    return CodeModeSettings(enabled=enabled)
+
+
 def _parse_learning_config(raw: object) -> LearningSettings:
     if raw is None:
         return LearningSettings()
@@ -848,6 +871,9 @@ class Settings:
     # Closed learning loop. Off unless configured.
     learning: LearningSettings = field(default_factory=LearningSettings)
 
+    # Code Mode execution. Off unless explicitly enabled.
+    code_mode: CodeModeSettings = field(default_factory=CodeModeSettings)
+
     # Shell execution backend (local / ssh / docker).
     terminal: TerminalSettings = field(default_factory=TerminalSettings)
 
@@ -899,6 +925,7 @@ class Settings:
         approval_review = _parse_approval_review_config(
             config_payload.get("approval_review")
         )
+        code_mode = _parse_code_mode_config(config_payload.get("code_mode"))
         learning = _parse_learning_config(config_payload.get("learning"))
         terminal = _parse_terminal_config(config_payload.get("terminal"))
         compaction = _parse_compaction_config(config_payload.get("compaction"))
@@ -942,6 +969,7 @@ class Settings:
             tts=tts,
             web_search=web_search,
             approval_review=approval_review,
+            code_mode=code_mode,
             learning=learning,
             terminal=terminal,
             auth_user=auth_user,

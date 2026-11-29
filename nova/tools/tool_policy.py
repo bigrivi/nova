@@ -326,6 +326,22 @@ class ToolPolicy:
             return best_effect
         return self._rules.get("*", "allow")
 
+    def has_rule_for(self, tool: str) -> bool:
+        """Whether any explicit rule names *tool* (effect not consulted).
+
+        Mirrors :meth:`effect_for` matching -- exact name, then any trailing-
+        ``*`` namespace prefix, then the bare ``*`` fallback -- but answers only
+        whether a rule hits. An empty policy has no rule for anything.
+        """
+        if tool in self._rules:
+            return True
+        for pattern in self._rules:
+            if pattern == "*" or not pattern.endswith("*"):
+                continue
+            if tool.startswith(pattern[:-1]):
+                return True
+        return "*" in self._rules
+
     def effect_for_call(
         self,
         tool: str,

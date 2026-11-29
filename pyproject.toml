@@ -58,6 +58,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+codemode = [
+    "quickjs-rs==0.3.0",
+]
 gateway = [
     # SILK decoding for QQ voice: no transcription provider reads SILK, and
     # ffmpeg has no silk decoder either, so the payload is decoded here.

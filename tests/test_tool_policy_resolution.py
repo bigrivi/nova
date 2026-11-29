@@ -142,3 +142,53 @@ def test_a_policy_reports_whether_it_has_anything_to_apply() -> None:
     assert not ToolPolicy({})
     assert ToolPolicy({"read": "allow"})
     assert ToolPolicy({"*": "ask"})
+
+
+# ── has_rule_for: is there an explicit rule, regardless of effect ──────
+
+
+def test_an_empty_policy_has_no_rule_for_anything() -> None:
+    assert ToolPolicy().has_rule_for("mcp__github__star") is False
+    assert ToolPolicy({}).has_rule_for("read") is False
+
+
+def test_an_exact_rule_counts_even_when_it_allows() -> None:
+    policy = ToolPolicy({"mcp__github__star": "allow"})
+
+    assert policy.has_rule_for("mcp__github__star") is True
+    assert policy.has_rule_for("mcp__github__push") is False
+
+
+def test_a_namespace_rule_counts_for_its_tools_only() -> None:
+    policy = ToolPolicy({"mcp__github__*": "deny"})
+
+    assert policy.has_rule_for("mcp__github__star") is True
+    assert policy.has_rule_for("mcp__slack__send") is False
+
+
+def test_a_bare_name_is_not_a_namespace() -> None:
+    policy = ToolPolicy({"read": "deny"})
+
+    assert policy.has_rule_for("read") is True
+    assert policy.has_rule_for("read_file") is False
+
+
+def test_the_star_fallback_counts_for_everything() -> None:
+    policy = ToolPolicy({"*": "ask"})
+
+    assert policy.has_rule_for("read") is True
+    assert policy.has_rule_for("mcp__anything__deep") is True
+
+
+def test_overlapping_rules_still_count() -> None:
+    """Bool, not longest: either hit is an explicit rule."""
+    policy = ToolPolicy({"mcp__g": "allow", "mcp__github__*": "deny"})
+
+    assert policy.has_rule_for("mcp__github__star") is True
+    assert policy.has_rule_for("unrelated") is False
+
+
+def test_an_unrecognised_effect_is_no_rule() -> None:
+    policy = ToolPolicy({"web_fetch": "sometimes"})
+
+    assert policy.has_rule_for("web_fetch") is False

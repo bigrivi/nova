@@ -181,7 +181,7 @@ cd frontend && npm run dev -- --host
 
 ## 配置文件结构
 
-`~/.nova/config.json` 是 `Settings.load_config` 读取的唯一文件。加载器恰好认识七个顶层键：
+`~/.nova/config.json` 是 `Settings.load_config` 读取的唯一文件。加载器恰好认识十二个顶层键：
 
 ```json
 {
@@ -194,6 +194,7 @@ cd frontend && npm run dev -- --host
   "web_search": {},
   "learning": {},
   "approval_review": {},
+  "code_mode": {"enabled": false},
   "terminal": {},
   "server": {"host": "127.0.0.1", "port": 51789, "log_level": "INFO"}
 }
@@ -204,7 +205,9 @@ cd frontend && npm run dev -- --host
   默认 `{}`）、`models`（对象，默认 `{}`）。不是对象的模型值会被规范化成
   `{"name": value}`。
 * `mcp_servers`：名字到服务配置的对象。非对象的值会被忽略并替换成 `{}`。stdio 和 HTTP
-  的形态见 `docs/advanced/mcp.md`。
+  的形态见 `docs/advanced/mcp.md`。每个服务可带可选的 `codemode` 布尔值（默认 `true`）：
+  `code_mode.enabled` 为开时，其工具走 Code Mode 而非直接调用；`codemode: false`
+  则保持直接调用。总开关关闭时，所有服务都保持直接调用，即使显式 opt-in。
 * `mcp_prefix_tool_names`：MCP 工具是否以 `mcp__<服务名>__<工具名>` 暴露。默认 `true`；
   非布尔值退回默认值。见[工具命名](../advanced/mcp.md#tool-names)。
 * `mcp_non_prefixed_servers`：豁免前缀的服务名数组，其余服务仍加前缀。非数组的值被忽略。
@@ -212,6 +215,10 @@ cd frontend && npm run dev -- --host
 * `transcription`：配置语音转文字的对象。见下面[语音转文字](#voice-to-text)。
 * `approval_review`：配置对被标记动作的模型二次意见（默认关闭）。见
   [工具权限](../tools/shell.md#model-review)。
+* `code_mode`：带 `enabled`（默认 `false`）的对象。为 `true` 且安装了 `nova[codemode]`
+  运行时才会注册 `code_mode` 工具，否则保持未注册。开关打开后，MCP 服务默认跟随：
+  其工具无需显式权限规则即可进入 Code Mode 访客目录（deny 仍会排除），除非该服务
+  设置了 `codemode: false`。
 * `web_search`：配置搜索后端和可选 key。见 [Web 工具](../tools/web.md)。
 * `learning`：配置闭合学习循环（默认除会话搜索外关闭）。键：`enabled`、
   `nudge_interval_turns`（默认 5）、`skill_extraction_min_tool_calls`（默认 4）、
@@ -229,7 +236,7 @@ cd frontend && npm run dev -- --host
   （`nova/gateway/config.py`），键为 `platforms`，另加 `nova_url` 与 `allowed_senders`。
   见[消息网关](../advanced/messaging-gateway.md)。
 
-加载器识别这十一个顶层键；未知的键会被忽略。
+加载器识别这十二个顶层键；未知的键会被忽略。
 
 ## 语音转文字 { #voice-to-text }
 

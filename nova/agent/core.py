@@ -249,6 +249,7 @@ class Agent(CoreAgent):
 
     async def register_all_tools(self) -> None:
         """Build the configured builtin, skill, MCP and policy toolset."""
+        from nova.settings import get_settings
         from nova.tools.approval_review import build_reviewer
         from nova.tools.permissions import ensure_permissions_file, permissions_path
         from nova.tools.tool_policy import load_tool_policy
@@ -273,6 +274,7 @@ class Agent(CoreAgent):
             permission_mode=self.config.permission_mode,
             shell_read_only=self.config.shell_read_only,
             learning_loop=self.learning_loop,
+            code_mode_enabled=get_settings().code_mode.enabled,
         )
         await builder.build()
         self._skill_tools = builder.skill_tools

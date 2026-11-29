@@ -377,6 +377,8 @@ def registry_cache_key(
     posture_marker: str,
     permission_mode: str,
     learning_enabled: bool = False,
+    code_mode_enabled: bool = False,
+    mcp_codemode_marker: str = "",
 ) -> str:
     """The identity of a cached tool registry.
 
@@ -391,11 +393,42 @@ def registry_cache_key(
     ``session_search`` to the registry, and a registry cached while it was off
     would keep that tool missing for the life of the process -- including after
     a config reload turns the loop on.
+
+    Code Mode is in the key for the same reason again: ``code_mode_enabled``
+    means the config enables it *and* the QuickJS runtime is installed, so a
+    registry cached on one side of either change would keep answering for
+    the other.
+
+    The MCP codemode marker is in the key for the same reason a third time: a
+    server whose ``codemode`` flag flips moves its tools between direct calls
+    and the Code Mode guest, so a registry cached before the flip would keep
+    answering the old way.
     """
     return (
         f"{agent_key}:{model}:{is_sub_agent}:{posture_marker}:"
-        f"{permission_mode}:{int(learning_enabled)}"
+        f"{permission_mode}:{int(learning_enabled)}:{int(code_mode_enabled)}:"
+        f"{mcp_codemode_marker}"
     )
+
+
+def build_mcp_codemode_marker(settings: Settings) -> str:
+    """A stable ``server=0/1`` summary of each MCP server's Code Mode flag.
+
+    Sorted by server name so config key order never changes the key, and
+    explicit about the effective flag (master switch folded in) so flipping
+    either the switch or one server's ``codemode`` invalidates the cache.
+    """
+    from nova.mcp.manager import effective_mcp_codemode
+
+    enabled = settings.code_mode.enabled
+    parts = []
+    for name in sorted(settings.mcp_servers):
+        config = settings.mcp_servers[name]
+        flag = effective_mcp_codemode(
+            config if isinstance(config, dict) else {}, enabled
+        )
+        parts.append(f"{name}={int(flag)}")
+    return ",".join(parts)
 
 
 async def build_agent(
@@ -558,6 +591,8 @@ async def build_agent(
         if allowed_tools is None and not shell_read_only
         else f"{int(shell_read_only)}:" + ",".join(sorted(allowed_tools or ()))
     )
+    from nova.code_mode import is_available as is_code_mode_available
+
     reg_key = registry_cache_key(
         agent_key,
         resolved_model,
@@ -565,6 +600,8 @@ async def build_agent(
         posture_marker,
         permission_mode,
         learning_enabled=bool(agent.learning_loop),
+        code_mode_enabled=settings.code_mode.enabled and is_code_mode_available(),
+        mcp_codemode_marker=build_mcp_codemode_marker(settings),
     )
     cached_registry = _registry_cache.get(reg_key)
     if cached_registry is not None:
