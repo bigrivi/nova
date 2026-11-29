@@ -63,6 +63,35 @@ streamable HTTP，并且不协商会话。
 `env` 的值和 `headers` **永远不会由接口返回**，只返回名字。重新填写会覆盖；
 留空表示保留原值；删掉整行表示移除。
 
+整个值恰好是 `{env:NAME}` 时，会在连接服务时从该环境变量读取；恰好是
+`{file:path}` 时，会从该文件按 UTF-8 读取。相对 `file` 路径以 `NOVA_HOME`
+（即 `config.json` 所在目录）为基准；`~` 和绝对路径同样可用。变量未设置或
+文件不存在时解析为空串。因为只有整个值才会被展开，`Bearer` 前缀要放在变量
+或文件内容里：
+
+```json
+{
+  "mcp_servers": {
+    "my-server": {
+      "url": "http://localhost:3000/mcp",
+      "headers": {
+        "Authorization": "{env:MY_SERVER_TOKEN}"
+      }
+    },
+    "local-agent": {
+      "command": "my-agent",
+      "env": {
+        "API_KEY": "{file:secrets/api_key.txt}"
+      }
+    }
+  }
+}
+```
+
+```bash
+export MY_SERVER_TOKEN="Bearer abc123"
+```
+
 ## 工具命名 {#tool-names}
 
 服务的工具注册为 `mcp__<服务名>__<工具名>`，**绝不会用服务自己给的那个裸名字**。

@@ -68,6 +68,36 @@ session.
 Re-entering a value replaces it; leaving it blank keeps the stored one; removing
 the row deletes it.
 
+A value that is exactly `{env:NAME}` is read from that environment variable when
+the server connects; a value that is exactly `{file:path}` is read (UTF-8) from
+that file. A relative `file` path resolves under `NOVA_HOME` (where
+`config.json` lives); `~` and absolute paths work as well. A missing variable or
+file resolves to an empty string. Because only whole values expand, the
+`Bearer` prefix belongs inside the variable or file content:
+
+```json
+{
+  "mcp_servers": {
+    "my-server": {
+      "url": "http://localhost:3000/mcp",
+      "headers": {
+        "Authorization": "{env:MY_SERVER_TOKEN}"
+      }
+    },
+    "local-agent": {
+      "command": "my-agent",
+      "env": {
+        "API_KEY": "{file:secrets/api_key.txt}"
+      }
+    }
+  }
+}
+```
+
+```bash
+export MY_SERVER_TOKEN="Bearer abc123"
+```
+
 ## Tool names
 
 A server's tools are registered as `mcp__<server>__<tool>`, never under the bare
