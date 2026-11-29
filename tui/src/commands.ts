@@ -44,6 +44,13 @@ export const COMMANDS: CommandSpec[] = [
         aliases: ["ls"],
     },
     {
+        id: "rename",
+        label: "Rename",
+        description: "Rename the current session",
+        usage: "/rename <name>",
+        aliases: [],
+    },
+    {
         id: "clear",
         label: "Clear",
         description: "Clear the screen",

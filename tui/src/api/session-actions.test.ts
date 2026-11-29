@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { compactSession, forkSession } from "./session-actions.ts";
+import {
+    compactSession,
+    forkSession,
+    renameSession,
+} from "./session-actions.ts";
 
 type Call = { url: string; init?: RequestInit };
 
@@ -66,5 +70,30 @@ describe("forkSession", () => {
         await forkSession("s1");
 
         expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({});
+    });
+});
+
+describe("renameSession", () => {
+    test("patches the session with the new title", async () => {
+        mockFetch(() =>
+            jsonResponse({ status: "renamed", session_id: "s1" }),
+        );
+
+        const result = await renameSession("s1", "My session");
+
+        expect(result).toEqual({ status: "renamed", session_id: "s1" });
+        expect(calls[0]?.url).toEndWith("/api/sessions/s1");
+        expect(calls[0]?.init?.method).toBe("PATCH");
+        expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+            title: "My session",
+        });
+    });
+
+    test("passes a refusal through as an error", async () => {
+        mockFetch(() =>
+            jsonResponse({ detail: "Title must be 1..200 characters" }, 400),
+        );
+
+        await expect(renameSession("s1", "")).rejects.toThrow("1..200");
     });
 });

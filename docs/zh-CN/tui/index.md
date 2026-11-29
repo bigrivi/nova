@@ -55,6 +55,7 @@ cd tui && bun install && bun run build
 |------|------|
 | `/new` | 开一个新会话 |
 | `/sessions` | 浏览并载入历史会话 |
+| `/rename <name>` | 重命名当前会话 |
 | `/clear` | 清屏 |
 | `/connect` | 连接提供方并发现它的模型 |
 | `/models` | 显示可用模型 |

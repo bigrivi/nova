@@ -5,6 +5,7 @@ import { loadModels } from "../lib/catalog.ts";
 import { compactOpenSession } from "../lib/compact-session.ts";
 import { errorText } from "../lib/errors.ts";
 import { forkOpenSession } from "../lib/fork-session.ts";
+import { renameOpenSession } from "../lib/rename-session.ts";
 import { closeTab, openDraftTab, reopenLastClosed } from "../lib/tab-actions.ts";
 import { useChatStore } from "../stores/chat-store.ts";
 import { useCtxStore } from "../stores/ctx-store.ts";
@@ -161,6 +162,14 @@ const COMMAND_TABLE = new Map<string, CommandHandler>([
         },
     ],
     ["compact", runWithToast("Compact", compactOpenSession)],
+    [
+        "rename",
+        (_ctx, args) =>
+            runWithToast("Rename", () => renameOpenSession(args ?? ""))(
+                _ctx,
+                args,
+            ),
+    ],
 ]);
 
 /** Run the command behind an id; unknown ids are ignored on purpose
