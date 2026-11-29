@@ -11,6 +11,33 @@ describe("tool renderers", () => {
         expect(renderer.subject(args!)).toBe("npm test");
     });
 
+    test("shell names a script by its first real line, not its preamble", () => {
+        const renderer = getRenderer("shell");
+        const args = renderer.parseArgs({
+            command: "set -euo pipefail\n#!/bin/bash\n\ncd /repo && npm test",
+        });
+        expect(renderer.subject(args!)).toBe("cd /repo && npm test…");
+        expect(renderer.source?.(args!)).toEqual([
+            "set -euo pipefail",
+            "#!/bin/bash",
+            "",
+            "cd /repo && npm test",
+        ]);
+        expect(renderer.source?.(renderer.parseArgs({ command: "ls" })!)).toBeNull();
+    });
+
+    test("code_run names the snippet instead of saying 'inline code'", () => {
+        const renderer = getRenderer("code_run");
+        const described = renderer.parseArgs({
+            code: "import polars as pl\nprint(pl.__version__)",
+            description: "Print the polars version",
+        });
+        expect(renderer.subject(described!)).toBe("Print the polars version");
+
+        const bare = renderer.parseArgs({ code: "\n  import polars as pl\nprint(1)" });
+        expect(renderer.subject(bare!)).toBe("import polars as pl");
+    });
+
     test("unknown tool falls back", () => {
         const renderer = getRenderer("definitely_unknown");
         expect(renderer.parseArgs({ foo: "bar" })).toEqual({ foo: "bar" });

@@ -19,9 +19,15 @@ function fold(lines: string[], expanded: boolean, limit: number) {
 export function ResultBlock({
     view,
     expanded,
+    tone = "muted",
+    onToggle,
 }: {
     view: ResultView;
     expanded: boolean;
+    /** Source lines are the thing being inspected, so they read brighter. */
+    tone?: "muted" | "base";
+    /** Toggle this block's fold; without it the hint is plain text. */
+    onToggle?: () => void;
 }) {
     const theme = useTheme();
     if (view.kind === "none") return null;
@@ -42,25 +48,31 @@ export function ResultBlock({
     const { hidden, hint } = fold(lines, expanded, limit);
     const visible =
         view.hiddenAt === "top" ? lines.slice(hidden) : lines.slice(0, lines.length - hidden);
+    const lineColor = tone === "base" ? theme.text.base : theme.text.muted;
     // Expanded output is capped too; collapsing would not reveal more, so the
-    // hint stops advertising a key that cannot help.
-    const suffix = expanded ? "" : " (ctrl+o to expand)";
+    // label stops offering an expand that cannot help.
+    const hintRow = hint ? (
+        <box flexDirection="row">
+            <text fg={theme.text.muted} content={`  ${hint}  `} />
+            {expanded || !onToggle ? null : (
+                <box onMouseUp={onToggle}>
+                    <text fg={theme.primary.base} content="[expand]" />
+                </box>
+            )}
+        </box>
+    ) : null;
 
     return (
         <box flexDirection="column">
-            {view.hiddenAt === "top" && hint ? (
-                <text fg={theme.text.muted} content={`  ${hint}${suffix}`} />
-            ) : null}
+            {view.hiddenAt === "top" ? hintRow : null}
             {visible.map((line, index) => (
                 <text
                     key={index}
-                    fg={theme.text.muted}
+                    fg={lineColor}
                     content={`${index === 0 ? "  └ " : "    "}${line}`}
                 />
             ))}
-            {view.hiddenAt === "bottom" && hint ? (
-                <text fg={theme.text.muted} content={`  ${hint}${suffix}`} />
-            ) : null}
+            {view.hiddenAt === "bottom" ? hintRow : null}
         </box>
     );
 }

@@ -1,10 +1,10 @@
 /** Tool call block: status glyph + verb-tense label, output lines below. */
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useTheme } from "../context/theme.tsx";
 import type { ToolCallPart as ToolCallPartData } from "../stores/chat-store.ts";
-import { useExpandStore } from "../stores/expand-store.ts";
+import { useExpandStore, useExpanded } from "../stores/expand-store.ts";
 import { Spinner } from "./tool-block/Spinner.tsx";
-import { errorResult, sanitizeOutput } from "./tool-block/format/text.ts";
+import { errorResult, RESULT_LIMITS, sanitizeOutput } from "./tool-block/format/text.ts";
 import { ResultBlock } from "./tool-block/parts/ResultBlock.tsx";
 import { getRenderer } from "./tool-block/registry.ts";
 import { createFallbackRenderer } from "./tool-block/renderers/fallback.ts";
@@ -18,7 +18,8 @@ const GLYPH: Record<Exclude<ToolStatus, "running">, string> = {
 
 export function ToolBlock({ part }: { part: ToolCallPartData }) {
     const { toolName, status, args, outputText, error } = part;
-    const expanded = useExpandStore((state) => state.expanded);
+    const expanded = useExpanded(part.toolCallId);
+    const toggle = useExpandStore((state) => state.toggle);
 
     const renderer = getRenderer(toolName);
     const theme = useTheme();
@@ -72,12 +73,32 @@ export function ToolBlock({ part }: { part: ToolCallPartData }) {
         return activeRenderer.result?.(ctx) ?? { kind: "none" as const };
     }, [status, activeRenderer, ctx]);
 
+    const onToggle = useCallback(
+        () => toggle(part.toolCallId),
+        [toggle, part.toolCallId],
+    );
+
+    const sourceView = useMemo(() => {
+        const lines = activeRenderer.source?.(ctxArgs);
+        if (!lines || lines.length === 0) return { kind: "none" as const };
+        return {
+            kind: "lines" as const,
+            lines,
+            hiddenAt: "bottom" as const,
+            limit: RESULT_LIMITS.codePreview,
+        };
+    }, [activeRenderer, ctxArgs]);
+
     const glyph =
         status === "running" ? null : GLYPH[status as Exclude<ToolStatus, "running">];
 
     return (
         <box flexDirection="column" marginTop={1}>
-            <box flexDirection="row" gap={1}>
+            <box
+                flexDirection="row"
+                gap={1}
+                onMouseUp={() => toggle(part.toolCallId)}
+            >
                 {status === "running" ? (
                     <box flexShrink={0} ><Spinner/></box>
                 ) : (
@@ -85,7 +106,13 @@ export function ToolBlock({ part }: { part: ToolCallPartData }) {
                 )}
                 <text fg={theme.text.base} content={title} flexShrink={1} minWidth={0} wrapMode="word" />
             </box>
-            <ResultBlock view={resultView} expanded={expanded} />
+            <ResultBlock
+                view={sourceView}
+                expanded={expanded}
+                tone="base"
+                onToggle={onToggle}
+            />
+            <ResultBlock view={resultView} expanded={expanded} onToggle={onToggle} />
         </box>
     );
 }

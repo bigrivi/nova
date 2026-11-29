@@ -90,7 +90,7 @@ export function useGlobalKeys({ onExit }: { onExit: () => void }): void {
             },
             {
                 match: (key) => key.ctrl && key.name === "o",
-                run: () => useExpandStore.getState().toggle(),
+                run: () => useExpandStore.getState().toggleAll(),
             },
             {
                 match: (key) => key.ctrl && key.name === "c",

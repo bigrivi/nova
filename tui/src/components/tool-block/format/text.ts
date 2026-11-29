@@ -8,6 +8,8 @@ export const RESULT_LIMITS = {
     diff: 20,
     generic: 3,
     todos: 8,
+    /** Lines of the executed source shown before expanding. */
+    codePreview: 8,
     expandedMax: 200,
 } as const;
 

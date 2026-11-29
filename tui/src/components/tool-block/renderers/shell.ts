@@ -8,10 +8,20 @@ function parseArgs(raw: Record<string, unknown> | null): ShellArgs | null {
     return raw;
 }
 
+/** Shebang and `set -…` lines: they say nothing about what the script does. */
+const PREAMBLE = /^(?:#!.*|set\s+-[^;&|]*)$/;
+
+function firstMeaningfulLine(command: string): string {
+    const lines = command
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    return lines.find((line) => !PREAMBLE.test(line)) ?? lines[0] ?? "";
+}
+
 function subject(args: ShellArgs): string {
     if (typeof args.command === "string" && args.command.trim()) {
-        const firstLine = args.command.split(/\r?\n/)[0] ?? "";
-        const collapsed = sanitizeInline(firstLine);
+        const collapsed = sanitizeInline(firstMeaningfulLine(args.command));
         return args.command.includes("\n") ? `${collapsed}…` : collapsed;
     }
     if (typeof args.script_path === "string" && args.script_path.trim()) {
@@ -50,6 +60,11 @@ export const shellRenderer: ToolRenderer<ShellArgs> = {
     parseArgs,
     verbs: { running: "Running", done: "Ran", error: "Failed to run" },
     subject,
+    // A one-line command is already the header; a script needs the body.
+    source: (args) =>
+        typeof args.command === "string" && args.command.includes("\n")
+            ? cleanLines(args.command)
+            : null,
     meta: (ctx) => {
         const code = exitCode(ctx);
         return code !== undefined && code !== 0 ? `exit ${code}` : undefined;
@@ -58,11 +73,28 @@ export const shellRenderer: ToolRenderer<ShellArgs> = {
     blockedTitle: (args) => `Waiting for approval — Run ${backtick(subject(args))}`,
 };
 
-export const codeRunRenderer: ToolRenderer<ShellArgs> = {
+type CodeRunArgs = ShellArgs & { code?: string; description?: string };
+
+/** First non-empty snippet line: the smallest thing that tells two snippets apart. */
+function codeLead(code: string): string {
+    const line = code.split(/\r?\n/).find((candidate) => candidate.trim());
+    return line === undefined ? "" : sanitizeInline(line);
+}
+
+export const codeRunRenderer: ToolRenderer<CodeRunArgs> = {
     ...shellRenderer,
     verbs: { running: "Running", done: "Ran", error: "Failed to run" },
-    subject: (args) =>
-        typeof args.script_path === "string" && args.script_path.trim()
-            ? args.script_path.trim()
-            : "inline code",
+    subject: (args) => {
+        const description =
+            typeof args.description === "string" ? sanitizeInline(args.description) : "";
+        if (description) return description;
+        const lead = typeof args.code === "string" ? codeLead(args.code) : "";
+        if (lead) return lead;
+        if (typeof args.script_path === "string" && args.script_path.trim()) {
+            return sanitizeInline(args.script_path);
+        }
+        return "inline code";
+    },
+    source: (args) =>
+        typeof args.code === "string" && args.code.trim() ? cleanLines(args.code) : null,
 };

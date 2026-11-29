@@ -9,66 +9,107 @@ const { ResultBlock } = await import("./ResultBlock.tsx");
 const { getRenderer } = await import("../registry.ts");
 const { RESULT_LIMITS } = await import("../format/text.ts");
 
-async function render(view: Parameters<typeof ResultBlock>[0]["view"], expanded = false) {
+async function render(
+    view: Parameters<typeof ResultBlock>[0]["view"],
+    expanded = false,
+    onToggle?: () => void,
+) {
     const setup = await testRender(
-        <ResultBlock view={view} expanded={expanded} />,
+        <ResultBlock view={view} expanded={expanded} onToggle={onToggle} />,
         { width: 80, height: 40 },
     );
     await setup.flush();
-    return setup.captureCharFrame().split("\n").filter((line) => line.trim().length > 0);
+    return setup;
+}
+
+async function frame(setup: Awaited<ReturnType<typeof render>>) {
+    return setup
+        .captureCharFrame()
+        .split("\n")
+        .filter((line) => line.trim().length > 0);
 }
 
 const many = (n: number) => Array.from({ length: n }, (_, index) => `line ${index}`);
 
 test("twenty lines fold to three plus a counted hint", async () => {
-    const lines = await render({
-        kind: "lines",
-        lines: many(20),
-        hiddenAt: "bottom",
-        limit: 3,
-    });
+    const lines = await frame(
+        await render({
+            kind: "lines",
+            lines: many(20),
+            hiddenAt: "bottom",
+            limit: 3,
+        }),
+    );
     expect(lines.filter((line) => line.includes("line "))).toHaveLength(3);
     expect(lines.at(-1)).toContain("+17 lines");
-    expect(lines.at(-1)).toContain("ctrl+o to expand");
 });
 
-test("expanding shows every line and stops advertising the key", async () => {
-    const lines = await render(
+test("the hint carries a clickable expand label", async () => {
+    let toggles = 0;
+    const setup = await render(
         { kind: "lines", lines: many(20), hiddenAt: "bottom", limit: 3 },
-        true,
+        false,
+        () => {
+            toggles += 1;
+        },
+    );
+    const lines = await frame(setup);
+    const hint = lines.findIndex((line) => line.includes("[expand]"));
+    expect(hint).toBeGreaterThan(0);
+
+    const { act } = await import("react");
+    await act(async () => {
+        await setup.mockMouse.click(lines[hint]!.indexOf("[expand]") + 1, hint);
+    });
+    expect(toggles).toBe(1);
+});
+
+test("expanding shows every line and drops the label", async () => {
+    const lines = await frame(
+        await render(
+            { kind: "lines", lines: many(20), hiddenAt: "bottom", limit: 3 },
+            true,
+            () => {},
+        ),
     );
     expect(lines.filter((line) => line.includes("line "))).toHaveLength(20);
-    expect(lines.join("\n")).not.toContain("ctrl+o");
+    expect(lines.join("\n")).not.toContain("[expand]");
 });
 
 test("a top fold keeps the tail and puts the hint first", async () => {
-    const lines = await render({
-        kind: "lines",
-        lines: many(20),
-        hiddenAt: "top",
-        limit: 3,
-    });
+    const lines = await frame(
+        await render({
+            kind: "lines",
+            lines: many(20),
+            hiddenAt: "top",
+            limit: 3,
+        }),
+    );
     expect(lines[0]).toContain("+17 lines");
     expect(lines.join("\n")).toContain("line 19");
     expect(lines.join("\n")).not.toContain("line 0\n");
 });
 
 test("a single hidden line is singular", async () => {
-    const lines = await render({
-        kind: "lines",
-        lines: many(4),
-        hiddenAt: "bottom",
-        limit: 3,
-    });
+    const lines = await frame(
+        await render({
+            kind: "lines",
+            lines: many(4),
+            hiddenAt: "bottom",
+            limit: 3,
+        }),
+    );
     expect(lines.at(-1)).toContain("+1 line ");
 });
 
 test("blank lines never reach the gutter", async () => {
-    const lines = await render({
-        kind: "lines",
-        lines: ["a", "", "  ", "b"],
-        hiddenAt: "bottom",
-    });
+    const lines = await frame(
+        await render({
+            kind: "lines",
+            lines: ["a", "", "  ", "b"],
+            hiddenAt: "bottom",
+        }),
+    );
     expect(lines.join("\n")).not.toMatch(/└\s*$/m);
 });
 
