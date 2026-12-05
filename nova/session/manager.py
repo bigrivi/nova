@@ -150,7 +150,11 @@ class SessionManager(SessionProtocol):
                     summary_remaining=session_data.get("summary_remaining"),
                     compacted_at=session_data.get("compacted_at"),
                     message_count=session_data.get("message_count", 0),
-                    turn_count=session_data.get("turn_count", 0),
+                    # DB column stays turn_count (no schema migration) -> new field user_turn_count;
+                    # reads accept the legacy key, writes emit the new key (matches novakit from_dict).
+                    user_turn_count=session_data.get(
+                        "user_turn_count", session_data.get("turn_count", 0)
+                    ),
                 )
                 self.set_current_session(ctx)
                 return ctx
@@ -207,7 +211,10 @@ class SessionManager(SessionProtocol):
                 )
             )
             session.updated_at = int(time.time() * 1000)
-            session.turn_count += 1
+            # user_turn_count counts user turns only (approved 0.2 semantic):
+            # assistant/tool/system rows bump message_count, never turns.
+            if role == "user":
+                session.user_turn_count += 1
             return msg
 
     async def rollback_messages(
@@ -222,11 +229,24 @@ class SessionManager(SessionProtocol):
 
         async with self._lock:
             data_source = await self._get_data_source()
+            # delete_messages reports only how many rows went away, so the
+            # user-role share is counted up front from the stored roles.
+            # include_compacted: a compacted row still counts as a turn until
+            # it is actually deleted.
+            wanted = set(message_ids)
+            user_deleted = sum(
+                1
+                for message in await data_source.get_messages(
+                    sid, MessageFilter(include_compacted=True)
+                )
+                if message.id in wanted and message.role == "user"
+            )
             deleted_count = await data_source.delete_messages(sid, message_ids)
             session = self.get_current_session()
             if session and session.id == sid and deleted_count:
                 session.updated_at = int(time.time() * 1000)
-                session.turn_count = max(0, session.turn_count - deleted_count)
+                # user_turn_count counts user turns only (approved 0.2 semantic).
+                session.user_turn_count = max(0, session.user_turn_count - user_deleted)
             return deleted_count
 
     async def get_messages(
@@ -273,7 +293,11 @@ class SessionManager(SessionProtocol):
                     summary_remaining=session_data.get("summary_remaining"),
                     compacted_at=session_data.get("compacted_at"),
                     message_count=session_data.get("message_count", 0),
-                    turn_count=session_data.get("turn_count", 0),
+                    # DB column stays turn_count (no schema migration) -> new field user_turn_count;
+                    # reads accept the legacy key, writes emit the new key (matches novakit from_dict).
+                    user_turn_count=session_data.get(
+                        "user_turn_count", session_data.get("turn_count", 0)
+                    ),
                 )
                 child_sessions.append(ctx)
             return child_sessions

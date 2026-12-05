@@ -50,6 +50,19 @@ class InMemoryMessageMixin(MessageStore):
         if session:
             session["updated_at"] = now
             session["message_count"] += 1
+            # user_turn_count counts user turns only (approved 0.2 semantic).
+            # NOTE: internal storage key turn_count maps to the new field
+            # user_turn_count (no DB schema migration); both keys stay in sync.
+            if message.role == "user":
+                turns = (
+                    int(
+                        session.get("user_turn_count", session.get("turn_count", 0))
+                        or 0
+                    )
+                    + 1
+                )
+                session["turn_count"] = turns
+                session["user_turn_count"] = turns
         return record
 
     async def get_messages(
@@ -141,6 +154,17 @@ class InMemoryMessageMixin(MessageStore):
             del self._messages[message.id]
         session = self._sessions.get(session_id)
         if session:
+            # user_turn_count counts user turns only (approved 0.2 semantic).
+            # NOTE: internal storage key turn_count maps to the new field
+            # user_turn_count (no DB schema migration); both keys stay in sync.
+            user_deleted = sum(1 for m in selected if m.role == "user")
             session["message_count"] = max(0, session["message_count"] - len(selected))
+            turns = max(
+                0,
+                int(session.get("user_turn_count", session.get("turn_count", 0)) or 0)
+                - user_deleted,
+            )
+            session["turn_count"] = turns
+            session["user_turn_count"] = turns
             session["updated_at"] = int(time.time() * 1000)
         return len(selected)

@@ -191,6 +191,47 @@ async def test_message_mutation_and_compaction_match_contract(repository):
 
 
 @pytest.mark.asyncio
+async def test_user_turn_count_counts_user_turns_only(repository):
+    """user_turn_count is one per user message; message_count is one per row.
+
+    Pins the approved 0.2 semantic in both stores: non-user writes bump
+    only message_count, rolling back non-user rows leaves turns alone, and
+    a stale session copy written back cannot reset either counter.
+    """
+    await repository.save_session(Session(id="session-turns"))
+    user_one = await repository.add_message(NewMessage("session-turns", "user", "one"))
+    await repository.add_message(NewMessage("session-turns", "assistant", "two"))
+    tool_message = await repository.add_message(
+        NewMessage("session-turns", "tool", "three", tool_call_id="call-1")
+    )
+    await repository.add_message(NewMessage("session-turns", "user", "four"))
+
+    stored = await repository.get_session("session-turns")
+    assert stored is not None
+    assert stored["message_count"] == 4
+    assert stored["user_turn_count"] == 2
+
+    await repository.delete_messages("session-turns", [tool_message.id])
+    stored = await repository.get_session("session-turns")
+    assert stored is not None
+    assert stored["message_count"] == 3
+    assert stored["user_turn_count"] == 2
+
+    stale = Session(id="session-turns")
+    await repository.save_session(stale)
+    stored = await repository.get_session("session-turns")
+    assert stored is not None
+    assert stored["message_count"] == 3
+    assert stored["user_turn_count"] == 2
+
+    await repository.delete_messages("session-turns", [user_one.id])
+    stored = await repository.get_session("session-turns")
+    assert stored is not None
+    assert stored["message_count"] == 2
+    assert stored["user_turn_count"] == 1
+
+
+@pytest.mark.asyncio
 async def test_delete_messages_returns_count_and_updates_session(repository):
     await repository.save_session(Session(id="session-3"))
     first = await repository.add_message(NewMessage("session-3", "user", "first"))

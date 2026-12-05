@@ -22,7 +22,7 @@ from novakit.llm.provider import ToolCall  # noqa: E402
 from novakit.session import InMemorySession  # noqa: E402
 from novakit.tools.registry import ToolRegistry  # noqa: E402
 
-import nova.tools  # noqa: E402, F401  (registers read/glob/grep metadata)
+import nova.tools  # noqa: E402
 from nova.code_mode.service import CodeModeService  # noqa: E402
 from nova.server.ai_sdk_stream import AISDKStreamAdapter  # noqa: E402
 from nova.tools.workspace_context import set_active_workspace  # noqa: E402
@@ -57,7 +57,8 @@ async def test_code_mode_end_to_end_real_quickjs(
     try:
         registry = ToolRegistry()
         for name in ("read", "glob", "grep"):
-            assert registry.register_by_metadata(name), name
+            registry.register(getattr(nova.tools, name), name=name)
+            assert registry.get(name) is not None, name
         service = CodeModeService(registry)
         registry.register_direct(
             name="code_mode",

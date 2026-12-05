@@ -221,7 +221,8 @@ def test_task_tools_and_background_flags_are_registered_for_the_model() -> None:
         "background_task_logs",
         "background_task_cancel",
     ):
-        assert registry.register_by_metadata(name)
+        registry.register(getattr(tools_module, name), name=name)
+        assert registry.get(name) is not None, name
 
     schemas = {
         schema["function"]["name"]: schema["function"]

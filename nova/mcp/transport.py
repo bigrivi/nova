@@ -101,6 +101,17 @@ def create_transport(config: dict[str, Any]) -> McpTransport:
     env = config.get("env")
     if "command" in config and isinstance(env, dict):
         resolved["env"] = _resolve_mapping(env)
+    if (
+        "command" in config
+        and "inherit_env" not in resolved
+        and "env_allow" not in resolved
+    ):
+        # Preserve Nova's historical behavior across the novakit 0.2
+        # env-policy flip: Nova servers ran with the full parent environment
+        # plus their per-server env on top. Pinned explicitly unless the
+        # server opts out with its own inherit_env/env_allow; the explicit
+        # env dict still overrides on top, so the two never double-write.
+        resolved["inherit_env"] = True
     headers = config.get("headers")
     if "url" in config and isinstance(headers, dict):
         resolved["headers"] = _resolve_mapping(headers)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
-from novakit.tasks.process import run_process
+from novakit.tasks.process import EnvPolicy, run_process
 
 from nova.tasks.models import (
     TaskExecutionContext,
@@ -53,4 +53,10 @@ class ShellExecutor(TaskExecutor):
             cwd=prepared.cwd,
             context=context,
             environment=prepared.environment,
+            # PreparedCommand documents None as "inherit": pin the historical
+            # full-parent inheritance across the novakit 0.2 env-policy flip.
+            # An explicit backend env keeps today's as-is semantics.
+            env_policy=EnvPolicy(inherit=True)
+            if prepared.environment is None
+            else None,
         )

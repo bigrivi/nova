@@ -403,7 +403,14 @@ class SessionService:
             if record is None:
                 raise FileNotFoundError(f"Session {session_id} not found")
             session = {
-                "turns": int(record.get("turn_count") or 0),
+                # turns counts user turns only (approved 0.2 semantic): the
+                # store bumps turns on user-role writes, while every
+                # persisted row bumps messages. Key "turns" is unchanged for
+                # clients; the value reads the new user_turn_count field with
+                # the legacy turn_count storage key (DB column) as fallback.
+                "turns": int(
+                    record.get("user_turn_count", record.get("turn_count") or 0) or 0
+                ),
                 "messages": int(record.get("message_count") or 0),
                 "started_at": int(record.get("created_at") or 0),
                 "updated_at": int(record.get("updated_at") or 0),

@@ -1242,15 +1242,15 @@ dev = [{ name = "types-regex", specifier = ">=2026.9.29.20261005" }]
 
 [[package]]
 name = "novakit"
-version = "0.1.0"
+version = "0.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
     { name = "tiktoken" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/71/6a/ecb89203ed47747087f71d35b947b94b741ab46fb98da146961df71d57fd/novakit-0.1.0.tar.gz", hash = "sha256:ddee3b7a3c0039eea99cf6f108975792d2d187230d89e662703e9bf90ca924ec", size = 174489, upload-time = "2026-11-26T13:20:43.316Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ae/5e/07c9eb484afddeaf9d84b00580bf975d49f241531ee37994be29d11d39fe/novakit-0.2.1.tar.gz", hash = "sha256:337ab5e6297cd8830332813b39d991f6fba711e91d7c135f03af642fee8b59b4", size = 270303, upload-time = "2026-12-05T23:05:32.095Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1b/c8/a8ea6c64d7feec52360c7550b0baa4f3bb78740600fe6dea692ff21bd605/novakit-0.1.0-py3-none-any.whl", hash = "sha256:bec080dfefc6b62842dae45070e5e523ae2086cb09e2fe519e39acfd364380ae", size = 192707, upload-time = "2026-11-26T13:20:41.716Z" },
+    { url = "https://files.pythonhosted.org/packages/f2/87/43142aba14624851469c9e05ab67bf682b135b5e2a32a6e29277beffeb78/novakit-0.2.1-py3-none-any.whl", hash = "sha256:437478917807d8cbcefecfddfe058899993db0f5c2cd1c7fc5ab1388ae0b479a", size = 238819, upload-time = "2026-12-05T23:05:30.702Z" },
 ]
 
 [[package]]

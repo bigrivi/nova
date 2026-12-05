@@ -161,9 +161,16 @@ class SqliteMessageMixin(MessageStore):
                     message.reasoning_effort,
                 ),
             )
+            # user_turn_count counts user turns only (approved 0.2 semantic):
+            # every row bumps message_count, only a user row bumps turns.
+            # NOTE: DB column turn_count maps to SessionContext.user_turn_count
+            # (no schema migration; column name unchanged).
             await self._db.execute(
-                "UPDATE sessions SET updated_at = ?, message_count = message_count + 1 WHERE id = ?",
-                (now, message.session_id),
+                """UPDATE sessions SET updated_at = ?,
+                    message_count = message_count + 1,
+                    turn_count = turn_count + ?
+                WHERE id = ?""",
+                (now, 1 if message.role == "user" else 0, message.session_id),
             )
             await self._db.commit()
 
@@ -327,14 +334,20 @@ class SqliteMessageMixin(MessageStore):
 
         placeholders = ",".join("?" * len(message_ids))
         async with self._lock:
-            count_cursor = await self._db.execute(
-                f"SELECT COUNT(*) FROM messages WHERE session_id = ? AND id IN ({placeholders})",
+            # user_turn_count counts user turns only (approved 0.2 semantic), so
+            # the roles of the doomed rows are read before they are deleted:
+            # afterwards only the total is knowable.
+            # NOTE: DB column turn_count maps to SessionContext.user_turn_count
+            # (no schema migration; column name unchanged).
+            role_cursor = await self._db.execute(
+                f"SELECT role FROM messages WHERE session_id = ? AND id IN ({placeholders})",
                 (session_id, *message_ids),
             )
-            row = await count_cursor.fetchone()
-            deleted_count = int(row[0]) if row and row[0] else 0
+            roles = [row[0] for row in await role_cursor.fetchall()]
+            deleted_count = len(roles)
             if deleted_count == 0:
                 return 0
+            user_deleted = sum(1 for role in roles if role == "user")
 
             await self._db.execute(
                 f"DELETE FROM messages WHERE session_id = ? AND id IN ({placeholders})",
@@ -346,9 +359,20 @@ class SqliteMessageMixin(MessageStore):
                     message_count = CASE
                         WHEN message_count >= ? THEN message_count - ?
                         ELSE 0
+                    END,
+                    turn_count = CASE
+                        WHEN turn_count >= ? THEN turn_count - ?
+                        ELSE 0
                     END
                 WHERE id = ?""",
-                (int(time.time() * 1000), deleted_count, deleted_count, session_id),
+                (
+                    int(time.time() * 1000),
+                    deleted_count,
+                    deleted_count,
+                    user_deleted,
+                    user_deleted,
+                    session_id,
+                ),
             )
             await self._db.commit()
             return deleted_count

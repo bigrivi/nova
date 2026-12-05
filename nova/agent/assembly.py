@@ -155,7 +155,24 @@ def build_agent_dependencies(
             model=resolved_config.model,
             provider=resolved_config.provider,
         ),
-        guardrails=ToolGuardrails(),
+        guardrails=ToolGuardrails(
+            # Nova's tool set, stated explicitly: novakit 0.2 flips the
+            # default read_tools to the empty set, and Nova keeps the
+            # historical nine read-only tool names as its own declaration.
+            read_tools=frozenset(
+                {
+                    "read",
+                    "grep",
+                    "glob",
+                    "web_search",
+                    "web_fetch",
+                    "list_skills",
+                    "search_memory",
+                    "list_memories",
+                    "get_state",
+                }
+            ),
+        ),
         learning_loop=learning_loop,
         is_sub_agent=is_sub_agent,
         allowed_tools=allowed_tools,

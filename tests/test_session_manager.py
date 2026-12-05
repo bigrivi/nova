@@ -72,6 +72,38 @@ async def test_missing_session_is_a_no_op() -> None:
 
 
 @pytest.mark.asyncio
+async def test_user_turn_count_counts_user_turns_only() -> None:
+    """One user message is one turn; every persisted row is a message.
+
+    Pins the approved 0.2 semantic at the manager level: assistant, tool
+    and system rows bump nothing, and rolling back non-user rows leaves
+    the count alone.
+    """
+    manager, _ = make_manager()
+    await manager.create_session(persist=True)
+
+    user_message = await manager.add_message(role="user", content="hello")
+    await manager.add_message(role="assistant", content="hi")
+    tool_message = await manager.add_message(
+        role="tool", content="done", tool_call_id="call-1"
+    )
+
+    session = manager.get_current_session()
+    assert session is not None
+    assert session.user_turn_count == 1
+
+    await manager.rollback_messages([tool_message.id])
+    current = manager.get_current_session()
+    assert current is not None
+    assert current.user_turn_count == 1
+
+    await manager.rollback_messages([user_message.id])
+    current = manager.get_current_session()
+    assert current is not None
+    assert current.user_turn_count == 0
+
+
+@pytest.mark.asyncio
 async def test_cached_current_session_is_kept_in_step() -> None:
     """A later save_session of this context must not resurrect the old title."""
     manager, repository = make_manager()

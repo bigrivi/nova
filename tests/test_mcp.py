@@ -477,6 +477,40 @@ class TestCreateTransport:
         with pytest.raises(ValueError, match="must have either 'command' or 'url'"):
             create_transport({})
 
+    def test_stdio_transport_defaults_to_full_parent_inherit(self):
+        """Nova pins the historical full-inherit for stdio servers.
+
+        Local novakit flips the default to a minimal baseline; Nova servers
+        were installed assuming the full parent environment, so the wrapper
+        states the old behavior explicitly instead of inheriting the flip.
+        """
+        from nova.mcp import transport as transport_module
+
+        with patch.object(transport_module, "_create_transport") as factory:
+            create_transport({"command": "srv", "env": {"TOKEN": "x"}})
+        resolved = factory.call_args[0][0]
+        assert resolved["inherit_env"] is True
+        assert resolved["env"] == {"TOKEN": "x"}
+
+    def test_stdio_transport_respects_an_explicit_opt_out(self):
+        """A server that states its own policy keeps it; no double default."""
+        from nova.mcp import transport as transport_module
+
+        with patch.object(transport_module, "_create_transport") as factory:
+            create_transport({"command": "srv", "inherit_env": False})
+        resolved = factory.call_args[0][0]
+        assert resolved["inherit_env"] is False
+        assert "env_allow" not in resolved
+
+    def test_http_transport_gets_no_inherit_key(self):
+        """The inherit pin is a stdio concern; remote configs pass through."""
+        from nova.mcp import transport as transport_module
+
+        with patch.object(transport_module, "_create_transport") as factory:
+            create_transport({"url": "http://localhost:9999/mcp"})
+        resolved = factory.call_args[0][0]
+        assert "inherit_env" not in resolved
+
 
 # ══════════════════════════════════════════════
 # E2E full integration

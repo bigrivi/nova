@@ -92,6 +92,48 @@ def test_create_uses_the_module_level_assembly_seam(
     assert agent.session is dependencies.session
 
 
+NOVA_READ_TOOLS = frozenset(
+    {
+        "read",
+        "grep",
+        "glob",
+        "web_search",
+        "web_fetch",
+        "list_skills",
+        "search_memory",
+        "list_memories",
+        "get_state",
+    }
+)
+
+
+def test_assembly_declares_nova_read_tools_explicitly(tmp_path: Path) -> None:
+    """The nine Nova read-only tool names are stated, not inherited.
+
+    novakit 0.2 flips the ToolGuardrails default to the empty set; Nova
+    keeps the historical nine as its own explicit declaration, so the
+    read-loop detection keeps working whatever the default becomes.
+    """
+    from nova.agent.assembly import build_agent_dependencies
+
+    dependencies = build_agent_dependencies(agent_dir=tmp_path / "agent")
+
+    assert dependencies.guardrails.read_tools == NOVA_READ_TOOLS
+
+
+def test_agent_keeps_creating_sessions_for_unknown_ids(tmp_path: Path) -> None:
+    """A client holding a stale id gets a fresh session, not a 404.
+
+    Pinned against the novakit 0.2 default flip ("create" -> "error"):
+    the product behavior stays explicit on Nova's side.
+    """
+    agent = Agent.create(
+        config=AgentConfig(model="test-model"), agent_dir=tmp_path / "agent"
+    )
+
+    assert agent.session_service.ctx.missing_session == "create"
+
+
 @pytest.mark.asyncio
 async def test_cached_registry_rebinds_skill_tools_to_the_new_agent(
     tmp_path: Path,

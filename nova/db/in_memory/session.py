@@ -23,6 +23,7 @@ class InMemorySessionMixin(SessionStore):
 
     async def save_session(self, session: SessionContext) -> None:
         now = int(time.time() * 1000)
+        turns = self._turns_for_save(session)
         self._sessions[session.id] = {
             "id": session.id,
             "agent_key": getattr(session, "agent_key", "main"),
@@ -42,8 +43,12 @@ class InMemorySessionMixin(SessionStore):
             # Counters belong to the store while a session exists: they are
             # changed by add_message and delete_messages, and an older copy of
             # the session must not write its stale values back over them.
+            # NOTE: internal storage key turn_count maps to the new field
+            # user_turn_count (no DB schema migration); the row dict carries
+            # both keys — reads accept either, writes emit the new key.
             "message_count": self._counter("message_count", session),
-            "turn_count": self._counter("turn_count", session),
+            "turn_count": turns,
+            "user_turn_count": turns,
             "metadata": json.dumps(getattr(session, "metadata", None))
             if getattr(session, "metadata", None)
             else None,
@@ -52,10 +57,26 @@ class InMemorySessionMixin(SessionStore):
             "reasoning_effort": getattr(session, "reasoning_effort", None),
         }
 
+    def _turns_for_save(self, session: SessionContext) -> int:
+        """Resolve the turn counter when persisting a session.
+
+        The store owns the counter while a session exists, so an older copy
+        must not write stale values back. Reads prefer the new
+        ``user_turn_count`` key with the legacy ``turn_count`` key as fallback;
+        the context attribute is always the new ``user_turn_count`` field
+        (never the deprecated alias, which would emit a DeprecationWarning).
+        """
+        existing = self._sessions.get(session.id)
+        if existing is not None:
+            if "user_turn_count" in existing:
+                return int(existing.get("user_turn_count", 0) or 0)
+            return int(existing.get("turn_count", 0) or 0)
+        return int(getattr(session, "user_turn_count", 0) or 0)
+
     def _counter(self, name: str, session: SessionContext) -> int:
         existing = self._sessions.get(session.id)
         if existing is not None:
-            return int(existing.get(name, 0))
+            return int(existing.get(name, 0) or 0)
         return int(getattr(session, name, 0) or 0)
 
     async def get_session(self, session_id: str) -> dict[str, Any] | None:

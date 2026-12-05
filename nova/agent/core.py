@@ -96,6 +96,10 @@ class Agent(CoreAgent):
                 compaction=dependencies.compaction,
                 agent_key=dependencies.agent_key,
                 storage=dependencies.data_source,
+                # Product behavior: a client holding a stale id gets a fresh
+                # session, not a 404. Pinned against the novakit 0.2 default
+                # flip ("create" -> "error").
+                missing_session="create",
             ),
             state,
             background,

@@ -233,7 +233,10 @@ class ToolsetBuilder:
                 continue
             if self._is_sub_agent and name in _MEMORY_TOOL_NAMES:
                 continue
-            self._registry.register_by_metadata(name)
+            func = getattr(tools_module, name, None)
+            if not callable(func) or getattr(func, "__novakit_tool__", None) is None:
+                continue
+            self._registry.register(func, name=name)
 
     def _register_skill_tools(self) -> None:
         from nova.skills.tools import SkillTools
@@ -259,11 +262,11 @@ class ToolsetBuilder:
         """
         from copy import deepcopy
 
-        from novakit.tools.registry import _tool_metadata
-
         from nova.tools.delegate import delegate_to_agent
 
-        metadata = _tool_metadata["delegate_to_agent"]
+        metadata = getattr(  # noqa: B009 -- dunder attr invisible to mypy
+            delegate_to_agent, "__novakit_tool__"
+        )
         schema = deepcopy(metadata["parameters"])
         target_keys = await self._delegate_targets()
         if target_keys:

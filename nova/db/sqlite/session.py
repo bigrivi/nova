@@ -17,7 +17,12 @@ if TYPE_CHECKING:
 
 
 def _row_to_session(row: aiosqlite.Row) -> dict[str, Any]:
-    return dict(row)
+    record = dict(row)
+    # DB column stays turn_count (no schema migration) -> new field user_turn_count;
+    # reads accept the legacy key, writes emit the new key; row dict carries both.
+    if "turn_count" in record and "user_turn_count" not in record:
+        record["user_turn_count"] = record.get("turn_count", 0)
+    return record
 
 
 class SqliteSessionMixin(SessionStore):
@@ -52,6 +57,8 @@ class SqliteSessionMixin(SessionStore):
                 -- message_count and turn_count are maintained by add_message and
                 -- delete_messages. A caller holding an older copy of the session
                 -- would otherwise write its stale counts back over them.
+                -- NOTE: DB column turn_count maps to SessionContext.user_turn_count
+                -- (no schema migration; column name unchanged).
                 metadata=excluded.metadata, workspace_dir=excluded.workspace_dir,
                 pinned=excluded.pinned, project_id=excluded.project_id,
                 provider=excluded.provider, model=excluded.model,
@@ -70,7 +77,8 @@ class SqliteSessionMixin(SessionStore):
                     to_milliseconds(session.updated_at),
                     session.compacted_at,
                     session.message_count,
-                    session.turn_count,
+                    # DB column turn_count unchanged -> persist the new user_turn_count field.
+                    session.user_turn_count,
                     json.dumps(session.metadata) if session.metadata else None,
                     getattr(session, "workspace_dir", None),
                     1 if getattr(session, "pinned", False) else 0,
