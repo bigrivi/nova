@@ -20,6 +20,7 @@ import { StatusBar } from "./StatusBar.tsx";
 import { Toast } from "./Toast.tsx";
 import { SessionTabBar } from "./SessionTabBar.tsx";
 import { BottomDock } from "./BottomDock.tsx";
+import { QueuedPrompts } from "./QueuedPrompts.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { SIDEBAR_DOCK_MIN_WIDTH } from "./sidebar/layout.ts";
 import { dispatchCommand } from "../commands/dispatch.ts";
@@ -131,6 +132,7 @@ export function App({ onExit }: { onExit: ExitHandler }) {
                             minHeight={0}
                         >
                             {launching ? null : <MessageList />}
+                            <QueuedPrompts />
                             <BottomDock
                                 launching={launching}
                                 hintIndex={hintIndex}

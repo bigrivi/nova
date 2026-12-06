@@ -6,6 +6,7 @@
  */
 import { create } from "zustand";
 import { useTabStore } from "./tab-store.ts";
+import type { NovaAttachmentData } from "../api/types.ts";
 
 export type TextPart = {
     type: "text";
@@ -59,6 +60,14 @@ export type RetryState = {
     reason: string;
 };
 
+/** One message waiting behind a running turn; sent in order when it ends. */
+export type QueuedTurn = {
+    id: string;
+    message: string;
+    displayText?: string;
+    attachments?: NovaAttachmentData[];
+};
+
 /** The transcript state one tab owns. */
 export type ChatSlice = {
     messages: TuiMessage[];
@@ -70,6 +79,7 @@ export type ChatSlice = {
     agentKey: string;
     agentName: string;
     retry: RetryState | null;
+    queuedRuns: QueuedTurn[];
 };
 
 export type RouteSelection = {
@@ -186,6 +196,12 @@ type ChatState = ChatSlice & {
     ) => void;
     remove: (tabId: string) => void;
     reset: () => void;
+    enqueueQueuedTurn: (
+        turn: Omit<QueuedTurn, "id">,
+        tabId?: string | null,
+    ) => string;
+    takeNextQueuedTurn: (tabId?: string | null) => QueuedTurn | undefined;
+    removeQueuedTurn: (id: string, tabId?: string | null) => void;
 };
 
 function makeId(): string {
@@ -286,6 +302,7 @@ function topSlice(state: ChatSlice): ChatSlice {
         agentKey: state.agentKey,
         agentName: state.agentName,
         retry: state.retry,
+        queuedRuns: state.queuedRuns,
     };
 }
 
@@ -300,6 +317,7 @@ function emptySlice(state: ChatSlice): ChatSlice {
         agentKey: state.agentKey,
         agentName: state.agentName,
         retry: null,
+        queuedRuns: [],
     };
 }
 
@@ -342,6 +360,7 @@ export const useChatStore = create<ChatState>((set) => {
         agentName: DEFAULT_AGENT_KEY,
         retry: null,
         byId: {},
+        queuedRuns: [],
 
         setSessionId: (sessionId, tabId) =>
             writeSlice(tabId, () => ({ sessionId })),
@@ -723,6 +742,7 @@ export const useChatStore = create<ChatState>((set) => {
                 messages,
                 isStreaming: false,
                 retry: null,
+                queuedRuns: [],
             })),
 
         setRoute: (route, tabId) =>
@@ -738,7 +758,11 @@ export const useChatStore = create<ChatState>((set) => {
             writeSlice(tabId, () => ({ agentKey, agentName })),
 
         clearMessages: (tabId) =>
-            writeSlice(tabId, () => ({ messages: [], isStreaming: false })),
+            writeSlice(tabId, () => ({
+                messages: [],
+                isStreaming: false,
+                queuedRuns: [],
+            })),
 
         activate: (nextId, previousId, sessionId = null) =>
             set((state) => {
@@ -777,10 +801,34 @@ export const useChatStore = create<ChatState>((set) => {
                     sessionId: null,
                     isStreaming: false,
                     retry: null,
+                    queuedRuns: [],
                     byId,
                 };
             });
         },
+
+        enqueueQueuedTurn: (turn, tabId) => {
+            const id = makeId();
+            writeSlice(tabId, (slice) => ({
+                queuedRuns: [...slice.queuedRuns, { ...turn, id }],
+            }));
+            return id;
+        },
+
+        takeNextQueuedTurn: (tabId) => {
+            const key = tabId ?? useTabStore.getState().activeId;
+            const head = chatSlice(key).queuedRuns[0];
+            if (!head) return undefined;
+            writeSlice(tabId, (slice) => ({
+                queuedRuns: slice.queuedRuns.slice(1),
+            }));
+            return head;
+        },
+
+        removeQueuedTurn: (id, tabId) =>
+            writeSlice(tabId, (slice) => ({
+                queuedRuns: slice.queuedRuns.filter((turn) => turn.id !== id),
+            })),
     };
 });
 
@@ -803,6 +851,7 @@ export function chatSlice(tabId: string | null): ChatSlice {
             agentKey: state.agentKey,
             agentName: state.agentName,
             retry: null,
+            queuedRuns: [],
         }
     );
 }

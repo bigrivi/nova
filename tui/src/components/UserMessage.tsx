@@ -3,11 +3,20 @@ import { useTheme } from "../context/theme.tsx";
 import { useScreenStore } from "../stores/screen-store.ts";
 import type { TuiMessage } from "../stores/chat-store.ts";
 
-export function UserMessage({ message }: { message: TuiMessage }) {
+export function UserMessageBubble({
+    text,
+    images,
+    queued,
+    marginTop = 1,
+    onActivate,
+}: {
+    text: string;
+    images: string[];
+    queued?: boolean;
+    marginTop?: number;
+    onActivate?: () => void;
+}) {
     const theme = useTheme();
-    const part = message.parts[0]?.type === "text" ? message.parts[0] : undefined;
-    const text = part?.text ?? "";
-    const images = part?.images ?? [];
     // A click (no drag) opens the message's actions; a drag is a text
     // selection, which already copied itself on mouseup.
     const dragged = useRef(false);
@@ -15,10 +24,11 @@ export function UserMessage({ message }: { message: TuiMessage }) {
     return (
         <box
             flexDirection="column"
+            flexShrink={0}
             paddingX={2}
             paddingTop={1}
             paddingBottom={1}
-            marginTop={1}
+            marginTop={marginTop}
             minHeight={3}
             justifyContent="center"
             backgroundColor={theme.background.raised}
@@ -29,17 +39,17 @@ export function UserMessage({ message }: { message: TuiMessage }) {
                 dragged.current = true;
             }}
             onMouseUp={(event) => {
+                if (!onActivate) return;
                 if (event.button !== 0) return;
                 if (dragged.current) return;
-                useScreenStore.getState().open({
-                    kind: "message-actions",
-                    messageId: message.id,
-                    text,
-                });
+                onActivate();
             }}
         >
             <box flexDirection="row" gap={1}>
-                <text fg={theme.primary.muted} content=">" />
+                <text
+                    fg={queued ? theme.feedback.running : theme.primary.muted}
+                    content={queued ? "»" : ">"}
+                />
                 <box flexGrow={1} flexDirection="column">
                     <text fg={theme.text.base} content={text} />
                     {images.map((name, index) => (
@@ -52,5 +62,25 @@ export function UserMessage({ message }: { message: TuiMessage }) {
                 </box>
             </box>
         </box>
+    );
+}
+
+export function UserMessage({ message }: { message: TuiMessage }) {
+    const part = message.parts[0]?.type === "text" ? message.parts[0] : undefined;
+    const text = part?.text ?? "";
+    const images = part?.images ?? [];
+
+    return (
+        <UserMessageBubble
+            text={text}
+            images={images}
+            onActivate={() =>
+                useScreenStore.getState().open({
+                    kind: "message-actions",
+                    messageId: message.id,
+                    text,
+                })
+            }
+        />
     );
 }

@@ -44,7 +44,7 @@ import { useAskUserStore } from "../stores/ask-user-store.ts";
 import { useChatStore } from "../stores/chat-store.ts";
 import { useEditStore } from "../stores/edit-store.ts";
 import { useScreenStore } from "../stores/screen-store.ts";
-import { runChatStream, requestInterrupt, editAndResend } from "../stream/chat-stream.ts";
+import { runChatStream, requestInterrupt, editAndResend, enqueueChatStream } from "../stream/chat-stream.ts";
 import { useTheme } from "../context/theme.tsx";
 import { WORKSPACE_DIR } from "../workspace.ts";
 import { useMenuStore } from "../stores/menu-store.ts";
@@ -415,7 +415,7 @@ export function Composer({
             }
             return;
         }
-        if (!value.trim() || isStreaming) {
+        if (!value.trim()) {
             return;
         }
         const body = attachments
@@ -439,7 +439,7 @@ export function Composer({
                   : [],
         );
         const message = [body, ...references].filter(Boolean).join("\n");
-        if (!message || isStreaming) return;
+        if (!message) return;
         // Only the typed prompt goes into history; the decorated `message`
         // carries attachment lines the user never wrote.
         if (body) rememberInput(body);
@@ -452,6 +452,14 @@ export function Composer({
                 .join(" ");
         clearComposer();
         clearAttachments();
+        if (isStreaming) {
+            enqueueChatStream({
+                message,
+                displayText: display || undefined,
+                attachments: images,
+            });
+            return;
+        }
         await runChatStream({
             message,
             displayText: display || undefined,

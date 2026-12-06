@@ -20,6 +20,7 @@ beforeEach(() => {
         model: "",
         agentKey: "main",
         agentName: "Nova",
+        queuedRuns: [],
     });
 });
 
@@ -211,5 +212,48 @@ describe("chat-store reset", () => {
         expect(messages()).toEqual([]);
         expect(useChatStore.getState().sessionId).toBeNull();
         expect(useChatStore.getState().isStreaming).toBe(false);
+    });
+});
+
+describe("chat-store queued runs", () => {
+    test("enqueue appends in order and takeNext returns FIFO", () => {
+        const store = useChatStore.getState();
+        const first = store.enqueueQueuedTurn({ message: "first" });
+        const second = store.enqueueQueuedTurn({
+            message: "second",
+            displayText: "2nd",
+        });
+        expect(typeof first).toBe("string");
+        expect(first).not.toBe(second);
+        expect(
+            useChatStore.getState().queuedRuns.map((turn) => turn.message),
+        ).toEqual(["first", "second"]);
+        const head = useChatStore.getState().takeNextQueuedTurn();
+        expect(head?.id).toBe(first);
+        expect(head?.message).toBe("first");
+        const next = useChatStore.getState().takeNextQueuedTurn();
+        expect(next?.id).toBe(second);
+        expect(next?.displayText).toBe("2nd");
+        expect(useChatStore.getState().takeNextQueuedTurn()).toBeUndefined();
+        expect(useChatStore.getState().queuedRuns).toEqual([]);
+    });
+
+    test("removeQueuedTurn drops only that turn", () => {
+        const store = useChatStore.getState();
+        const first = store.enqueueQueuedTurn({ message: "a" });
+        const second = store.enqueueQueuedTurn({ message: "b" });
+        store.removeQueuedTurn(first);
+        expect(
+            useChatStore.getState().queuedRuns.map((turn) => turn.id),
+        ).toEqual([second]);
+    });
+
+    test("loadHistory and clearMessages clear the queue", () => {
+        useChatStore.getState().enqueueQueuedTurn({ message: "q" });
+        useChatStore.getState().loadHistory("s1", []);
+        expect(useChatStore.getState().queuedRuns).toEqual([]);
+        useChatStore.getState().enqueueQueuedTurn({ message: "q" });
+        useChatStore.getState().clearMessages();
+        expect(useChatStore.getState().queuedRuns).toEqual([]);
     });
 });

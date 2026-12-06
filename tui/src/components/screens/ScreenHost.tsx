@@ -9,6 +9,7 @@ import { DiffScreen } from "./DiffScreen.tsx";
 import { CopyCodeBlockScreen } from "./CopyCodeBlockScreen.tsx";
 import { EditScreen } from "./EditScreen.tsx";
 import { MessageActionsScreen } from "./MessageActionsScreen.tsx";
+import { QueuedActionsScreen } from "./QueuedActionsScreen.tsx";
 import { StatsScreen } from "./StatsScreen.tsx";
 import { McpScreen } from "./McpScreen.tsx";
 import { MemoryScreen } from "./MemoryScreen.tsx";
@@ -55,6 +56,10 @@ const SCREENS: Record<
         return (
             <MessageActionsScreen messageId={screen.messageId} text={screen.text} />
         );
+    },
+    "queued-actions": (screen) => {
+        if (screen.kind !== "queued-actions") return null;
+        return <QueuedActionsScreen queueId={screen.queueId} />;
     },
     stats: () => <StatsScreen />,
     tasks: () => <TasksScreen />,

@@ -320,6 +320,40 @@ export async function runChatStream(options: ChatRunOptions): Promise<void> {
     });
 }
 
+/** Queue a message behind the running turn; it sends when the turn ends. */
+export function enqueueChatStream(options: ChatRunOptions): string {
+    const tabId = options.tabId ?? ensureActiveTab();
+    return useChatStore.getState().enqueueQueuedTurn(
+        {
+            message: options.message,
+            displayText: options.displayText,
+            attachments: options.attachments,
+        },
+        tabId,
+    );
+}
+
+/** Start the next queued turn, if any. False when there is nothing to run. */
+function drainQueuedTurn(tabId: string): boolean {
+    if (!useTabStore.getState().tabs.some((tab) => tab.id === tabId)) {
+        return false;
+    }
+    if (chatSlice(tabId).isStreaming) {
+        return false;
+    }
+    const next = useChatStore.getState().takeNextQueuedTurn(tabId);
+    if (!next) {
+        return false;
+    }
+    void runTurn({
+        tabId,
+        message: next.message,
+        displayText: next.displayText,
+        attachments: next.attachments,
+    });
+    return true;
+}
+
 /**
  * Tail a server-initiated or already-running turn without sending a message.
  *
@@ -609,6 +643,7 @@ async function runTurn(options: TurnOptions): Promise<void> {
         controllers.delete(tabId);
         const finishedSessionId =
             liveSessionId ?? chatSlice(tabId).sessionId;
+        const startedQueued = drainQueuedTurn(tabId);
         if (finishedSessionId) {
             expectOwnActive.delete(finishedSessionId);
             // The turn changed this session's spend, so refresh its bucket even
@@ -616,7 +651,7 @@ async function runTurn(options: TurnOptions): Promise<void> {
             refreshSessionStats(finishedSessionId);
             // A wake went active while this stream was still draining; tail it
             // now that the local stream is gone.
-            if (pendingTail.delete(finishedSessionId)) {
+            if (!startedQueued && pendingTail.delete(finishedSessionId)) {
                 void resumeChatStream(finishedSessionId);
             }
         }

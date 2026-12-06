@@ -112,6 +112,10 @@ catalogue is missing.
 | `Shift+Tab` | Cycle the permission mode: `ask` → `auto-edit` → `no prompts` |
 | `Esc` | Interrupt the running turn |
 
+While a turn is streaming, `Enter` queues the message instead: it shows
+above the composer and sends in order when the previous turn ends. Click a
+queued bubble to delete or copy it.
+
 The permission mode is per turn and lasts for the session: it is sent with each
 request, so the backend rebuilds the agent for that mode instead of restarting,
 and a fresh launch returns to whatever `permissions.json` says. The mode is

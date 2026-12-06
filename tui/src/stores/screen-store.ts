@@ -14,6 +14,7 @@ export type Screen =
     | { kind: "rewind" }
     | { kind: "edit" }
     | { kind: "message-actions"; messageId: string; text: string }
+    | { kind: "queued-actions"; queueId: string }
     | { kind: "copy-code-block"; blocks: string[] }
     | { kind: "copy-code-block"; blocks: string[] }
     | { kind: "stats" }
