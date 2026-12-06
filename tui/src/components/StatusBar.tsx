@@ -28,7 +28,9 @@ import {
 import { useApprovalStore } from "../stores/approval-store.ts";
 import { useAskUserStore } from "../stores/ask-user-store.ts";
 import { useChatStore } from "../stores/chat-store.ts";
+import { useSubagentPanelStore } from "../stores/subagent-panel-store.ts";
 import { MODE_LABEL, usePermissionStore } from "../stores/permission-store.ts";
+import { useSubagentTasks, isSubagentActive } from "../lib/subagents.ts";
 import { useCtx } from "../stores/ctx-store.ts";
 import { WORKSPACE_DIR } from "../workspace.ts";
 import { ContextMeter } from "./status/ContextMeter.tsx";
@@ -82,6 +84,8 @@ export function StatusBar() {
         lastAssistantStatus: assistantStatus,
     });
     const density = statusDensity(dimensions.width);
+    const subagentTasks = useSubagentTasks(sessionId, !!sessionId);
+    const runningCount = subagentTasks.filter(isSubagentActive).length;
     const shortcuts = density.compactHints
         ? SHORTCUTS_COMPACT
         : SHORTCUTS_FULL;
@@ -171,6 +175,35 @@ export function StatusBar() {
                                 />
                             </>
                         )}
+                        {runningCount > 0 && !density.compactHints ? (
+                            <>
+                                <text
+                                    fg={theme.text.muted}
+                                    content="·"
+                                    flexShrink={0}
+                                />
+                                <box
+                                    flexDirection="row"
+                                    flexShrink={0}
+                                    onMouseUp={() =>
+                                        useSubagentPanelStore.getState().toggle()
+                                    }
+                                >
+                                    <text
+                                        fg={theme.primary.base}
+                                        content="↓"
+                                        wrapMode="none"
+                                        flexShrink={0}
+                                    />
+                                    <text
+                                        fg={theme.text.muted}
+                                        content={` ${runningCount} subagent${runningCount === 1 ? "" : "s"}`}
+                                        wrapMode="none"
+                                        flexShrink={0}
+                                    />
+                                </box>
+                            </>
+                        ) : null}
                     </>
                 }
                 right={

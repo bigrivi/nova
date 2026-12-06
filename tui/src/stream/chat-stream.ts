@@ -105,6 +105,11 @@ export function abortTabStream(tabId: string): void {
     controllers.delete(tabId);
 }
 
+/** Whether a local reader is actively consuming this tab's turn. */
+export function hasTabStream(tabId: string): boolean {
+    return controllers.has(tabId);
+}
+
 /** Ensure the app has a tab to stream into (launch screen has none yet). */
 function ensureActiveTab(): string {
     const store = useTabStore.getState();

@@ -21,6 +21,7 @@ import { cycleMode } from "../stores/permission-store.ts";
 import { useScreenStore } from "../stores/screen-store.ts";
 import { useSidebarStore } from "../stores/sidebar-store.ts";
 import { useTabStore } from "../stores/tab-store.ts";
+import { tryHandleViewEscape } from "../lib/subagent-nav.ts";
 import { requestInterrupt } from "../stream/chat-stream.ts";
 
 type GlobalKeyBinding = {
@@ -99,7 +100,7 @@ export function useGlobalKeys({ onExit }: { onExit: () => void }): void {
             {
                 match: (key) => key.name === "escape",
                 run: () => {
-                    void requestInterrupt();
+                    if (!tryHandleViewEscape()) void requestInterrupt();
                 },
             },
         ],

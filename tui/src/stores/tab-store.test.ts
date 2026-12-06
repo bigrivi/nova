@@ -188,4 +188,117 @@ describe("tab store", () => {
         ]);
         expect(useTabStore.getState().activeId).toBeNull();
     });
+
+    test("pushView stacks the parent and shows the child session", () => {
+        const tab = useTabStore
+            .getState()
+            .create({ sessionId: "s1", title: "Parent" });
+        useTabStore.getState().select(tab.id);
+        useTabStore.getState().pushView(
+            tab.id,
+            { sessionId: "s1", agentKey: "main", title: "Parent" },
+            "child-1",
+        );
+        const stored = useTabStore.getState().tabs[0]!;
+        expect(stored.sessionId).toBe("child-1");
+        expect(stored.title).toBe("Parent");
+        expect(stored.viewStack).toEqual([
+            { sessionId: "s1", agentKey: "main", title: "Parent" },
+        ]);
+    });
+
+    test("pushView on a missing tab is a no-op", () => {
+        useTabStore.getState().pushView(
+            "nope",
+            { sessionId: "s1", agentKey: "", title: "Parent" },
+            "child-1",
+        );
+        expect(useTabStore.getState().tabs).toEqual([]);
+    });
+
+    test("popView restores the parent and returns the entry", () => {
+        const tab = useTabStore.getState().create({ sessionId: "s1" });
+        useTabStore.getState().pushView(
+            tab.id,
+            { sessionId: "s1", agentKey: "main", title: "Parent" },
+            "child-1",
+        );
+        const entry = useTabStore.getState().popView(tab.id);
+        expect(entry).toEqual({
+            sessionId: "s1",
+            agentKey: "main",
+            title: "Parent",
+        });
+        const stored = useTabStore.getState().tabs[0]!;
+        expect(stored.sessionId).toBe("s1");
+        expect(stored.viewStack).toEqual([]);
+    });
+
+    test("popView on an empty stack returns null and keeps the session", () => {
+        const tab = useTabStore.getState().create({ sessionId: "s1" });
+        expect(useTabStore.getState().popView(tab.id)).toBeNull();
+        expect(useTabStore.getState().tabs[0]!.sessionId).toBe("s1");
+    });
+
+    test("setTitle follows a parent entry buried in the stack", () => {
+        const tab = useTabStore.getState().create({ sessionId: "s1" });
+        useTabStore.getState().pushView(
+            tab.id,
+            { sessionId: "s1", agentKey: "main", title: "Parent" },
+            "child-1",
+        );
+        useTabStore.getState().setTitle("s1", "Renamed parent");
+        expect(useTabStore.getState().tabs[0]!.viewStack).toEqual([
+            { sessionId: "s1", agentKey: "main", title: "Renamed parent" },
+        ]);
+        // The child view keeps its own title.
+        expect(useTabStore.getState().tabs[0]!.title).not.toBe(
+            "Renamed parent",
+        );
+    });
+
+    test("closing drops the resume cursors of the whole stack", () => {
+        const tab = useTabStore.getState().create({ sessionId: "s1" });
+        setSessionSequence("s1", 1);
+        useTabStore.getState().pushView(
+            tab.id,
+            { sessionId: "s1", agentKey: "main", title: "Parent" },
+            "child-1",
+        );
+        setSessionSequence("child-1", 2);
+        useTabStore.getState().close(tab.id);
+        expect(sessionSequence("s1")).toBe(0);
+        expect(sessionSequence("child-1")).toBe(0);
+    });
+
+    test("removeTabs drops the cursors of the whole stack", () => {
+        const tab = useTabStore.getState().create({ sessionId: "s1" });
+        setSessionSequence("s1", 1);
+        useTabStore.getState().pushView(
+            tab.id,
+            { sessionId: "s1", agentKey: "main", title: "Parent" },
+            "child-1",
+        );
+        setSessionSequence("child-1", 2);
+        useTabStore.getState().removeTabs([tab.id]);
+        expect(sessionSequence("s1")).toBe(0);
+        expect(sessionSequence("child-1")).toBe(0);
+    });
+
+    test("hydrate restores a saved stack and skips bad entries", () => {
+        useTabStore.getState().hydrate([
+            {
+                sessionId: "child-1",
+                title: "Child",
+                viewStack: [
+                    { sessionId: "s1", agentKey: "main", title: "Parent" },
+                    { sessionId: "", agentKey: "", title: "" },
+                    { sessionId: "child-1", agentKey: "", title: "Self" },
+                ],
+            },
+        ]);
+        expect(useTabStore.getState().tabs[0]!.viewStack).toEqual([
+            { sessionId: "s1", agentKey: "main", title: "Parent" },
+        ]);
+    });
 });

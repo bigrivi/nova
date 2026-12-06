@@ -5,6 +5,7 @@
  *  inside the composer survives the switch.
  */
 import { useTheme } from "../context/theme.tsx";
+import { exitSubagentView } from "../lib/subagent-nav.ts";
 import { useApprovalStore } from "../stores/approval-store.ts";
 import { useAskUserStore } from "../stores/ask-user-store.ts";
 import { useChatStore } from "../stores/chat-store.ts";
@@ -44,6 +45,7 @@ export function BottomDock({
     animate,
     onCommand,
 }: BottomDockProps) {
+    const theme = useTheme();
     const askQuestions = useAskUserStore((state) => state.active);
     const askTabId = useAskUserStore((state) => state.activeTabId);
     const approval = useApprovalStore((state) => state.pending);
@@ -58,6 +60,14 @@ export function BottomDock({
         askQuestions !== null && (askTabId === null || askTabId === activeTabId);
     const approvalMine =
         approval !== null && approval.sessionId === activeSessionId;
+    // A subagent view is read-only here: the breadcrumb replaces the composer
+    // and Escape (or a click) climbs back to the parent session.
+    const viewDepth = useTabStore(
+        (state) =>
+            state.tabs.find((tab) => tab.id === state.activeId)?.viewStack
+                .length ?? 0,
+    );
+    const agentName = useChatStore((state) => state.agentName);
 
     if (askMine) {
         return (
@@ -72,6 +82,41 @@ export function BottomDock({
     }
     if (approvalMine) {
         return <ApprovalDialog pending={approval} />;
+    }
+    if (viewDepth > 0) {
+        const exit = (): void => {
+            void exitSubagentView();
+        };
+        return (
+            <box
+                flexDirection="row"
+                justifyContent="space-between"
+                paddingX={2}
+                height={1}
+                flexShrink={0}
+                border={["top", "bottom"]}
+                borderStyle="single"
+                borderColor={theme.text.muted}
+            >
+                <box
+                    flexDirection="row"
+                    flexShrink={1}
+                    minWidth={0}
+                    onMouseUp={exit}
+                >
+                    <text fg={theme.feedback.running} content="↳ " />
+                    <text
+                        fg={theme.text.base}
+                        wrapMode="none"
+                        truncate
+                        content={`viewing ${agentName || "subagent"} · esc 返回父会话`}
+                    />
+                </box>
+                <box flexShrink={0} onMouseUp={exit}>
+                    <text fg={theme.text.muted} content="返回" />
+                </box>
+            </box>
+        );
     }
     return (
         <box

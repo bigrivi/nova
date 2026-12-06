@@ -22,7 +22,7 @@ import { NEW_TAB_TITLE, useTabStore } from "../stores/tab-store.ts";
 import { parseAskQuestions } from "../stream/apply-event.ts";
 import { truncateEnd } from "./display-width.ts";
 import { ensureSessionTab, markTabLoaded, selectTab } from "./tab-actions.ts";
-import { resumeChatStream } from "../stream/chat-stream.ts";
+import { hasTabStream, resumeChatStream } from "../stream/chat-stream.ts";
 import { recordsToMessages } from "../utils/history.ts";
 
 /** First user line, flattened, as the tab title until the server names it. */
@@ -88,7 +88,10 @@ export async function openSession(
 
     // A tab that is already streaming must not be reloaded from history: the
     // live turn's message ids would stop matching the fetched transcript.
-    if (sliceForSession(sessionId).isStreaming) {
+    // A slice left marked streaming without a local reader (server-only wake
+    // turn seen from another view) is stale, not live — reload and re-tail.
+    if (sliceForSession(sessionId).isStreaming && hasTabStream(tab.id)) {
+        useChatStore.getState().activate(tab.id, null, sessionId);
         markTabLoaded(tab.id);
         if (!tabId) {
             selectTab(tab.id);
@@ -101,9 +104,10 @@ export async function openSession(
     const baseline = sliceForSession(sessionId).messages.length;
     const records = await listMessages(sessionId);
     if (
-        sliceForSession(sessionId).isStreaming ||
+        (sliceForSession(sessionId).isStreaming && hasTabStream(tab.id)) ||
         sliceForSession(sessionId).messages.length > baseline
     ) {
+        useChatStore.getState().activate(tab.id, null, sessionId);
         markTabLoaded(tab.id);
         if (!tabId) {
             selectTab(tab.id);

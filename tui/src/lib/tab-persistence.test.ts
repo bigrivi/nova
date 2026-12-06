@@ -24,6 +24,7 @@ function tab(sessionId: string | null, title = "Session"): SessionTab {
         title,
         unread: null,
         attention: null,
+        viewStack: [],
     };
 }
 
@@ -167,5 +168,87 @@ describe("tab persistence", () => {
         } finally {
             uninstall();
         }
+    });
+
+    test("the view stack round-trips through the file", () => {
+        const child = {
+            ...tab("child-1", "Child"),
+            viewStack: [
+                { sessionId: "s1", agentKey: "main", title: "Parent" },
+            ],
+        };
+        saveTabs(CWD, [child]);
+        expect(loadTabs(CWD)).toEqual([
+            {
+                sessionId: "child-1",
+                title: "Child",
+                viewStack: [
+                    { sessionId: "s1", agentKey: "main", title: "Parent" },
+                ],
+            },
+        ]);
+        expect(hydrateTabs(CWD)).toBe(1);
+        expect(useTabStore.getState().tabs[0]?.viewStack).toEqual([
+            { sessionId: "s1", agentKey: "main", title: "Parent" },
+        ]);
+    });
+
+    test("tabs saved without a stack still load", () => {
+        writeFileSync(
+            tabsPath(),
+            JSON.stringify({
+                cwd: {
+                    [CWD]: {
+                        tabs: [{ sessionId: "s1", title: "First" }],
+                    },
+                },
+            }),
+        );
+        expect(loadTabs(CWD)).toEqual([{ sessionId: "s1", title: "First" }]);
+        expect(hydrateTabs(CWD)).toBe(1);
+        expect(useTabStore.getState().tabs[0]?.viewStack).toEqual([]);
+    });
+
+    test("bad stack entries are dropped and the rest survives", () => {
+        writeFileSync(
+            tabsPath(),
+            JSON.stringify({
+                cwd: {
+                    [CWD]: {
+                        tabs: [
+                            {
+                                sessionId: "child-1",
+                                title: "Child",
+                                viewStack: [
+                                    {
+                                        sessionId: "s1",
+                                        agentKey: "main",
+                                        title: "Parent",
+                                    },
+                                    { sessionId: "", title: "Empty" },
+                                    {
+                                        sessionId: "child-1",
+                                        title: "Self",
+                                    },
+                                    {
+                                        sessionId: "s2",
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                },
+            }),
+        );
+        expect(loadTabs(CWD)).toEqual([
+            {
+                sessionId: "child-1",
+                title: "Child",
+                viewStack: [
+                    { sessionId: "s1", agentKey: "main", title: "Parent" },
+                    { sessionId: "s2", agentKey: "", title: "Session" },
+                ],
+            },
+        ]);
     });
 });

@@ -33,6 +33,8 @@ import {
     resetHistoryCursor,
 } from "../lib/input-history.ts";
 import { cycleMode } from "../stores/permission-store.ts";
+import { useSubagentPanelStore } from "../stores/subagent-panel-store.ts";
+import { openSubagentView, tryHandleViewEscape } from "../lib/subagent-nav.ts";
 import {
     COMMANDS,
     matchCommands,
@@ -371,6 +373,13 @@ export function Composer({
 
     async function submitCurrent(): Promise<void> {
         const value = textareaRef.current?.plainText ?? "";
+        // An open subagent panel owns Enter: it opens the selected child view.
+        const panel = useSubagentPanelStore.getState();
+        if (panel.open) {
+            const task = panel.entries[panel.selected];
+            if (task) void openSubagentView(task);
+            return;
+        }
         // An edited question is sent as an edit, whatever it starts with: the
         // user is replacing a question, not typing a command.
         if (editingMessageId) {
@@ -535,8 +544,41 @@ export function Composer({
                 return;
             }
         }
+        // The panel owns the arrows while open; with it closed, ↓ on an empty
+        // composer opens it instead of recalling history.
+        const subagentPanel = useSubagentPanelStore.getState();
+        if (subagentPanel.open) {
+            if (event.name === "up") {
+                subagentPanel.move(-1);
+                event.preventDefault();
+                return;
+            }
+            if (event.name === "down") {
+                subagentPanel.move(1);
+                event.preventDefault();
+                return;
+            }
+            if (event.ctrl && event.name === "a") {
+                subagentPanel.toggleFilter();
+                event.preventDefault();
+                return;
+            }
+        }
         // Recall from a single-line composer, and keep going while already
         // recalling: a recalled multi-line prompt must not trap the arrows.
+        if (!subagentPanel.open && event.name === "down") {
+            const draft = textareaRef.current?.plainText ?? "";
+            if (
+                draft.trim() === "" &&
+                !editingMessageId &&
+                !isNavigatingHistory() &&
+                useChatStore.getState().sessionId
+            ) {
+                subagentPanel.openPanel();
+                event.preventDefault();
+                return;
+            }
+        }
         const input = textareaRef.current;
         const value = input?.plainText ?? "";
         if (
@@ -565,7 +607,14 @@ export function Composer({
             }
         }
         if (event.name === "escape") {
-            // Both this handler and the global one in App fire for one keypress; the guard in requestInterrupt keeps it to one post.
+            // The panel and the subagent view stack get first refusal; only a
+            // bare chat view interrupts the turn. Both this handler and the
+            // global one in App fire for one keypress; the guard in
+            // requestInterrupt keeps it to one post.
+            if (tryHandleViewEscape()) {
+                event.preventDefault();
+                return;
+            }
             void requestInterrupt();
         }
     }

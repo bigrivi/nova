@@ -69,6 +69,7 @@ class SubagentExecutor(TaskExecutor):
             workspace_dir=workspace,
         )
         context.set_metadata("child_session_id", session.id)
+        context.set_metadata("task_title", " ".join(task_message.split())[:80])
 
         provider = _chat_service_provider
         chat_service = provider() if provider is not None else None

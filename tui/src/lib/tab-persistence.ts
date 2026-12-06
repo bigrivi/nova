@@ -10,7 +10,17 @@ import { useTabStore, type SessionTab } from "../stores/tab-store.ts";
 import { useChatStore } from "../stores/chat-store.ts";
 import { WORKSPACE_DIR } from "../workspace.ts";
 
-type PersistedTab = { sessionId: string; title: string };
+type PersistedView = {
+    sessionId: string;
+    agentKey: string;
+    title: string;
+};
+
+type PersistedTab = {
+    sessionId: string;
+    title: string;
+    viewStack?: PersistedView[];
+};
 type CwdEntry = { tabs?: PersistedTab[] };
 type TabFile = {
     version?: number;
@@ -54,6 +64,35 @@ function readFile(): TabFile {
     return { enabled: true, cwd: {} };
 }
 
+function sanitizeStack(value: unknown, current: string): PersistedView[] {
+    if (!Array.isArray(value)) return [];
+    const out: PersistedView[] = [];
+    for (const item of value) {
+        if (item === null || typeof item !== "object") continue;
+        const record = item as {
+            sessionId?: unknown;
+            agentKey?: unknown;
+            title?: unknown;
+        };
+        const sessionId =
+            typeof record.sessionId === "string"
+                ? record.sessionId.trim()
+                : "";
+        if (!sessionId || sessionId === current) continue;
+        if (out.some((entry) => entry.sessionId === sessionId)) continue;
+        out.push({
+            sessionId,
+            agentKey:
+                typeof record.agentKey === "string" ? record.agentKey : "",
+            title:
+                typeof record.title === "string" && record.title.trim()
+                    ? record.title.trim()
+                    : "Session",
+        });
+    }
+    return out;
+}
+
 function sanitize(value: unknown): PersistedTab[] {
     if (!Array.isArray(value)) {
         return [];
@@ -64,7 +103,11 @@ function sanitize(value: unknown): PersistedTab[] {
         if (item === null || typeof item !== "object") {
             continue;
         }
-        const record = item as { sessionId?: unknown; title?: unknown };
+        const record = item as {
+            sessionId?: unknown;
+            title?: unknown;
+            viewStack?: unknown;
+        };
         const sessionId =
             typeof record.sessionId === "string"
                 ? record.sessionId.trim()
@@ -73,13 +116,16 @@ function sanitize(value: unknown): PersistedTab[] {
             continue;
         }
         seen.add(sessionId);
-        tabs.push({
+        const tab: PersistedTab = {
             sessionId,
             title:
                 typeof record.title === "string" && record.title.trim()
                     ? record.title.trim()
                     : "Session",
-        });
+        };
+        const stack = sanitizeStack(record.viewStack, sessionId);
+        if (stack.length > 0) tab.viewStack = stack;
+        tabs.push(tab);
     }
     return tabs;
 }
@@ -98,10 +144,14 @@ export function saveTabs(
     const key = resolve(cwd);
     const persisted = tabs
         .filter((tab) => tab.sessionId !== null)
-        .map((tab) => ({
-            sessionId: tab.sessionId!,
-            title: tab.title,
-        }));
+        .map((tab) => {
+            const entry: PersistedTab = {
+                sessionId: tab.sessionId!,
+                title: tab.title,
+            };
+            if (tab.viewStack.length > 0) entry.viewStack = tab.viewStack;
+            return entry;
+        });
     const payload = readFile();
     const cwdMap =
         payload.cwd !== null &&
@@ -166,7 +216,12 @@ function signature(
 ): string {
     const list = tabs
         .filter((tab) => tab.sessionId !== null)
-        .map((tab) => `${tab.sessionId}\u0000${tab.title}`)
+        .map((tab) => {
+            const stack = tab.viewStack
+                .map((entry) => `${entry.sessionId}~${entry.agentKey}~${entry.title}`)
+                .join(";");
+            return `${tab.sessionId}\u0000${tab.title}\u0000${stack}`;
+        })
         .join("\u0001");
     return `${list}\u0002${enabled ? "1" : "0"}`;
 }

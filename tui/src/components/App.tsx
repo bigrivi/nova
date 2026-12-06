@@ -21,6 +21,7 @@ import { Toast } from "./Toast.tsx";
 import { SessionTabBar } from "./SessionTabBar.tsx";
 import { BottomDock } from "./BottomDock.tsx";
 import { QueuedPrompts } from "./QueuedPrompts.tsx";
+import { SubagentPanel } from "./SubagentPanel.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { SIDEBAR_DOCK_MIN_WIDTH } from "./sidebar/layout.ts";
 import { dispatchCommand } from "../commands/dispatch.ts";
@@ -133,6 +134,7 @@ export function App({ onExit }: { onExit: ExitHandler }) {
                         >
                             {launching ? null : <MessageList />}
                             <QueuedPrompts />
+                            <SubagentPanel />
                             <BottomDock
                                 launching={launching}
                                 hintIndex={hintIndex}

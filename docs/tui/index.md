@@ -116,6 +116,12 @@ While a turn is streaming, `Enter` queues the message instead: it shows
 above the composer and sends in order when the previous turn ends. Click a
 queued bubble to delete or copy it.
 
+Sub-agents run in their own sessions. While one is running, the status bar
+shows `↓ n subagents`; click it (or press `↓` on an empty composer) to open
+the subagent panel, then `Enter` on a row to view that child's transcript in
+the same tab. The composer is hidden there — the child view is read-only —
+and `Esc` (or the breadcrumb) climbs back to the parent session.
+
 The permission mode is per turn and lasts for the session: it is sent with each
 request, so the backend rebuilds the agent for that mode instead of restarting,
 and a fresh launch returns to whatever `permissions.json` says. The mode is

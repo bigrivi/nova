@@ -9,6 +9,12 @@ import { create } from "zustand";
 export type TabUnread = "activity" | "error";
 export type TabAttention = "approval" | "question";
 
+export type ViewStackEntry = {
+    sessionId: string;
+    agentKey: string;
+    title: string;
+};
+
 export type SessionTab = {
     id: string;
     sessionId: string | null;
@@ -17,6 +23,8 @@ export type SessionTab = {
     unread: TabUnread | null;
     /** Set while the tab waits on the user. */
     attention: TabAttention | null;
+    /** Parent views pushed when drilling into a subagent session. */
+    viewStack: ViewStackEntry[];
 };
 
 /** Resume cursors are written on every frame, so they deliberately live
@@ -65,19 +73,49 @@ type TabState = {
     adopt: (id: string, sessionId: string) => void;
     setTitle: (sessionId: string, title: string) => void;
     renameTab: (id: string, title: string) => void;
-    hydrate: (tabs: { sessionId: string; title?: string }[]) => void;
+    hydrate: (tabs: { sessionId: string; title?: string; viewStack?: ViewStackEntry[] }[]) => void;
     removeTabs: (ids: string[]) => void;
     markTurnEnded: (id: string, ok: boolean) => void;
     clearUnread: (id: string) => void;
     setAttention: (id: string, attention: TabAttention | null) => void;
     setFocused: (focused: boolean) => void;
     setEnabled: (enabled: boolean) => void;
+    pushView: (id: string, entry: ViewStackEntry, nextSessionId: string) => void;
+    popView: (id: string) => ViewStackEntry | null;
     cycle: (offset: 1 | -1) => void;
     reset: () => void;
 };
 
 function makeTabId(): string {
     return `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** Clean a persisted stack: drop empties/dupes, fill missing fields. */
+function sanitizeViewStack(
+    stack: ViewStackEntry[] | undefined,
+    currentSessionId: string,
+): ViewStackEntry[] {
+    if (!Array.isArray(stack)) return [];
+    const out: ViewStackEntry[] = [];
+    for (const item of stack) {
+        if (item === null || typeof item !== "object") continue;
+        const record = item as Partial<ViewStackEntry>;
+        const sessionId =
+            typeof record.sessionId === "string"
+                ? record.sessionId.trim()
+                : "";
+        if (!sessionId || sessionId === currentSessionId) continue;
+        if (out.some((e) => e.sessionId === sessionId)) continue;
+        out.push({
+            sessionId,
+            agentKey: typeof record.agentKey === "string" ? record.agentKey : "",
+            title:
+                typeof record.title === "string" && record.title.trim()
+                    ? record.title.trim()
+                    : "Session",
+        });
+    }
+    return out;
 }
 
 export const useTabStore = create<TabState>((set, get) => ({
@@ -94,6 +132,7 @@ export const useTabStore = create<TabState>((set, get) => ({
             title: options.title ?? NEW_TAB_TITLE,
             unread: null,
             attention: null,
+            viewStack: [],
         };
         set((state) => ({ tabs: [...state.tabs, tab] }));
         return tab;
@@ -122,6 +161,9 @@ export const useTabStore = create<TabState>((set, get) => ({
         const remaining = state.tabs.filter((tab) => tab.id !== target);
         if (closedTab.sessionId) {
             sequences.delete(closedTab.sessionId);
+        }
+        for (const entry of closedTab.viewStack) {
+            sequences.delete(entry.sessionId);
         }
         const nextId =
             state.activeId === target
@@ -164,11 +206,26 @@ export const useTabStore = create<TabState>((set, get) => ({
 
     setTitle: (sessionId, title) =>
         set((state) => ({
-            tabs: state.tabs.map((tab) =>
-                tab.sessionId === sessionId && tab.title !== title
-                    ? { ...tab, title }
-                    : tab,
-            ),
+            tabs: state.tabs.map((tab) => {
+                const stackHit = tab.viewStack.some(
+                    (entry) =>
+                        entry.sessionId === sessionId && entry.title !== title,
+                );
+                if (tab.sessionId === sessionId && tab.title !== title) {
+                    return { ...tab, title };
+                }
+                if (stackHit) {
+                    return {
+                        ...tab,
+                        viewStack: tab.viewStack.map((entry) =>
+                            entry.sessionId === sessionId
+                                ? { ...entry, title }
+                                : entry,
+                        ),
+                    };
+                }
+                return tab;
+            }),
         })),
 
     renameTab: (id, title) =>
@@ -199,10 +256,42 @@ export const useTabStore = create<TabState>((set, get) => ({
                     title: entry.title?.trim() || "Session",
                     unread: null,
                     attention: null,
+                    viewStack: sanitizeViewStack(entry.viewStack, sessionId),
                 });
             }
             return { tabs, activeId: null };
         }),
+
+    pushView: (id, entry, nextSessionId) =>
+        set((state) => ({
+            tabs: state.tabs.map((tab) =>
+                tab.id === id
+                    ? {
+                          ...tab,
+                          viewStack: [...tab.viewStack, entry],
+                          sessionId: nextSessionId,
+                      }
+                    : tab,
+            ),
+        })),
+
+    popView: (id) => {
+        const tab = get().tabs.find((item) => item.id === id);
+        if (!tab || tab.viewStack.length === 0) return null;
+        const entry = tab.viewStack[tab.viewStack.length - 1]!;
+        set((state) => ({
+            tabs: state.tabs.map((item) =>
+                item.id === id
+                    ? {
+                          ...item,
+                          viewStack: item.viewStack.slice(0, -1),
+                          sessionId: entry.sessionId,
+                      }
+                    : item,
+            ),
+        }));
+        return entry;
+    },
 
     removeTabs: (ids) =>
         set((state) => {
@@ -214,7 +303,10 @@ export const useTabStore = create<TabState>((set, get) => ({
             const droppedSessions = new Set(
                 state.tabs
                     .filter((tab) => drop.has(tab.id))
-                    .map((tab) => tab.sessionId)
+                    .flatMap((tab) => [
+                        tab.sessionId,
+                        ...tab.viewStack.map((entry) => entry.sessionId),
+                    ])
                     .filter((id): id is string => id != null),
             );
             for (const sessionId of droppedSessions) {
