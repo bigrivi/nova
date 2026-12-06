@@ -200,30 +200,6 @@ def _render_content(content: str, content_type: str, format: str) -> str:
     return content
 
 
-@tool(
-    name="web_fetch",
-    description="Fetch content from a URL. Use to retrieve and analyze web pages, API responses, or documentation. Returns content in markdown format by default.",
-    parameters={
-        "type": "object",
-        "properties": {
-            "url": {
-                "type": "string",
-                "description": "The URL to fetch",
-            },
-            "format": {
-                "type": "string",
-                "description": "Response format: 'text', 'markdown', or 'html'. Default: 'markdown'",
-                "enum": ["text", "markdown", "html"],
-                "default": "markdown",
-            },
-            "timeout": {
-                "type": "number",
-                "description": "Optional timeout in seconds (max 120). Default: 30",
-            },
-        },
-        "required": ["url"],
-    },
-)
 def _clamp_char_limit(value: object) -> int:
     """Clamp a model-supplied character budget into the supported range.
 
