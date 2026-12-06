@@ -40,6 +40,9 @@ async def ensure_db() -> NovaRepository:
 
 async def init_db(config: DatabaseConfig | None = None) -> NovaRepository:
     global _db
+    # Replacing the process-global instance without closing the old one
+    # leaks its aiosqlite worker thread (non-daemon; blocks interpreter exit).
+    await close_db()
     from nova.db.data_source import (
         DataSourceConfig,
         DataSourceType,

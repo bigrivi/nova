@@ -21,6 +21,23 @@ def _test_settings_home(monkeypatch, tmp_path):
     get_settings.cache_clear()
 
 
+def pytest_sessionfinish(session, exitstatus):
+    """Close the process-global DB before interpreter shutdown.
+
+    The aiosqlite connection behind ``ensure_db`` owns a non-daemon worker
+    thread; left open (the common case for app-level tests that never call
+    close_db), thread shutdown joins it forever and pytest never exits.
+    init_db closing the instance it replaces covers mid-session swaps; this
+    covers whatever instance is current at the end.
+    """
+    import asyncio
+
+    from nova.db.database import _db, close_db
+
+    if _db is not None:
+        asyncio.run(close_db())
+
+
 @pytest.fixture(autouse=True)
 def _reset_session_manager():
     """Drop the process-global SessionManager between tests.
