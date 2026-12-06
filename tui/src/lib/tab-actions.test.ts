@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { selectIsLaunching, useChatStore } from "../stores/chat-store.ts";
+import {
+    chatSlice,
+    selectIsLaunching,
+    useChatStore,
+} from "../stores/chat-store.ts";
 import { useTabStore } from "../stores/tab-store.ts";
 import { ensureStartupDraft, selectTab } from "./tab-actions.ts";
 
@@ -45,7 +49,7 @@ describe("draft tabs", () => {
         expect(useTabStore.getState().tabs.map((tab) => tab.id)).toContain(
             draft.id,
         );
-        expect(useChatStore.getState().byId[draft.id]?.messages).toHaveLength(1);
+        expect(chatSlice(draft.id).messages).toHaveLength(1);
     });
 
     test("a draft that learned its session id is a real tab", () => {

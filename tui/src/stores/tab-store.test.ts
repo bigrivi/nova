@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
     NEW_TAB_TITLE,
-    tabSequence,
-    setTabSequence,
+    sessionSequence,
+    setSessionSequence,
     useTabStore,
 } from "./tab-store.ts";
 
@@ -129,12 +129,24 @@ describe("tab store", () => {
         ).toBe("Renamed");
     });
 
-    test("the resume cursor survives tab updates but not a reset", () => {
-        const tab = useTabStore.getState().create();
-        setTabSequence(tab.id, 42);
-        expect(tabSequence(tab.id)).toBe(42);
+    test("the resume cursor is keyed by session and dies with its close", () => {
+        const tab = useTabStore.getState().create({ sessionId: "s1" });
+        setSessionSequence("s1", 42);
+        expect(sessionSequence("s1")).toBe(42);
+        // Unrelated tab updates leave the cursor alone.
+        useTabStore.getState().select(tab.id);
+        expect(sessionSequence("s1")).toBe(42);
+        // Closing the tab drops its cursor; later frames do not recreate it.
+        useTabStore.getState().close(tab.id);
+        expect(sessionSequence("s1")).toBe(0);
+        setSessionSequence("s1", 7);
+        expect(sessionSequence("s1")).toBe(0);
+        // A reset clears the cursors that close left behind.
+        useTabStore.getState().create({ sessionId: "s2" });
+        setSessionSequence("s2", 9);
+        expect(sessionSequence("s2")).toBe(9);
         useTabStore.getState().reset();
-        expect(tabSequence(tab.id)).toBe(0);
+        expect(sessionSequence("s2")).toBe(0);
     });
 
     test("tab mode is on by default and survives a reset", () => {

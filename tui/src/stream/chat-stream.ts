@@ -33,6 +33,7 @@ import { useAskUserStore, type AskQuestion } from "../stores/ask-user-store.ts";
 import {
     chatSlice,
     getChatState,
+    sliceForSession,
     useChatStore,
 } from "../stores/chat-store.ts";
 import { useCompactionStore } from "../stores/compaction-store.ts";
@@ -40,7 +41,7 @@ import { useCtxStore } from "../stores/ctx-store.ts";
 import { usePermissionStore } from "../stores/permission-store.ts";
 import { useToastStore } from "../stores/toast-store.ts";
 import { parseTodos, useTodoStore } from "../stores/todo-store.ts";
-import { activeTab, tabForSession, setTabSequence, tabSequence, useTabStore, NEW_TAB_TITLE } from "../stores/tab-store.ts";
+import { activeTab, tabForSession, sessionSequence, setSessionSequence, useTabStore, NEW_TAB_TITLE } from "../stores/tab-store.ts";
 import { WORKSPACE_DIR } from "../workspace.ts";
 import { truncateEnd } from "../lib/display-width.ts";
 import type { NovaAttachmentData, NovaStreamEvent } from "../api/types.ts";
@@ -334,14 +335,20 @@ export function enqueueChatStream(options: ChatRunOptions): string {
 }
 
 /** Start the next queued turn, if any. False when there is nothing to run. */
-function drainQueuedTurn(tabId: string): boolean {
+function drainQueuedTurn(tabId: string, sessionId?: string | null): boolean {
     if (!useTabStore.getState().tabs.some((tab) => tab.id === tabId)) {
         return false;
     }
-    if (chatSlice(tabId).isStreaming) {
+    if (
+        sessionId
+            ? sliceForSession(sessionId).isStreaming
+            : chatSlice(tabId).isStreaming
+    ) {
         return false;
     }
-    const next = useChatStore.getState().takeNextQueuedTurn(tabId);
+    const next = useChatStore
+        .getState()
+        .takeNextQueuedTurn(tabId, sessionId);
     if (!next) {
         return false;
     }
@@ -374,7 +381,7 @@ export async function resumeChatStream(sessionId: string): Promise<void> {
         tabId: tab.id,
         message: "",
         resumeSessionId: sessionId,
-        resumeFromSequence: tabSequence(tab.id),
+        resumeFromSequence: sessionSequence(sessionId),
     });
 }
 
@@ -405,6 +412,7 @@ async function runTurn(options: TurnOptions): Promise<void> {
     const slice = chatSlice(tabId);
     const sessionId = options.resumeSessionId ?? slice.sessionId ?? tab.sessionId;
     let liveSessionId = sessionId;
+    const runSessionId = () => liveSessionId ?? sessionId ?? undefined;
     const runId = ++runCounter;
     const resuming = options.resumeFromSequence != null;
 
@@ -419,6 +427,7 @@ async function runTurn(options: TurnOptions): Promise<void> {
                 display,
                 options.attachments?.map((attachment) => attachment.name),
                 tabId,
+                runSessionId(),
             );
         // Optimistic title until the server publishes its own, matching the
         // web frontend: an untitled tab is hard to pick out of a strip.
@@ -434,9 +443,13 @@ async function runTurn(options: TurnOptions): Promise<void> {
     const assistantId =
         regenerating && options.regenerateAssistantId
             ? options.regenerateAssistantId
-            : useChatStore.getState().startAssistantMessage(tabId);
+            : useChatStore
+                  .getState()
+                  .startAssistantMessage(tabId, runSessionId());
     if (regenerating && options.regenerateAssistantId) {
-        useChatStore.getState().resetAssistantMessage(assistantId, tabId);
+        useChatStore
+            .getState()
+            .resetAssistantMessage(assistantId, tabId, runSessionId());
     }
     if (sessionId) {
         expectOwnActive.add(sessionId);
@@ -455,7 +468,7 @@ async function runTurn(options: TurnOptions): Promise<void> {
 
     const effects: StreamEffects = {
         runId,
-        getSessionId: () => chatSlice(tabId).sessionId,
+        getSessionId: () => runSessionId() ?? chatSlice(tabId).sessionId,
         setSessionId: (id) => {
             liveSessionId = id;
             useChatStore.getState().setSessionId(id, tabId);
@@ -517,45 +530,62 @@ async function runTurn(options: TurnOptions): Promise<void> {
                 useCompactionStore.getState().end();
             }
         },
-        setRetry: (retry) => useChatStore.getState().setRetry(retry, tabId),
+        setRetry: (retry) =>
+            useChatStore.getState().setRetry(retry, tabId, runSessionId()),
         setPending: (messageId, pending) =>
-            useChatStore.getState().setPending(messageId, pending, tabId),
+            useChatStore
+                .getState()
+                .setPending(messageId, pending, tabId, runSessionId()),
         insertWakeMessage: (text, wakeFor, variant) =>
             useChatStore
                 .getState()
-                .insertWakeMessage(text, wakeFor, variant, tabId),
+                .insertWakeMessage(text, wakeFor, variant, tabId, runSessionId()),
         startTextPart: (messageId) =>
-            useChatStore.getState().startTextPart(messageId, tabId),
+            useChatStore
+                .getState()
+                .startTextPart(messageId, tabId, runSessionId()),
         appendTextDelta: (messageId, delta) =>
-            useChatStore.getState().appendTextDelta(messageId, delta, tabId),
+            useChatStore
+                .getState()
+                .appendTextDelta(messageId, delta, tabId, runSessionId()),
         startReasoningPart: (messageId) =>
-            useChatStore.getState().startReasoningPart(messageId, tabId),
+            useChatStore
+                .getState()
+                .startReasoningPart(messageId, tabId, runSessionId()),
         appendReasoningDelta: (messageId, delta) =>
             useChatStore
                 .getState()
-                .appendReasoningDelta(messageId, delta, tabId),
+                .appendReasoningDelta(messageId, delta, tabId, runSessionId()),
         endReasoningPart: (messageId, elapsedMs) =>
             useChatStore
                 .getState()
-                .endReasoningPart(messageId, elapsedMs, tabId),
+                .endReasoningPart(messageId, elapsedMs, tabId, runSessionId()),
         startToolCall: (messageId, tool) =>
-            useChatStore.getState().startToolCall(messageId, tool, tabId),
+            useChatStore
+                .getState()
+                .startToolCall(messageId, tool, tabId, runSessionId()),
         setToolInput: (messageId, toolCallId, input) =>
             useChatStore
                 .getState()
-                .setToolInput(messageId, toolCallId, input, tabId),
+                .setToolInput(messageId, toolCallId, input, tabId, runSessionId()),
         setToolOutput: (messageId, toolCallId, output) =>
             useChatStore
                 .getState()
-                .setToolOutput(messageId, toolCallId, output, tabId),
+                .setToolOutput(
+                    messageId,
+                    toolCallId,
+                    output,
+                    tabId,
+                    runSessionId(),
+                ),
         setToolStatus: (messageId, toolCallId, status) =>
             useChatStore
                 .getState()
-                .setToolStatus(messageId, toolCallId, status, tabId),
+                .setToolStatus(messageId, toolCallId, status, tabId, runSessionId()),
         failToolCall: (messageId, toolCallId, message) =>
             useChatStore
                 .getState()
-                .failToolCall(messageId, toolCallId, message, tabId),
+                .failToolCall(messageId, toolCallId, message, tabId, runSessionId()),
     };
 
     const onEvent = (event: NovaStreamEvent): void => {
@@ -565,15 +595,27 @@ async function runTurn(options: TurnOptions): Promise<void> {
         }
         applyStreamEvent(event, assistantId, effects, acc);
     };
-    const onSequence = (sequence: number): void =>
-        setTabSequence(tabId, sequence);
+    const onSequence = (sequence: number): void => {
+        const sid = runSessionId();
+        if (sid) {
+            setSessionSequence(sid, sequence);
+        }
+    };
     const onResync = (): void =>
-        useChatStore.getState().resetAssistantMessage(assistantId, tabId);
+        useChatStore
+            .getState()
+            .resetAssistantMessage(assistantId, tabId, runSessionId());
 
     try {
         if (regenerating) {
             if (!sessionId) {
-                useChatStore.getState().failStream("No session to regenerate.", tabId);
+                useChatStore
+                    .getState()
+                    .failStream(
+                        "No session to regenerate.",
+                        tabId,
+                        runSessionId(),
+                    );
                 return;
             }
             await regenerateChat({
@@ -612,16 +654,18 @@ async function runTurn(options: TurnOptions): Promise<void> {
         if (resuming && !sawFrame) {
             // The server had already finished the turn: reattaching produced no
             // frames, so do not leave an empty assistant bubble behind.
-            useChatStore.getState().dropMessage(assistantId, tabId);
-            useChatStore.getState().completeStream(tabId);
+            useChatStore
+                .getState()
+                .dropMessage(assistantId, tabId, runSessionId());
+            useChatStore.getState().completeStream(tabId, runSessionId());
             return;
         }
         // A cancelled turn keeps its partial answer, but says so: the abort
         // frame is the only record that the model was cut off rather than done.
         if (sawAbort) {
-            useChatStore.getState().stopStream(tabId);
+            useChatStore.getState().stopStream(tabId, runSessionId());
         } else {
-            useChatStore.getState().completeStream(tabId);
+            useChatStore.getState().completeStream(tabId, runSessionId());
         }
         useTabStore.getState().markTurnEnded(tabId, true);
         clearStaleApproval(runId, false);
@@ -636,14 +680,14 @@ async function runTurn(options: TurnOptions): Promise<void> {
             .failStream(
                 err instanceof Error ? err.message : String(err),
                 tabId,
+                runSessionId(),
             );
         useTabStore.getState().markTurnEnded(tabId, false);
         clearStaleApproval(runId, true);
     } finally {
         controllers.delete(tabId);
-        const finishedSessionId =
-            liveSessionId ?? chatSlice(tabId).sessionId;
-        const startedQueued = drainQueuedTurn(tabId);
+        const finishedSessionId = runSessionId();
+        const startedQueued = drainQueuedTurn(tabId, finishedSessionId);
         if (finishedSessionId) {
             expectOwnActive.delete(finishedSessionId);
             // The turn changed this session's spend, so refresh its bucket even

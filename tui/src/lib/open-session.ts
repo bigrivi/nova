@@ -15,7 +15,7 @@ import {
     getSessionRoute,
     listMessages,
 } from "../api/nova-api.ts";
-import { chatSlice, useChatStore, type TuiMessage } from "../stores/chat-store.ts";
+import { sliceForSession, useChatStore, type TuiMessage } from "../stores/chat-store.ts";
 import { useApprovalStore } from "../stores/approval-store.ts";
 import { useAskUserStore } from "../stores/ask-user-store.ts";
 import { NEW_TAB_TITLE, useTabStore } from "../stores/tab-store.ts";
@@ -88,7 +88,7 @@ export async function openSession(
 
     // A tab that is already streaming must not be reloaded from history: the
     // live turn's message ids would stop matching the fetched transcript.
-    if (chatSlice(tab.id).isStreaming) {
+    if (sliceForSession(sessionId).isStreaming) {
         markTabLoaded(tab.id);
         if (!tabId) {
             selectTab(tab.id);
@@ -98,11 +98,11 @@ export async function openSession(
 
     // A history fetch that overlaps a turn must not replace the live
     // transcript; the stream's messages are authoritative.
-    const baseline = chatSlice(tab.id).messages.length;
+    const baseline = sliceForSession(sessionId).messages.length;
     const records = await listMessages(sessionId);
     if (
-        chatSlice(tab.id).isStreaming ||
-        chatSlice(tab.id).messages.length > baseline
+        sliceForSession(sessionId).isStreaming ||
+        sliceForSession(sessionId).messages.length > baseline
     ) {
         markTabLoaded(tab.id);
         if (!tabId) {
@@ -113,7 +113,7 @@ export async function openSession(
     const messages = recordsToMessages(records);
     useChatStore
         .getState()
-        .loadHistory(sessionId, messages, tab.id);
+        .loadHistory(sessionId, messages, tab.id, sessionId);
 
     const fallbackTitle = title ?? titleFromMessages(messages);
     const current = useTabStore
@@ -123,13 +123,13 @@ export async function openSession(
         useTabStore.getState().setTitle(sessionId, fallbackTitle);
     }
 
-    if (agentKey && agentKey !== chatSlice(tab.id).agentKey) {
+    if (agentKey && agentKey !== sliceForSession(sessionId).agentKey) {
         // The conversation belongs to an agent; continuing it under whichever
         // agent happens to be selected would change its prompt and tools.
         const agent = await getAgent(agentKey);
         useChatStore
             .getState()
-            .setAgent(agentKey, agent?.name ?? agentKey, tab.id);
+            .setAgent(agentKey, agent?.name ?? agentKey, tab.id, sessionId);
     }
 
     const route = await getSessionRoute(sessionId);
@@ -141,6 +141,7 @@ export async function openSession(
                 reasoningEffort: route.reasoning_effort ?? "",
             },
             tab.id,
+            sessionId,
         );
     }
 
@@ -151,7 +152,7 @@ export async function openSession(
 
     // Reopening a session whose turn is still running must reattach: the replay
     // carries a pending approval back into the dialog and then live-tails.
-    if (!chatSlice(tab.id).isStreaming) {
+    if (!sliceForSession(sessionId).isStreaming) {
         const status = await getChatStreamStatus(sessionId).catch(() => null);
         if (
             status &&

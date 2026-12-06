@@ -42,21 +42,21 @@ test("an agent is restored only for a startup tab with an agent key", () => {
     const startupTabIds = new Set([tab.id]);
 
     syncAgentsFromSessions([session("s1", "alpha")], startupTabIds);
-    expect(useChatStore.getState().byId[tab.id]?.agentKey).toBe("alpha");
+    expect(useChatStore.getState().byId["s1"]?.agentKey).toBe("alpha");
 
     // A tab opened after startup does not inherit the session's agent.
-    const later = useTabStore.getState().create({ sessionId: "s2" });
+    useTabStore.getState().create({ sessionId: "s2" });
     syncAgentsFromSessions(
         [session("s1", "alpha"), session("s2", "beta")],
         startupTabIds,
     );
-    expect(useChatStore.getState().byId[later.id]?.agentKey).toBeUndefined();
+    expect(useChatStore.getState().byId["s2"]?.agentKey).toBeUndefined();
 });
 
 test("a session without an agent key leaves the tab alone", () => {
     const tab = useTabStore.getState().create({ sessionId: "s1" });
     syncAgentsFromSessions([session("s1", "")], new Set([tab.id]));
-    expect(useChatStore.getState().byId[tab.id]?.agentKey).toBeUndefined();
+    expect(useChatStore.getState().byId["s1"]?.agentKey).toBeUndefined();
 });
 
 test("a pending prompt badges the tab that waits for the user", () => {

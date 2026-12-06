@@ -2,7 +2,7 @@
  *
  *  A tab id never changes, including when a draft tab learns its real session id
  *  from the first `data-nova-session` frame. The session id is just a field, so
- *  per-tab state can key on the tab id for the tab's whole lifetime.
+ *  tab chrome keys on the tab id; chat slices key on the session id instead.
  */
 import { create } from "zustand";
 
@@ -21,17 +21,20 @@ export type SessionTab = {
 
 /** Resume cursors are written on every frame, so they deliberately live
  *  outside the reactive tab objects: a streaming tab must not re-render the
- *  whole strip hundreds of times per turn. */
+ *  whole strip hundreds of times per turn. Keys are session ids. */
 const sequences = new Map<string, number>();
 
-export function tabSequence(id: string): number {
+export function sessionSequence(id: string): number {
     return sequences.get(id) ?? 0;
 }
 
-export function setTabSequence(id: string, sequence: number): void {
-    // Frames from a tab that was closed mid-turn still arrive; do not recreate
-    // a cursor for a tab the strip no longer has.
-    if (!useTabStore.getState().tabs.some((tab) => tab.id === id)) {
+export function setSessionSequence(id: string, sequence: number): void {
+    // Frames from a session whose tab closed mid-turn still arrive; do not
+    // recreate a cursor for a session the strip no longer has.
+    if (
+        !id ||
+        !useTabStore.getState().tabs.some((tab) => tab.sessionId === id)
+    ) {
         return;
     }
     sequences.set(id, sequence);
@@ -117,7 +120,9 @@ export const useTabStore = create<TabState>((set, get) => ({
         if (index === -1) return null;
         const closedTab = state.tabs[index]!;
         const remaining = state.tabs.filter((tab) => tab.id !== target);
-        sequences.delete(target);
+        if (closedTab.sessionId) {
+            sequences.delete(closedTab.sessionId);
+        }
         const nextId =
             state.activeId === target
                 ? (remaining[index]?.id ?? remaining[index - 1]?.id ?? null)
@@ -206,8 +211,14 @@ export const useTabStore = create<TabState>((set, get) => ({
             if (tabs.length === state.tabs.length) {
                 return state;
             }
-            for (const id of drop) {
-                sequences.delete(id);
+            const droppedSessions = new Set(
+                state.tabs
+                    .filter((tab) => drop.has(tab.id))
+                    .map((tab) => tab.sessionId)
+                    .filter((id): id is string => id != null),
+            );
+            for (const sessionId of droppedSessions) {
+                sequences.delete(sessionId);
             }
             return {
                 tabs,

@@ -1,8 +1,9 @@
 /** Chat state: messages (parts structure), session, streaming state, per-tab slices.
  *
  *  The top-level fields are always the *active* tab's slice, which keeps every
- *  transcript reader unchanged. `byId` holds the inactive tabs so a background
- *  stream can keep writing while another tab is on screen.
+ *  transcript reader unchanged. `byId` holds the inactive views keyed by
+ *  session id (drafts by `draft:<tabId>`), so a background stream keeps
+ *  writing while another tab is on screen.
  */
 import { create } from "zustand";
 import { useTabStore } from "./tab-store.ts";
@@ -97,98 +98,150 @@ type ChatState = ChatSlice & {
     byId: Record<string, ChatSlice>;
 
     setSessionId: (sessionId: string, tabId?: string | null) => void;
-    setRetry: (retry: RetryState | null, tabId?: string | null) => void;
+    setRetry: (
+        retry: RetryState | null,
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => void;
     setPending: (
         messageId: string,
         pending: boolean,
         tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
     addUserMessage: (
         text: string,
         images?: string[],
         tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
     insertWakeMessage: (
         text: string,
         wakeFor: string,
         variant?: string,
         tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
-    startAssistantMessage: (tabId?: string | null) => string;
-    startTextPart: (messageId: string, tabId?: string | null) => void;
+    startAssistantMessage: (
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => string;
+    startTextPart: (
+        messageId: string,
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => void;
     appendTextDelta: (
         messageId: string,
         delta: string,
         tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
-    startReasoningPart: (messageId: string, tabId?: string | null) => void;
+    startReasoningPart: (
+        messageId: string,
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => void;
     appendReasoningDelta: (
         messageId: string,
         delta: string,
         tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
     endReasoningPart: (
         messageId: string,
         elapsedMs: number | null,
         tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
     startToolCall: (
         messageId: string,
         tool: { toolCallId: string; toolName: string },
         tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
     setToolInput: (
         messageId: string,
         toolCallId: string,
         input: unknown,
         tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
     setToolOutput: (
         messageId: string,
         toolCallId: string,
         output: unknown,
         tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
     setToolStatus: (
         messageId: string,
         toolCallId: string,
         status: ToolCallPart["status"],
         tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
     failToolCall: (
         messageId: string,
         toolCallId: string,
         message: string,
         tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
-    completeStream: (tabId?: string | null) => void;
-    stopStream: (tabId?: string | null) => void;
-    failStream: (error: string, tabId?: string | null) => void;
-    dropMessage: (messageId: string, tabId?: string | null) => void;
+    completeStream: (
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => void;
+    stopStream: (tabId?: string | null, sessionId?: string | null) => void;
+    failStream: (
+        error: string,
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => void;
+    dropMessage: (
+        messageId: string,
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => void;
     /** Replace the text of a message in place, for an edited question. */
     replaceMessageText: (
         messageId: string,
         text: string,
         tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
     /** Drop every message after *messageId*, for an edited question. */
-    dropMessagesAfter: (messageId: string, tabId?: string | null) => void;
+    dropMessagesAfter: (
+        messageId: string,
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => void;
     resetAssistantMessage: (
         messageId: string,
         tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
     loadHistory: (
         sessionId: string,
         messages: TuiMessage[],
         tabId?: string | null,
+        forSessionId?: string | null,
     ) => void;
-    setRoute: (route: RouteSelection, tabId?: string | null) => void;
+    setRoute: (
+        route: RouteSelection,
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => void;
     setAgent: (
         agentKey: string,
         agentName: string,
         tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
-    clearMessages: (tabId?: string | null) => void;
+    clearMessages: (
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => void;
     activate: (
         nextId: string | null,
         previousId: string | null,
@@ -199,9 +252,17 @@ type ChatState = ChatSlice & {
     enqueueQueuedTurn: (
         turn: Omit<QueuedTurn, "id">,
         tabId?: string | null,
+        sessionId?: string | null,
     ) => string;
-    takeNextQueuedTurn: (tabId?: string | null) => QueuedTurn | undefined;
-    removeQueuedTurn: (id: string, tabId?: string | null) => void;
+    takeNextQueuedTurn: (
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => QueuedTurn | undefined;
+    removeQueuedTurn: (
+        id: string,
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => void;
 };
 
 function makeId(): string {
@@ -321,11 +382,33 @@ function emptySlice(state: ChatSlice): ChatSlice {
     };
 }
 
-export const useChatStore = create<ChatState>((set) => {
+function draftKey(tabId: string): string {
+    return `draft:${tabId}`;
+}
+
+/** Which byId key the tab currently views: its session, or a draft key. */
+function viewedKey(tabId: string | null | undefined): string | null {
+    const tabs = useTabStore.getState();
+    if (tabId == null) {
+        const active = tabs.tabs.find((tab) => tab.id === tabs.activeId);
+        if (!active) {
+            return null;
+        }
+        return active.sessionId ?? draftKey(active.id);
+    }
+    const tab = tabs.tabs.find((item) => item.id === tabId);
+    if (!tab) {
+        return draftKey(tabId);
+    }
+    return tab.sessionId ?? draftKey(tab.id);
+}
+
+export const useChatStore = create<ChatState>()((set, get) => {
     /** Apply *patch* to one tab's slice, mirroring the active tab to the top level. */
     function writeSlice(
         tabId: string | null | undefined,
         patch: (slice: ChatSlice) => Partial<ChatSlice>,
+        sessionId?: string | null,
     ): void {
         if (
             tabId &&
@@ -334,18 +417,40 @@ export const useChatStore = create<ChatState>((set) => {
             return;
         }
         set((state) => {
-            const active = useTabStore.getState().activeId;
-            const key = tabId ?? active;
-            if (key == null) {
+            const activeKey = viewedKey(useTabStore.getState().activeId);
+            const sourceKey = sessionId ? sessionId : viewedKey(tabId);
+            if (sourceKey == null) {
                 return patch(topSlice(state));
             }
             const current =
-                key === active
+                state.byId[sourceKey] ??
+                (sourceKey === activeKey
                     ? topSlice(state)
-                    : (state.byId[key] ?? emptySlice(state));
+                    : {
+                          ...emptySlice(state),
+                          sessionId: sourceKey.startsWith("draft:")
+                              ? null
+                              : sourceKey,
+                      });
             const next: ChatSlice = { ...current, ...patch(current) };
-            const byId = { ...state.byId, [key]: next };
-            return key === active ? { ...next, byId } : { byId };
+            const byId = { ...state.byId };
+            let finalKey = sourceKey;
+            // A draft learns its real session id on the first stream frame.
+            if (
+                next.sessionId &&
+                sourceKey.startsWith("draft:") &&
+                next.sessionId !== sourceKey
+            ) {
+                delete byId[sourceKey];
+                finalKey = next.sessionId;
+            }
+            byId[finalKey] = next;
+            // Mirror when the write targeted the active view; the source check
+            // keeps a draft adopt on the active tab visible up top.
+            if (finalKey === activeKey || sourceKey === activeKey) {
+                return { ...next, byId };
+            }
+            return { byId };
         });
     }
 
@@ -367,435 +472,601 @@ export const useChatStore = create<ChatState>((set) => {
 
         // Returning the same state keeps the clearing call from re-rendering on
         // every heartbeat-sized event.
-        setRetry: (retry, tabId) =>
-            writeSlice(tabId, (slice) =>
-                slice.retry === null && retry === null ? {} : { retry },
+        setRetry: (retry, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) =>
+                    slice.retry === null && retry === null ? {} : { retry },
+                sessionId,
             ),
 
-        setPending: (messageId, pending, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: patchMessage(slice.messages, messageId, (msg) => {
-                    const hasPending = msg.parts.some(
-                        (part) => part.type === "pending",
-                    );
-                    if (pending && !hasPending) {
-                        return {
-                            ...msg,
-                            parts: [...msg.parts, { type: "pending" }],
-                        };
-                    }
-                    if (!pending && hasPending) {
-                        return {
-                            ...msg,
-                            parts: msg.parts.filter(
-                                (part) => part.type !== "pending",
-                            ),
-                        };
-                    }
-                    return msg;
+        setPending: (messageId, pending, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: patchMessage(slice.messages, messageId, (msg) => {
+                        const hasPending = msg.parts.some(
+                            (part) => part.type === "pending",
+                        );
+                        if (pending && !hasPending) {
+                            return {
+                                ...msg,
+                                parts: [...msg.parts, { type: "pending" }],
+                            };
+                        }
+                        if (!pending && hasPending) {
+                            return {
+                                ...msg,
+                                parts: msg.parts.filter(
+                                    (part) => part.type !== "pending",
+                                ),
+                            };
+                        }
+                        return msg;
+                    }),
                 }),
-            })),
+                sessionId,
+            ),
 
-        addUserMessage: (text, images, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: [
-                    ...slice.messages,
-                    {
+        addUserMessage: (text, images, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: [
+                        ...slice.messages,
+                        {
+                            id: makeId(),
+                            role: "user",
+                            parts: [
+                                {
+                                    type: "text",
+                                    text,
+                                    ...(images && images.length > 0
+                                        ? { images }
+                                        : {}),
+                                },
+                            ],
+                            status: "done",
+                        },
+                    ],
+                }),
+                sessionId,
+            ),
+
+        insertWakeMessage: (text, wakeFor, variant, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => {
+                    if (
+                        slice.messages.some((msg) => msg.wakeFor === wakeFor)
+                    ) {
+                        return {};
+                    }
+                    const message: TuiMessage = {
                         id: makeId(),
                         role: "user",
-                        parts: [
-                            {
-                                type: "text",
-                                text,
-                                ...(images && images.length > 0
-                                    ? { images }
-                                    : {}),
-                            },
-                        ],
+                        parts: [{ type: "text", text }],
                         status: "done",
-                    },
-                ],
-            })),
-
-        insertWakeMessage: (text, wakeFor, variant, tabId) =>
-            writeSlice(tabId, (slice) => {
-                if (slice.messages.some((msg) => msg.wakeFor === wakeFor)) {
-                    return {};
-                }
-                const message: TuiMessage = {
-                    id: makeId(),
-                    role: "user",
-                    parts: [{ type: "text", text }],
-                    status: "done",
-                    wakeFor,
-                    ...(variant ? { variant } : {}),
-                };
-                const last = slice.messages[slice.messages.length - 1];
-                // The resume stream seeds its assistant placeholder first; insert the
-                // wake message above it so the chip reads before its reply.
-                if (last?.role === "assistant" && last.status === "streaming") {
-                    return {
-                        messages: [
-                            ...slice.messages.slice(0, -1),
-                            message,
-                            last,
-                        ],
+                        wakeFor,
+                        ...(variant ? { variant } : {}),
                     };
-                }
-                return { messages: [...slice.messages, message] };
-            }),
-
-        startAssistantMessage: (tabId) => {
-            const id = makeId();
-            writeSlice(tabId, (slice) => ({
-                isStreaming: true,
-                messages: [
-                    ...slice.messages,
-                    {
-                        id,
-                        role: "assistant",
-                        parts: [{ type: "pending" }],
-                        status: "streaming",
-                    },
-                ],
-            }));
-            return id;
-        },
-
-        startTextPart: (messageId, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: patchMessage(slice.messages, messageId, (msg) => {
-                    const filtered = msg.parts.filter(
-                        (part) => part.type !== "pending",
-                    );
-                    const last = filtered[filtered.length - 1];
-                    if (last?.type === "text") {
-                        return filtered === msg.parts
-                            ? msg
-                            : { ...msg, parts: filtered };
-                    }
-                    return {
-                        ...msg,
-                        parts: [...filtered, { type: "text", text: "" }],
-                    };
-                }),
-            })),
-
-        appendTextDelta: (messageId, delta, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: patchMessage(slice.messages, messageId, (msg) => {
-                    const existing = lastPartOfType(msg.parts, "text");
-                    if (existing) {
+                    const last = slice.messages[slice.messages.length - 1];
+                    // The resume stream seeds its assistant placeholder first; insert the
+                    // wake message above it so the chip reads before its reply.
+                    if (
+                        last?.role === "assistant" &&
+                        last.status === "streaming"
+                    ) {
                         return {
-                            ...msg,
-                            parts: msg.parts.map((part) =>
-                                part === existing
-                                    ? { ...part, text: part.text + delta }
-                                    : part,
-                            ),
-                        };
-                    }
-                    return {
-                        ...msg,
-                        parts: [...msg.parts, { type: "text", text: delta }],
-                    };
-                }),
-            })),
-
-        startReasoningPart: (messageId, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: patchMessage(slice.messages, messageId, (msg) => {
-                    const filtered = msg.parts.filter(
-                        (part) => part.type !== "pending",
-                    );
-                    const last = filtered[filtered.length - 1];
-                    if (last?.type === "reasoning") {
-                        return filtered === msg.parts
-                            ? msg
-                            : { ...msg, parts: filtered };
-                    }
-                    return {
-                        ...msg,
-                        parts: [
-                            ...filtered,
-                            {
-                                type: "reasoning",
-                                text: "",
-                                elapsedMs: null,
-                                completed: false,
-                            },
-                        ],
-                    };
-                }),
-            })),
-
-        appendReasoningDelta: (messageId, delta, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: patchMessage(slice.messages, messageId, (msg) => {
-                    const reasoning = lastPartOfType(msg.parts, "reasoning");
-                    if (!reasoning) {
-                        return {
-                            ...msg,
-                            parts: [
-                                ...msg.parts,
-                                {
-                                    type: "reasoning",
-                                    text: delta,
-                                    elapsedMs: null,
-                                    completed: false,
-                                },
+                            messages: [
+                                ...slice.messages.slice(0, -1),
+                                message,
+                                last,
                             ],
                         };
                     }
-                    return {
-                        ...msg,
-                        parts: msg.parts.map((part) =>
-                            part === reasoning
-                                ? { ...part, text: part.text + delta }
-                                : part,
-                        ),
-                    };
-                }),
-            })),
+                    return { messages: [...slice.messages, message] };
+                },
+                sessionId,
+            ),
 
-        endReasoningPart: (messageId, elapsedMs, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: patchMessage(slice.messages, messageId, (msg) => {
-                    const reasoning = lastPartOfType(msg.parts, "reasoning");
-                    if (!reasoning) {
-                        return msg;
-                    }
-                    return {
-                        ...msg,
-                        parts: msg.parts.map((part) =>
-                            part === reasoning
-                                ? { ...part, completed: true, elapsedMs }
-                                : part,
-                        ),
-                    };
-                }),
-            })),
-
-        startToolCall: (messageId, tool, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: patchMessage(slice.messages, messageId, (msg) => ({
-                    ...msg,
-                    parts: [
-                        ...msg.parts.filter(
-                            (part) =>
-                                part.type !== "pending" &&
-                                (part.type !== "text" ||
-                                    part.text.trim() !== ""),
-                        ),
+        startAssistantMessage: (tabId, sessionId) => {
+            const id = makeId();
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    isStreaming: true,
+                    messages: [
+                        ...slice.messages,
                         {
-                            type: "tool-call",
-                            toolCallId: tool.toolCallId,
-                            toolName: tool.toolName,
-                            argsText: "",
-                            args: null,
-                            outputText: "",
-                            status: "running",
+                            id,
+                            role: "assistant",
+                            parts: [{ type: "pending" }],
+                            status: "streaming",
                         },
                     ],
-                })),
-            })),
-
-        setToolInput: (messageId, toolCallId, input, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: patchToolPart(
-                    slice.messages,
-                    messageId,
-                    toolCallId,
-                    (part) => ({
-                        ...part,
-                        argsText: toDisplayText(input),
-                        args: toArgsObject(input),
-                    }),
-                ),
-            })),
-
-        setToolOutput: (messageId, toolCallId, output, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: patchToolPart(
-                    slice.messages,
-                    messageId,
-                    toolCallId,
-                    (part) => ({
-                        ...part,
-                        outputText: toDisplayText(output),
-                        status: "done",
-                    }),
-                ),
-            })),
-
-        setToolStatus: (messageId, toolCallId, status, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: patchToolPart(
-                    slice.messages,
-                    messageId,
-                    toolCallId,
-                    (part) => ({ ...part, status }),
-                ),
-            })),
-
-        failToolCall: (messageId, toolCallId, message, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: patchToolPart(
-                    slice.messages,
-                    messageId,
-                    toolCallId,
-                    (part) => ({
-                        ...part,
-                        status: "error",
-                        error: message,
-                    }),
-                ),
-            })),
-
-        completeStream: (tabId) =>
-            writeSlice(tabId, (slice) => ({
-                isStreaming: false,
-                retry: null,
-                messages: slice.messages.map((msg) =>
-                    msg.status === "streaming"
-                        ? {
-                              ...msg,
-                              status: "done",
-                              parts: settleParts(msg.parts),
-                          }
-                        : msg,
-                ),
-            })),
-
-        stopStream: (tabId) =>
-            writeSlice(tabId, (slice) => ({
-                isStreaming: false,
-                retry: null,
-                messages: slice.messages.map((msg) =>
-                    msg.status === "streaming"
-                        ? {
-                              ...msg,
-                              status: "done",
-                              stopped: true,
-                              parts: settleParts(msg.parts),
-                          }
-                        : msg,
-                ),
-            })),
-
-        failStream: (error, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                isStreaming: false,
-                retry: null,
-                messages: slice.messages.map((msg) =>
-                    msg.status === "streaming"
-                        ? {
-                              ...msg,
-                              status: "error",
-                              error,
-                              parts: settleParts(msg.parts),
-                          }
-                        : msg,
-                ),
-            })),
-
-        resetAssistantMessage: (messageId, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: patchMessage(slice.messages, messageId, (msg) => ({
-                    ...msg,
-                    status: "streaming",
-                    error: undefined,
-                    // Regenerating a cancelled answer must not inherit its marker.
-                    stopped: undefined,
-                    parts: [{ type: "pending" }],
-                })),
-            })),
-
-        dropMessage: (messageId, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: slice.messages.filter((msg) => msg.id !== messageId),
-            })),
-
-        replaceMessageText: (messageId, text, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                messages: patchMessage(slice.messages, messageId, (msg) => ({
-                    ...msg,
-                    parts: msg.parts.map((part) =>
-                        part.type === "text" ? { ...part, text } : part,
-                    ),
-                })),
-            })),
-
-        dropMessagesAfter: (messageId, tabId) =>
-            writeSlice(tabId, (slice) => {
-                const index = slice.messages.findIndex(
-                    (msg) => msg.id === messageId,
-                );
-                if (index < 0) return slice;
-                return { ...slice, messages: slice.messages.slice(0, index + 1) };
-            }),
-
-
-        loadHistory: (sessionId, messages, tabId) =>
-            writeSlice(tabId, () => ({
+                }),
                 sessionId,
-                messages,
-                isStreaming: false,
-                retry: null,
-                queuedRuns: [],
-            })),
+            );
+            return id;
+        },
 
-        setRoute: (route, tabId) =>
-            writeSlice(tabId, () => ({
-                provider: route.provider,
-                model: route.model,
-                ...(route.reasoningEffort === undefined
-                    ? {}
-                    : { reasoningEffort: route.reasoningEffort }),
-            })),
+        startTextPart: (messageId, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: patchMessage(
+                        slice.messages,
+                        messageId,
+                        (msg) => {
+                            const filtered = msg.parts.filter(
+                                (part) => part.type !== "pending",
+                            );
+                            const last = filtered[filtered.length - 1];
+                            if (last?.type === "text") {
+                                return filtered === msg.parts
+                                    ? msg
+                                    : { ...msg, parts: filtered };
+                            }
+                            return {
+                                ...msg,
+                                parts: [...filtered, { type: "text", text: "" }],
+                            };
+                        },
+                    ),
+                }),
+                sessionId,
+            ),
 
-        setAgent: (agentKey, agentName, tabId) =>
-            writeSlice(tabId, () => ({ agentKey, agentName })),
+        appendTextDelta: (messageId, delta, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: patchMessage(
+                        slice.messages,
+                        messageId,
+                        (msg) => {
+                            const existing = lastPartOfType(msg.parts, "text");
+                            if (existing) {
+                                return {
+                                    ...msg,
+                                    parts: msg.parts.map((part) =>
+                                        part === existing
+                                            ? {
+                                                  ...part,
+                                                  text: part.text + delta,
+                                              }
+                                            : part,
+                                    ),
+                                };
+                            }
+                            return {
+                                ...msg,
+                                parts: [
+                                    ...msg.parts,
+                                    { type: "text", text: delta },
+                                ],
+                            };
+                        },
+                    ),
+                }),
+                sessionId,
+            ),
 
-        clearMessages: (tabId) =>
-            writeSlice(tabId, () => ({
-                messages: [],
-                isStreaming: false,
-                queuedRuns: [],
-            })),
+        startReasoningPart: (messageId, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: patchMessage(
+                        slice.messages,
+                        messageId,
+                        (msg) => {
+                            const filtered = msg.parts.filter(
+                                (part) => part.type !== "pending",
+                            );
+                            const last = filtered[filtered.length - 1];
+                            if (last?.type === "reasoning") {
+                                return filtered === msg.parts
+                                    ? msg
+                                    : { ...msg, parts: filtered };
+                            }
+                            return {
+                                ...msg,
+                                parts: [
+                                    ...filtered,
+                                    {
+                                        type: "reasoning",
+                                        text: "",
+                                        elapsedMs: null,
+                                        completed: false,
+                                    },
+                                ],
+                            };
+                        },
+                    ),
+                }),
+                sessionId,
+            ),
 
-        activate: (nextId, previousId, sessionId = null) =>
+        appendReasoningDelta: (messageId, delta, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: patchMessage(
+                        slice.messages,
+                        messageId,
+                        (msg) => {
+                            const reasoning = lastPartOfType(
+                                msg.parts,
+                                "reasoning",
+                            );
+                            if (!reasoning) {
+                                return {
+                                    ...msg,
+                                    parts: [
+                                        ...msg.parts,
+                                        {
+                                            type: "reasoning",
+                                            text: delta,
+                                            elapsedMs: null,
+                                            completed: false,
+                                        },
+                                    ],
+                                };
+                            }
+                            return {
+                                ...msg,
+                                parts: msg.parts.map((part) =>
+                                    part === reasoning
+                                        ? { ...part, text: part.text + delta }
+                                        : part,
+                                ),
+                            };
+                        },
+                    ),
+                }),
+                sessionId,
+            ),
+
+        endReasoningPart: (messageId, elapsedMs, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: patchMessage(
+                        slice.messages,
+                        messageId,
+                        (msg) => {
+                            const reasoning = lastPartOfType(
+                                msg.parts,
+                                "reasoning",
+                            );
+                            if (!reasoning) {
+                                return msg;
+                            }
+                            return {
+                                ...msg,
+                                parts: msg.parts.map((part) =>
+                                    part === reasoning
+                                        ? {
+                                              ...part,
+                                              completed: true,
+                                              elapsedMs,
+                                          }
+                                        : part,
+                                ),
+                            };
+                        },
+                    ),
+                }),
+                sessionId,
+            ),
+
+        startToolCall: (messageId, tool, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: patchMessage(
+                        slice.messages,
+                        messageId,
+                        (msg) => ({
+                            ...msg,
+                            parts: [
+                                ...msg.parts.filter(
+                                    (part) =>
+                                        part.type !== "pending" &&
+                                        (part.type !== "text" ||
+                                            part.text.trim() !== ""),
+                                ),
+                                {
+                                    type: "tool-call",
+                                    toolCallId: tool.toolCallId,
+                                    toolName: tool.toolName,
+                                    argsText: "",
+                                    args: null,
+                                    outputText: "",
+                                    status: "running",
+                                },
+                            ],
+                        }),
+                    ),
+                }),
+                sessionId,
+            ),
+
+        setToolInput: (messageId, toolCallId, input, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: patchToolPart(
+                        slice.messages,
+                        messageId,
+                        toolCallId,
+                        (part) => ({
+                            ...part,
+                            argsText: toDisplayText(input),
+                            args: toArgsObject(input),
+                        }),
+                    ),
+                }),
+                sessionId,
+            ),
+
+        setToolOutput: (messageId, toolCallId, output, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: patchToolPart(
+                        slice.messages,
+                        messageId,
+                        toolCallId,
+                        (part) => ({
+                            ...part,
+                            outputText: toDisplayText(output),
+                            status: "done",
+                        }),
+                    ),
+                }),
+                sessionId,
+            ),
+
+        setToolStatus: (messageId, toolCallId, status, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: patchToolPart(
+                        slice.messages,
+                        messageId,
+                        toolCallId,
+                        (part) => ({ ...part, status }),
+                    ),
+                }),
+                sessionId,
+            ),
+
+        failToolCall: (messageId, toolCallId, message, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: patchToolPart(
+                        slice.messages,
+                        messageId,
+                        toolCallId,
+                        (part) => ({
+                            ...part,
+                            status: "error",
+                            error: message,
+                        }),
+                    ),
+                }),
+                sessionId,
+            ),
+
+        completeStream: (tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    isStreaming: false,
+                    retry: null,
+                    messages: slice.messages.map((msg) =>
+                        msg.status === "streaming"
+                            ? {
+                                  ...msg,
+                                  status: "done",
+                                  parts: settleParts(msg.parts),
+                              }
+                            : msg,
+                    ),
+                }),
+                sessionId,
+            ),
+
+        stopStream: (tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    isStreaming: false,
+                    retry: null,
+                    messages: slice.messages.map((msg) =>
+                        msg.status === "streaming"
+                            ? {
+                                  ...msg,
+                                  status: "done",
+                                  stopped: true,
+                                  parts: settleParts(msg.parts),
+                              }
+                            : msg,
+                    ),
+                }),
+                sessionId,
+            ),
+
+        failStream: (error, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    isStreaming: false,
+                    retry: null,
+                    messages: slice.messages.map((msg) =>
+                        msg.status === "streaming"
+                            ? {
+                                  ...msg,
+                                  status: "error",
+                                  error,
+                                  parts: settleParts(msg.parts),
+                              }
+                            : msg,
+                    ),
+                }),
+                sessionId,
+            ),
+
+        resetAssistantMessage: (messageId, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: patchMessage(
+                        slice.messages,
+                        messageId,
+                        (msg) => ({
+                            ...msg,
+                            status: "streaming",
+                            error: undefined,
+                            // Regenerating a cancelled answer must not inherit its marker.
+                            stopped: undefined,
+                            parts: [{ type: "pending" }],
+                        }),
+                    ),
+                }),
+                sessionId,
+            ),
+
+        dropMessage: (messageId, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: slice.messages.filter(
+                        (msg) => msg.id !== messageId,
+                    ),
+                }),
+                sessionId,
+            ),
+
+        replaceMessageText: (messageId, text, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    messages: patchMessage(
+                        slice.messages,
+                        messageId,
+                        (msg) => ({
+                            ...msg,
+                            parts: msg.parts.map((part) =>
+                                part.type === "text" ? { ...part, text } : part,
+                            ),
+                        }),
+                    ),
+                }),
+                sessionId,
+            ),
+
+        dropMessagesAfter: (messageId, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => {
+                    const index = slice.messages.findIndex(
+                        (msg) => msg.id === messageId,
+                    );
+                    if (index < 0) return slice;
+                    return {
+                        ...slice,
+                        messages: slice.messages.slice(0, index + 1),
+                    };
+                },
+                sessionId,
+            ),
+
+        loadHistory: (sessionId, messages, tabId, forSessionId) =>
+            writeSlice(
+                tabId,
+                () => ({
+                    sessionId,
+                    messages,
+                    isStreaming: false,
+                    retry: null,
+                    queuedRuns: [],
+                }),
+                forSessionId,
+            ),
+
+        setRoute: (route, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                () => ({
+                    provider: route.provider,
+                    model: route.model,
+                    ...(route.reasoningEffort === undefined
+                        ? {}
+                        : { reasoningEffort: route.reasoningEffort }),
+                }),
+                sessionId,
+            ),
+
+        setAgent: (agentKey, agentName, tabId, sessionId) =>
+            writeSlice(tabId, () => ({ agentKey, agentName }), sessionId),
+
+        clearMessages: (tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                () => ({
+                    messages: [],
+                    isStreaming: false,
+                    queuedRuns: [],
+                }),
+                sessionId,
+            ),
+
+        activate: (nextId, _previousId, sessionId = null) =>
             set((state) => {
                 const byId = { ...state.byId };
-                if (previousId && previousId !== nextId) {
-                    byId[previousId] = topSlice(state);
+                if (nextId == null) {
+                    return { ...emptySlice(state), sessionId, byId };
                 }
-                const stored = nextId != null ? byId[nextId] : undefined;
+                const tab = useTabStore
+                    .getState()
+                    .tabs.find((item) => item.id === nextId);
                 // Seed the id a tab already knows: a tab whose history has not
                 // arrived yet would otherwise read as the launch screen and
                 // unmount the shell's panels for the length of the fetch.
-                const next =
-                    stored != null
-                        ? stored.sessionId === null && sessionId !== null
-                            ? { ...stored, sessionId }
-                            : stored
-                        : { ...emptySlice(state), sessionId };
+                const seed = tab?.sessionId ?? sessionId ?? null;
+                const key = seed ?? draftKey(nextId);
+                const stored = byId[key];
+                const next = stored ?? { ...emptySlice(state), sessionId: seed };
                 return { ...next, byId };
             }),
 
         remove: (tabId) =>
             set((state) => {
-                if (!(tabId in state.byId)) return state;
+                const referenced = new Set(
+                    useTabStore
+                        .getState()
+                        .tabs.map((tab) => tab.sessionId)
+                        .filter((id): id is string => id != null),
+                );
                 const byId = { ...state.byId };
-                delete byId[tabId];
+                delete byId[draftKey(tabId)];
+                for (const key of Object.keys(byId)) {
+                    if (!key.startsWith("draft:") && !referenced.has(key)) {
+                        delete byId[key];
+                    }
+                }
                 return { byId };
             }),
 
         reset: () => {
-            const active = useTabStore.getState().activeId;
+            const key = viewedKey(useTabStore.getState().activeId);
             set((state) => {
                 const byId = { ...state.byId };
-                if (active) delete byId[active];
+                if (key) delete byId[key];
                 return {
                     messages: [],
                     sessionId: null,
@@ -807,28 +1078,43 @@ export const useChatStore = create<ChatState>((set) => {
             });
         },
 
-        enqueueQueuedTurn: (turn, tabId) => {
+        enqueueQueuedTurn: (turn, tabId, sessionId) => {
             const id = makeId();
-            writeSlice(tabId, (slice) => ({
-                queuedRuns: [...slice.queuedRuns, { ...turn, id }],
-            }));
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    queuedRuns: [...slice.queuedRuns, { ...turn, id }],
+                }),
+                sessionId,
+            );
             return id;
         },
 
-        takeNextQueuedTurn: (tabId) => {
-            const key = tabId ?? useTabStore.getState().activeId;
-            const head = chatSlice(key).queuedRuns[0];
+        takeNextQueuedTurn: (tabId, sessionId) => {
+            const head = sessionId
+                ? get().byId[sessionId]?.queuedRuns[0]
+                : chatSlice(tabId ?? null).queuedRuns[0];
             if (!head) return undefined;
-            writeSlice(tabId, (slice) => ({
-                queuedRuns: slice.queuedRuns.slice(1),
-            }));
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    queuedRuns: slice.queuedRuns.slice(1),
+                }),
+                sessionId,
+            );
             return head;
         },
 
-        removeQueuedTurn: (id, tabId) =>
-            writeSlice(tabId, (slice) => ({
-                queuedRuns: slice.queuedRuns.filter((turn) => turn.id !== id),
-            })),
+        removeQueuedTurn: (id, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => ({
+                    queuedRuns: slice.queuedRuns.filter(
+                        (turn) => turn.id !== id,
+                    ),
+                }),
+                sessionId,
+            ),
     };
 });
 
@@ -840,10 +1126,30 @@ export function chatSlice(tabId: string | null): ChatSlice {
     const state = useChatStore.getState();
     const active = useTabStore.getState().activeId;
     if (tabId == null || tabId === active) return topSlice(state);
+    const key = viewedKey(tabId);
     return (
-        state.byId[tabId] ?? {
+        state.byId[key!] ?? {
             messages: [],
-            sessionId: null,
+            sessionId: key!.startsWith("draft:") ? null : key,
+            isStreaming: false,
+            provider: state.provider,
+            model: state.model,
+            reasoningEffort: state.reasoningEffort,
+            agentKey: state.agentKey,
+            agentName: state.agentName,
+            retry: null,
+            queuedRuns: [],
+        }
+    );
+}
+
+/** Snapshot of one session's transcript, whether or not a tab shows it. */
+export function sliceForSession(sessionId: string): ChatSlice {
+    const state = useChatStore.getState();
+    return (
+        state.byId[sessionId] ?? {
+            messages: [],
+            sessionId,
             isStreaming: false,
             provider: state.provider,
             model: state.model,
@@ -865,20 +1171,27 @@ const EMPTY_MESSAGES: TuiMessage[] = [];
 /** Reactive view of one tab's transcript, active or not. */
 export function useTabMessages(tabId: string): TuiMessage[] {
     const active = useTabStore((state) => state.activeId);
+    const sessionId = useTabStore(
+        (state) => state.tabs.find((tab) => tab.id === tabId)?.sessionId ?? null,
+    );
     return useChatStore((state) =>
         tabId === active
             ? state.messages
-            : (state.byId[tabId]?.messages ?? EMPTY_MESSAGES),
+            : (state.byId[sessionId ?? draftKey(tabId)]?.messages ??
+              EMPTY_MESSAGES),
     );
 }
 
 /** Reactive view of one tab's streaming flag, active or not. */
 export function useTabStreaming(tabId: string): boolean {
     const active = useTabStore((state) => state.activeId);
+    const sessionId = useTabStore(
+        (state) => state.tabs.find((tab) => tab.id === tabId)?.sessionId ?? null,
+    );
     return useChatStore((state) =>
         tabId === active
             ? state.isStreaming
-            : (state.byId[tabId]?.isStreaming ?? false),
+            : (state.byId[sessionId ?? draftKey(tabId)]?.isStreaming ?? false),
     );
 }
 

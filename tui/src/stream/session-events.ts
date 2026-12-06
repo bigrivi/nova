@@ -1,7 +1,7 @@
 /** Session-state SSE: tail server-initiated turns (background-task wakes)
  *  for every open tab, and keep tab titles in sync. */
 import { sessionEventsUrl } from "../api/nova-api.ts";
-import { chatSlice } from "../stores/chat-store.ts";
+import { sliceForSession } from "../stores/chat-store.ts";
 import { tabForSession, useTabStore } from "../stores/tab-store.ts";
 import {
     consumeOwnActive,
@@ -27,7 +27,7 @@ function tail(sessionId: string, parkWhenBusy: boolean): void {
     if (consumeOwnActive(sessionId)) {
         return;
     }
-    if (chatSlice(tab.id).isStreaming) {
+    if (sliceForSession(sessionId).isStreaming) {
         if (parkWhenBusy) {
             parkTail(sessionId);
         }
