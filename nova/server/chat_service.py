@@ -214,7 +214,7 @@ class ChatService:
         )
 
     async def chat_stream_ai_sdk(
-        self, request: ChatRequest
+        self, request: ChatRequest, *, is_sub_agent: bool = False, spawn_depth: int = 0
     ) -> AsyncGenerator[bytes, None]:
         """Yield framed AI-SDK byte chunks via AISDKStreamAdapter.
 
@@ -238,7 +238,15 @@ class ChatService:
             self._stream_buffer.begin_turn(resolved_session_id)
             turn_armed = True
         try:
-            async for event, data in self._agent_event_stream(request):
+            # One-arg stubs replace this in tests; only forward kwargs on the
+            # sub-agent path so the default path keeps the old call shape.
+            if is_sub_agent:
+                stream = self._agent_event_stream(
+                    request, is_sub_agent=is_sub_agent, spawn_depth=spawn_depth
+                )
+            else:
+                stream = self._agent_event_stream(request)
+            async for event, data in stream:
                 if event == AgentEvent.SESSION and data and not resolved_session_id:
                     resolved_session_id = (
                         data if isinstance(data, str) else resolved_session_id
@@ -281,6 +289,9 @@ class ChatService:
     async def _agent_event_stream(
         self,
         request: ChatRequest,
+        *,
+        is_sub_agent: bool = False,
+        spawn_depth: int = 0,
     ) -> AsyncGenerator[AgentEventFrame, None]:
         agent: ChatAgent = await build_agent(
             agent_key=request.agent_key,
@@ -291,6 +302,8 @@ class ChatService:
             session_id=request.session_id,
             reasoning_effort=request.reasoning_effort,
             permission_mode=request.permission_mode,
+            is_sub_agent=is_sub_agent,
+            depth=spawn_depth,
         )
         register_key = request.session_id
         if register_key:

@@ -64,6 +64,7 @@ class _RecordingContext:
 def _wire(monkeypatch, agent, session_manager):
     import nova.app.runtime as runtime_mod
     import nova.session.manager as session_mod
+    import nova.tasks.executors.subagent as subagent_mod
 
     async def _build_agent(**kwargs):
         _build_agent.kwargs = kwargs
@@ -72,6 +73,9 @@ def _wire(monkeypatch, agent, session_manager):
     _build_agent.kwargs = None
     monkeypatch.setattr(runtime_mod, "build_agent", _build_agent)
     monkeypatch.setattr(session_mod, "get_session_manager", lambda: session_manager)
+    # An app created earlier in this process binds the real ChatService
+    # provider; these cases exercise the direct fallback, so unbind it.
+    monkeypatch.setattr(subagent_mod, "_chat_service_provider", None)
     return _build_agent
 
 
@@ -223,3 +227,217 @@ async def test_cancellation_propagates(monkeypatch) -> None:
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+class _FakeChatService:
+    """Records the turn call and replays fixed AI-SDK frames."""
+
+    def __init__(self, frames: list[bytes]) -> None:
+        from nova.server.request_registry import RequestRegistry
+
+        self.request_registry = RequestRegistry()
+        self._frames = list(frames)
+        self.calls: list[dict] = []
+
+    async def chat_stream_ai_sdk(self, request, **kwargs):
+        self.calls.append({"request": request, **kwargs})
+        for frame in self._frames:
+            yield frame
+
+
+def _frames(*parts: dict) -> list[bytes]:
+    from nova.server.ai_sdk_stream import encode_ai_sdk_done, encode_ai_sdk_sse
+
+    return [encode_ai_sdk_sse(part) for part in parts] + [encode_ai_sdk_done()]
+
+
+def _bind_fake(monkeypatch, fake) -> None:
+    import nova.tasks.executors.subagent as subagent_mod
+
+    subagent_mod.set_chat_service_provider(lambda: fake)
+    monkeypatch.setattr(subagent_mod, "_chat_service_provider", lambda: fake)
+
+
+@pytest.mark.asyncio
+async def test_chat_service_path_streams_text_to_result(monkeypatch) -> None:
+    import nova.session.manager as session_mod
+    import nova.tasks.executors.subagent as subagent_mod
+
+    frames = _frames(
+        {"type": "text-start", "id": "t"},
+        {"type": "text-delta", "id": "t", "delta": "hello "},
+        {"type": "text-delta", "id": "t", "delta": "world"},
+        {"type": "text-end", "id": "t"},
+        {"type": "finish"},
+    )
+    fake = _FakeChatService(frames)
+    monkeypatch.setattr(
+        session_mod, "get_session_manager", lambda: _FakeSessionManager()
+    )
+    subagent_mod.set_chat_service_provider(lambda: fake)
+    monkeypatch.setattr(subagent_mod, "_chat_service_provider", lambda: fake)
+
+    try:
+        result = await SubagentExecutor().execute(_args(), _RecordingContext())
+    finally:
+        subagent_mod.set_chat_service_provider(None)
+
+    assert result.success is True
+    assert result.result == "hello world"
+    assert len(fake.calls) == 1
+    call = fake.calls[0]
+    assert call["is_sub_agent"] is True
+    assert call["spawn_depth"] == 2
+    request = call["request"]
+    assert request.session_id == "child-from-manager"
+    assert request.agent_key == "coder"
+    assert request.workspace_dir == "/tmp/ws"
+    assert request.message == "do the thing"
+
+
+@pytest.mark.asyncio
+async def test_chat_service_path_error_frame_is_a_failure(monkeypatch) -> None:
+    import nova.session.manager as session_mod
+    import nova.tasks.executors.subagent as subagent_mod
+
+    frames = _frames(
+        {"type": "text-start", "id": "t"},
+        {"type": "text-delta", "id": "t", "delta": "before boom"},
+        {"type": "error", "errorText": "provider exploded"},
+    )
+    fake = _FakeChatService(frames)
+    monkeypatch.setattr(
+        session_mod, "get_session_manager", lambda: _FakeSessionManager()
+    )
+    subagent_mod.set_chat_service_provider(lambda: fake)
+    monkeypatch.setattr(subagent_mod, "_chat_service_provider", lambda: fake)
+
+    try:
+        result = await SubagentExecutor().execute(_args(), _RecordingContext())
+    finally:
+        subagent_mod.set_chat_service_provider(None)
+
+    assert result.success is False
+    assert "provider exploded" in (result.error or "")
+    assert result.result == "before boom"
+
+
+@pytest.mark.asyncio
+async def test_chat_service_path_busy_child_session_is_a_failure(monkeypatch) -> None:
+    import nova.session.manager as session_mod
+    import nova.tasks.executors.subagent as subagent_mod
+    from nova.server.request_registry import _RESERVED
+
+    frames = _frames({"type": "finish"})
+    fake = _FakeChatService(frames)
+    assert await fake.request_registry.try_register("child-from-manager", _RESERVED)
+    monkeypatch.setattr(
+        session_mod, "get_session_manager", lambda: _FakeSessionManager()
+    )
+    subagent_mod.set_chat_service_provider(lambda: fake)
+    monkeypatch.setattr(subagent_mod, "_chat_service_provider", lambda: fake)
+
+    try:
+        result = await SubagentExecutor().execute(_args(), _RecordingContext())
+    finally:
+        await fake.request_registry.mark_done("child-from-manager")
+        subagent_mod.set_chat_service_provider(None)
+
+    assert result.success is False
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_chat_service_path_input_required_is_a_failure(monkeypatch) -> None:
+    import json
+
+    import nova.session.manager as session_mod
+    import nova.tasks.executors.subagent as subagent_mod
+
+    message = json.dumps({"questions": [{"id": "q1"}]})
+    frames = _frames(
+        {"type": "text-delta", "id": "t", "delta": "partial"},
+        {"type": "data-nova-input-required", "data": {"message": message}},
+        {"type": "finish"},
+    )
+    fake = _FakeChatService(frames)
+    monkeypatch.setattr(
+        session_mod, "get_session_manager", lambda: _FakeSessionManager()
+    )
+    subagent_mod.set_chat_service_provider(lambda: fake)
+    monkeypatch.setattr(subagent_mod, "_chat_service_provider", lambda: fake)
+
+    try:
+        result = await SubagentExecutor().execute(_args(), _RecordingContext())
+    finally:
+        subagent_mod.set_chat_service_provider(None)
+
+    assert result.success is False
+    assert "requires_input" in (result.error or "")
+    assert result.result == "partial"
+
+
+@pytest.mark.asyncio
+async def test_agent_event_stream_forwards_sub_agent_kwargs(monkeypatch) -> None:
+    from nova.server.chat_service import ChatService
+    from nova.server.schemas import ChatRequest
+    from nova.settings import get_settings
+
+    seen: dict = {}
+
+    async def _fake_build_agent(**kwargs):
+        seen.update(kwargs)
+
+        class _Agent:
+            async def chat_stream(self, *args, **_kw):
+                yield AgentEvent.DONE, {"reason": "completed", "content": "ok"}
+
+        return _Agent()
+
+    monkeypatch.setattr("nova.server.chat_service.build_agent", _fake_build_agent)
+    service = ChatService(settings=get_settings())
+
+    events = [
+        event
+        async for event in service._agent_event_stream(
+            ChatRequest(session_id="s1", message="hi", agent_key="coder"),
+            is_sub_agent=True,
+            spawn_depth=3,
+        )
+    ]
+
+    assert events
+    assert seen.get("is_sub_agent") is True
+    assert seen.get("depth") == 3
+
+
+@pytest.mark.asyncio
+async def test_agent_event_stream_defaults_are_not_a_sub_agent(monkeypatch) -> None:
+    from nova.server.chat_service import ChatService
+    from nova.server.schemas import ChatRequest
+    from nova.settings import get_settings
+
+    seen: dict = {}
+
+    async def _fake_build_agent(**kwargs):
+        seen.update(kwargs)
+
+        class _Agent:
+            async def chat_stream(self, *args, **_kw):
+                yield AgentEvent.DONE, {"reason": "completed", "content": "ok"}
+
+        return _Agent()
+
+    monkeypatch.setattr("nova.server.chat_service.build_agent", _fake_build_agent)
+    service = ChatService(settings=get_settings())
+
+    events = [
+        event
+        async for event in service._agent_event_stream(
+            ChatRequest(session_id="s1", message="hi", agent_key="coder")
+        )
+    ]
+
+    assert events
+    assert seen.get("is_sub_agent") is False
+    assert seen.get("depth") == 0

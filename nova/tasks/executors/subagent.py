@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from novakit.agent.protocol import ChatAgent
 
@@ -12,6 +13,16 @@ from nova.tasks.models import (
     TaskExecutionResult,
     TaskExecutor,
 )
+
+#: How the executor reaches the ChatService. Bound once in app assembly
+#: (``lambda: context.chat_service``); a test binds its own fake.
+_chat_service_provider: Callable[[], Any] | None = None
+
+
+def set_chat_service_provider(provider: Callable[[], Any] | None) -> None:
+    """Point the executor at the process ChatService (or unbind with None)."""
+    global _chat_service_provider
+    _chat_service_provider = provider
 
 
 class SubagentExecutor(TaskExecutor):
@@ -36,7 +47,6 @@ class SubagentExecutor(TaskExecutor):
         depth is set here so any tools the child delegates recurse under the
         ceiling.
         """
-        from nova.app.runtime import build_agent
         from nova.session.manager import get_session_manager
 
         target = str(arguments.get("target", ""))
@@ -51,9 +61,6 @@ class SubagentExecutor(TaskExecutor):
         context.set_metadata("target", target)
 
         session_manager = get_session_manager()
-        sub_agent: ChatAgent = await build_agent(
-            agent_key=target, is_sub_agent=True, depth=depth
-        )
         session = await session_manager.create_session(
             persist=True,
             first_message=task_message,
@@ -63,25 +70,136 @@ class SubagentExecutor(TaskExecutor):
         )
         context.set_metadata("child_session_id", session.id)
 
-        result = ""
-        async for event, data in sub_agent.chat_stream(
-            user_input=task_message, session_id=session.id, workspace_dir=workspace
+        provider = _chat_service_provider
+        chat_service = provider() if provider is not None else None
+        if chat_service is not None:
+            return await _execute_via_chat_service(
+                chat_service, session, target, task_message, workspace, depth
+            )
+        return await _execute_direct(session, target, task_message, workspace, depth)
+
+
+async def _execute_direct(
+    session: Any,
+    target: str,
+    task_message: str,
+    workspace: str | None,
+    depth: int,
+) -> TaskExecutionResult:
+    """Run the child without the ChatService turn path (unbound fallback)."""
+    from nova.app.runtime import build_agent
+
+    sub_agent: ChatAgent = await build_agent(
+        agent_key=target, is_sub_agent=True, depth=depth
+    )
+    result = ""
+    async for event, data in sub_agent.chat_stream(
+        user_input=task_message, session_id=session.id, workspace_dir=workspace
+    ):
+        if event.value == "done":
+            if isinstance(data, dict):
+                result = data.get("content", "") or result
+                reason = data.get("reason", "")
+                if reason and reason != "completed":
+                    return TaskExecutionResult(
+                        success=False,
+                        result=result,
+                        error=f"Task ended with reason: {reason}",
+                    )
+            break
+        if event.value == "error":
+            return TaskExecutionResult(
+                success=False, result=result, error=f"Agent error: {data}"
+            )
+        if event.value == "text_delta" and isinstance(data, str):
+            result += data
+    return TaskExecutionResult(success=True, result=result)
+
+
+async def _execute_via_chat_service(
+    chat_service: Any,
+    session: Any,
+    target: str,
+    task_message: str,
+    workspace: str | None,
+    depth: int,
+) -> TaskExecutionResult:
+    """Run the child as a normal ChatService turn so resume works on it.
+
+    Args:
+        chat_service: The process ChatService (registry, buffer, event bus).
+        session: The child session created for this task.
+        target: Agent key the child runs as.
+        task_message: User message starting the child turn.
+        workspace: Workspace directory for the turn, if any.
+        depth: Spawn depth the child delegates under.
+
+    Returns:
+        The terminal task result with accumulated text as the result.
+    """
+    from nova.server.ai_sdk_frames import iter_parts
+    from nova.server.request_registry import _RESERVED
+    from nova.server.schemas import ChatRequest
+
+    registry = chat_service.request_registry
+    if not await registry.try_register(session.id, _RESERVED):
+        return TaskExecutionResult(
+            success=False, error="child session already has a live turn"
+        )
+    request = ChatRequest(
+        session_id=session.id,
+        message=task_message,
+        agent_key=target,
+        workspace_dir=workspace,
+    )
+    result = ""
+    saw_input_required = False
+    input_message = ""
+    try:
+        async for part in iter_parts(
+            chat_service.chat_stream_ai_sdk(
+                request, is_sub_agent=True, spawn_depth=depth
+            )
         ):
-            if event.value == "done":
+            kind = part.get("type")
+            if kind == "text-delta":
+                result += str(part.get("delta") or "")
+            elif kind == "data-nova-input-required":
+                saw_input_required = True
+                data = part.get("data")
                 if isinstance(data, dict):
-                    result = data.get("content", "") or result
-                    reason = data.get("reason", "")
-                    if reason and reason != "completed":
-                        return TaskExecutionResult(
-                            success=False,
-                            result=result,
-                            error=f"Task ended with reason: {reason}",
-                        )
-                break
-            if event.value == "error":
+                    input_message = str(data.get("message") or "")
+            elif kind == "abort":
                 return TaskExecutionResult(
-                    success=False, result=result, error=f"Agent error: {data}"
+                    success=False,
+                    result=result,
+                    error="Task ended with reason: stopped",
                 )
-            if event.value == "text_delta" and isinstance(data, str):
-                result += data
-        return TaskExecutionResult(success=True, result=result)
+            elif kind == "error":
+                return TaskExecutionResult(
+                    success=False,
+                    result=result,
+                    error=str(part.get("errorText") or "Agent error"),
+                )
+            elif kind == "finish":
+                if saw_input_required:
+                    suffix = f": {input_message}" if input_message else ""
+                    return TaskExecutionResult(
+                        success=False,
+                        result=result,
+                        error=f"Task ended with reason: requires_input{suffix}",
+                    )
+                return TaskExecutionResult(success=True, result=result)
+    except Exception:
+        await registry.mark_done(session.id)
+        raise
+    if saw_input_required:
+        suffix = f": {input_message}" if input_message else ""
+        return TaskExecutionResult(
+            success=False,
+            result=result,
+            error=f"Task ended with reason: requires_input{suffix}",
+        )
+    return TaskExecutionResult(
+        success=False, result=result, error="Task ended without a terminal event"
+    )

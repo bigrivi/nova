@@ -140,6 +140,11 @@ def build_context(settings: Settings) -> AppContext:
     from nova.tasks.executors.scheduled import set_chat_service_provider
 
     set_chat_service_provider(lambda: context.chat_service)
+    from nova.tasks.executors.subagent import (
+        set_chat_service_provider as set_subagent_chat_service_provider,
+    )
+
+    set_subagent_chat_service_provider(lambda: context.chat_service)
     return context
 
 
