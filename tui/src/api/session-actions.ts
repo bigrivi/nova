@@ -4,6 +4,7 @@
  *  than the catalog, and the caller has to reload what they changed.
  */
 import { jsonInit, request } from "./client.ts";
+import type { NovaAttachmentData } from "./types.ts";
 
 /** Compact the session now. `compacted: false` means there was nothing to do. */
 export async function compactSession(
@@ -34,5 +35,37 @@ export async function forkSession(
     return request<{ session_id: string; title: string; messages: number }>(
         `/api/sessions/${sessionId}/fork`,
         jsonInit("POST", { message_id: messageId || undefined }),
+    );
+}
+
+/** Deliver a message to the step boundary of a running turn; it renders via
+ *  the steer/wake frames instead of the local drain queue. */
+export async function steerSession(
+    sessionId: string,
+    payload: {
+        message: string;
+        displayText?: string;
+        attachments?: NovaAttachmentData[];
+    },
+): Promise<{ status: string; position: number; item_id: string }> {
+    return request<{ status: string; position: number; item_id: string }>(
+        `/api/sessions/${sessionId}/steer`,
+        jsonInit("POST", {
+            message: payload.message,
+            display_text: payload.displayText || undefined,
+            attachments: payload.attachments || [],
+        }),
+    );
+}
+
+/** Withdraw a steer that has not reached the step boundary yet. Throws when
+ *  the server already delivered it. */
+export async function cancelSteer(
+    sessionId: string,
+    itemId: string,
+): Promise<void> {
+    await request<{ status: string; item_id: string }>(
+        `/api/sessions/${sessionId}/steer/${itemId}`,
+        { method: "DELETE" },
     );
 }

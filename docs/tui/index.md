@@ -112,9 +112,11 @@ catalogue is missing.
 | `Shift+Tab` | Cycle the permission mode: `ask` → `auto-edit` → `no prompts` |
 | `Esc` | Interrupt the running turn |
 
-While a turn is streaming, `Enter` queues the message instead: it shows
-above the composer and sends in order when the previous turn ends. Click a
-queued bubble to delete or copy it.
+While a turn is streaming, `Enter` steers the message into the running turn:
+it shows above the composer and is delivered at the next step boundary, so the
+model picks up the new direction without finishing the old plan. If delivery
+fails the message falls back to the local queue and sends when the turn ends.
+Click a pending bubble to delete or copy it.
 
 Sub-agents run in their own sessions. While one is running, the status bar
 shows `↓ n subagents`; click it (or press `↓` on an empty composer) to open

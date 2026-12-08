@@ -91,6 +91,45 @@ describe("chat-store messages", () => {
     });
 });
 
+describe("chat-store steer queue", () => {
+    test("takeNextQueuedTurn skips steer items and leaves them queued", () => {
+        const store = useChatStore.getState();
+        store.enqueueQueuedTurn({ message: "steered", steer: true });
+        store.enqueueQueuedTurn({ message: "queued" });
+        const head = useChatStore.getState().takeNextQueuedTurn();
+        expect(head?.message).toBe("queued");
+        expect(
+            useChatStore.getState().queuedRuns.map((turn) => turn.message),
+        ).toEqual(["steered"]);
+    });
+
+    test("takeNextQueuedTurn returns undefined when only steer items remain", () => {
+        useChatStore.getState().enqueueQueuedTurn({ message: "s", steer: true });
+        expect(useChatStore.getState().takeNextQueuedTurn()).toBeUndefined();
+        expect(useChatStore.getState().queuedRuns).toHaveLength(1);
+    });
+
+    test("dropSteerPending removes only the first N steer items", () => {
+        const store = useChatStore.getState();
+        store.enqueueQueuedTurn({ message: "s1", steer: true });
+        store.enqueueQueuedTurn({ message: "q1" });
+        store.enqueueQueuedTurn({ message: "s2", steer: true });
+        store.enqueueQueuedTurn({ message: "s3", steer: true });
+        useChatStore.getState().dropSteerPending(2);
+        expect(
+            useChatStore.getState().queuedRuns.map((turn) => turn.message),
+        ).toEqual(["q1", "s3"]);
+    });
+
+    test("dropSteerPending leaves plain queued turns alone", () => {
+        useChatStore.getState().enqueueQueuedTurn({ message: "q" });
+        useChatStore.getState().dropSteerPending(1);
+        expect(
+            useChatStore.getState().queuedRuns.map((turn) => turn.message),
+        ).toEqual(["q"]);
+    });
+});
+
 describe("chat-store text and reasoning", () => {
     test("text deltas append to one part", () => {
         const id = useChatStore.getState().startAssistantMessage();
@@ -255,5 +294,24 @@ describe("chat-store queued runs", () => {
         useChatStore.getState().enqueueQueuedTurn({ message: "q" });
         useChatStore.getState().clearMessages();
         expect(useChatStore.getState().queuedRuns).toEqual([]);
+    });
+});
+
+describe("chat-store steer dequeue by id", () => {
+    test("dropSteerByIds removes the delivered steers only", () => {
+        const store = useChatStore.getState();
+        store.enqueueQueuedTurn({ message: "s1", steer: true, steerId: "a" });
+        store.enqueueQueuedTurn({ message: "q1" });
+        store.enqueueQueuedTurn({ message: "s2", steer: true, steerId: "b" });
+        useChatStore.getState().dropSteerByIds(["b", "missing"]);
+        expect(
+            useChatStore.getState().queuedRuns.map((turn) => turn.message),
+        ).toEqual(["s1", "q1"]);
+    });
+
+    test("dropSteerByIds ignores plain queued turns", () => {
+        useChatStore.getState().enqueueQueuedTurn({ message: "q", steerId: "a" });
+        useChatStore.getState().dropSteerByIds(["a"]);
+        expect(useChatStore.getState().queuedRuns).toHaveLength(1);
     });
 });

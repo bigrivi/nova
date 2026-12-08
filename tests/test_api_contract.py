@@ -43,6 +43,8 @@ ROUTES = {
     "POST /api/chat/interrupt",
     "POST /api/chat/approve",
     "POST /api/sessions/{session_id}/regenerate",
+    "POST /api/sessions/{session_id}/steer",
+    "DELETE /api/sessions/{session_id}/steer/{item_id}",
     "GET /api/pending",
     # sessions
     "GET /api/sessions",

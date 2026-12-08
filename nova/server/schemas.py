@@ -481,6 +481,30 @@ class InterruptResponse(BaseModel):
     interrupted: bool
 
 
+class SteerRequest(BaseModel):
+    """One steer: a user message chasing the session's running turn."""
+
+    message: str
+    display_text: str | None = None
+    attachments: list[AttachmentData] = Field(default_factory=list)
+
+
+class SteerResponse(BaseModel):
+    """Where the steer landed: queued, with its 1-based queue position."""
+
+    status: str
+    position: int
+    #: Id that cancels this steer while it is still undelivered.
+    item_id: str
+
+
+class SteerCancelResponse(BaseModel):
+    """Confirmation that an undelivered steer was withdrawn."""
+
+    status: str
+    item_id: str
+
+
 class BackgroundTaskCancelRequest(BaseModel):
     session_id: str
 

@@ -325,6 +325,142 @@ describe("applyStreamEvent", () => {
         run({ type: "finish" }, effects);
         expect(calls).toEqual([]);
     });
+
+    test("a non-steer wake frame does not touch the steer queue", () => {
+        const { effects, calls } = makeEffects({
+            onSteerDelivered: (count) => calls.push(`steer-done:${count}`),
+        });
+        run(
+            {
+                type: "data-nova-wake",
+                data: { text: "done", messageId: "job1", variant: "subagent" },
+            },
+            effects,
+        );
+        expect(calls).toEqual(["wake:done:job1:subagent"]);
+    });
+
+    test("a steer wake frame drops its pending marker with the frame count", () => {
+        const { effects, calls } = makeEffects({
+            onSteerDelivered: (count) => calls.push(`steer-done:${count}`),
+        });
+        run(
+            {
+                type: "data-nova-wake",
+                data: {
+                    text: "later",
+                    messageId: "m3",
+                    variant: "steer",
+                    count: 2,
+                },
+            },
+            effects,
+        );
+        expect(calls).toEqual(["wake:later:m3:steer", "steer-done:2"]);
+    });
+
+    test("a steer wake frame without a count drops one marker", () => {
+        const { effects, calls } = makeEffects({
+            onSteerDelivered: (count) => calls.push(`steer-done:${count}`),
+        });
+        run(
+            {
+                type: "data-nova-wake",
+                data: { text: "later", messageId: "m3", variant: "steer" },
+            },
+            effects,
+        );
+        expect(calls).toEqual(["wake:later:m3:steer", "steer-done:1"]);
+    });
+
+    test("a steer batch inserts every message before dropping markers", () => {
+        const { effects, calls } = makeEffects({
+            onSteerDelivered: (count) => calls.push(`steer-done:${count}`),
+        });
+        run(
+            {
+                type: "data-nova-steer",
+                data: {
+                    messages: [
+                        { id: "m1", content: "first" },
+                        {
+                            id: "m2",
+                            content: "raw",
+                            display_text: "shown",
+                        },
+                    ],
+                    count: 2,
+                },
+            },
+            effects,
+        );
+        expect(calls).toEqual([
+            "wake:first:m1:steer",
+            "wake:shown:m2:steer",
+            "steer-done:2",
+        ]);
+    });
+
+    test("a steer frame without messages falls back to text and messageId", () => {
+        const { effects, calls } = makeEffects({
+            onSteerDelivered: (count) => calls.push(`steer-done:${count}`),
+        });
+        run(
+            {
+                type: "data-nova-steer",
+                data: { messageId: "m9", text: "hey" },
+            },
+            effects,
+        );
+        expect(calls).toEqual(["wake:hey:m9:steer", "steer-done:1"]);
+    });
+
+    test("server ids dequeue the pending bubbles instead of counting", () => {
+        const { effects, calls } = makeEffects({
+            onSteerDelivered: (count) => calls.push(`steer-done:${count}`),
+            dropSteerByIds: (ids) => calls.push(`steer-drop:${ids.join(",")}`),
+        });
+        run(
+            {
+                type: "data-nova-steer",
+                data: {
+                    messages: [
+                        { id: "m1", content: "first" },
+                        { id: "m2", content: "second" },
+                    ],
+                    count: 2,
+                    ids: ["inbox-a", "inbox-b"],
+                },
+            },
+            effects,
+        );
+        expect(calls).toEqual([
+            "wake:first:m1:steer",
+            "wake:second:m2:steer",
+            "steer-drop:inbox-a,inbox-b",
+        ]);
+    });
+
+    test("a steer wake frame dequeues by its ids", () => {
+        const { effects, calls } = makeEffects({
+            onSteerDelivered: (count) => calls.push(`steer-done:${count}`),
+            dropSteerByIds: (ids) => calls.push(`steer-drop:${ids.join(",")}`),
+        });
+        run(
+            {
+                type: "data-nova-wake",
+                data: {
+                    variant: "steer",
+                    text: "go on",
+                    messageId: "m1",
+                    count: 1,
+                    ids: ["inbox-a"],
+                },
+            },
+            effects,
+        );
+        expect(calls).toEqual(["wake:go on:m1:steer", "steer-drop:inbox-a"]);
+    });
 });
 
 describe("retry notices", () => {

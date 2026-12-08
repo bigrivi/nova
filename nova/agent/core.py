@@ -35,6 +35,8 @@ from nova.tools.approval import ApprovalManager as NovaApprovalManager
 from nova.tools.checkpoints import begin_turn
 
 if TYPE_CHECKING:
+    from novakit.agent.ports import PollInbox
+
     from nova.learning.loop import LearningLoop
 
 
@@ -123,6 +125,7 @@ class Agent(CoreAgent):
                 approval=dependencies.approval,
                 guardrails=dependencies.guardrails,
                 begin_turn=begin_turn,
+                poll_inbox=dependencies.poll_inbox,
             ),
             parent_agent=parent_agent,
             depth=depth,
@@ -159,6 +162,7 @@ class Agent(CoreAgent):
         tool_registry: ToolRegistry | None = None,
         events: EventBus | None = None,
         learning_loop: LearningLoop | None = None,
+        poll_inbox: PollInbox | None = None,
     ) -> Agent:
         """Assemble Nova dependencies and construct the adapted runtime.
 
@@ -180,6 +184,7 @@ class Agent(CoreAgent):
             tool_registry: Prepared registry, including cached toolsets.
             events: Prepared event bus.
             learning_loop: Explicit learning loop, primarily for tests.
+            poll_inbox: Pending-steer hook polled by the loop between turns.
 
         Returns:
             A fully wired Nova Agent.
@@ -201,6 +206,7 @@ class Agent(CoreAgent):
             tool_registry=tool_registry,
             events=events,
             learning_loop=learning_loop,
+            poll_inbox=poll_inbox,
         )
         return cls(dependencies, parent_agent=parent_agent, depth=depth)
 

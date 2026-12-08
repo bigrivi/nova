@@ -82,9 +82,19 @@ class AISDKStreamAdapter:
             live turn would show a bare reply with nothing above it. The frame
             emitted here is what lets the renderer put the chip back.
         wake_text: The injected user message, verbatim.
+        wake_count: How many steers opened this turn. Only meaningful with the
+            ``steer`` variant, where the TUI dequeues by count.
+        wake_ids: Server-side ids of the steers behind this turn, in delivery
+            order. The TUI matches them against its pending bubbles.
     """
 
-    def __init__(self, wake_variant: str | None = None, wake_text: str = "") -> None:
+    def __init__(
+        self,
+        wake_variant: str | None = None,
+        wake_text: str = "",
+        wake_count: int = 0,
+        wake_ids: list[str] | None = None,
+    ) -> None:
         self._message_started = False
         self._step_started = False
         self._active_text_id: str | None = None
@@ -93,6 +103,8 @@ class AISDKStreamAdapter:
         self._text_emitted = False
         self._wake_variant = wake_variant
         self._wake_text = wake_text
+        self._wake_count = wake_count
+        self._wake_ids = list(wake_ids or [])
         self._wake_sent = False
         # Announced tool calls awaiting their result, by id. Every terminal
         # frame must leave this empty: a client draws an unanswered call as
@@ -110,18 +122,16 @@ class AISDKStreamAdapter:
         if self._wake_sent or not self._wake_variant or not self._wake_text:
             return []
         self._wake_sent = True
-        return [
-            encode_ai_sdk_sse(
-                {
-                    "type": "data-nova-wake",
-                    "data": {
-                        "variant": self._wake_variant,
-                        "text": self._wake_text,
-                        "messageId": self._message_id,
-                    },
-                }
-            )
-        ]
+        data: dict[str, Any] = {
+            "variant": self._wake_variant,
+            "text": self._wake_text,
+            "messageId": self._message_id,
+        }
+        if self._wake_variant == "steer" and self._wake_count > 0:
+            data["count"] = self._wake_count
+        if self._wake_variant == "steer" and self._wake_ids:
+            data["ids"] = self._wake_ids
+        return [encode_ai_sdk_sse({"type": "data-nova-wake", "data": data})]
 
     def _close_open_parts(self) -> list[bytes]:
         chunks: list[bytes] = []
@@ -652,6 +662,34 @@ class AISDKStreamAdapter:
         chunks.append(encode_ai_sdk_done())
         return chunks
 
+    def _on_steer(self, data: object) -> list[bytes]:
+        # Mid-turn delivery notice: the loop folded queued steers into new user
+        # messages and continues the turn. Not a tool event, so the open-call
+        # guard is untouched.
+        payload = data if isinstance(data, dict) else {}
+        message_ids = payload.get("message_ids", [])
+        if not isinstance(message_ids, list):
+            message_ids = []
+        messages = payload.get("messages", [])
+        if not isinstance(messages, list):
+            messages = []
+        return [
+            encode_ai_sdk_sse(
+                {
+                    "type": "data-nova-steer",
+                    "data": {
+                        "messageId": str(message_ids[0]) if message_ids else "",
+                        "messageIds": [str(mid) for mid in message_ids],
+                        "messages": messages,
+                        "count": int(payload.get("count", len(message_ids))),
+                        "ids": self._wake_ids,
+                        "text": str(payload.get("text", "")),
+                        "displayText": str(payload.get("display_text", "")),
+                    },
+                }
+            )
+        ]
+
     def _on_error(self, data: object) -> list[bytes]:
         chunks: list[bytes] = []
         chunks.extend(self._close_open_parts())
@@ -697,6 +735,7 @@ _HANDLERS: dict[AgentEvent, Callable[[AISDKStreamAdapter, object], list[bytes]]]
     AgentEvent.COMPACTION_END: AISDKStreamAdapter._on_compaction_end,
     AgentEvent.CONTEXT_UPDATE: AISDKStreamAdapter._on_context_update,
     AgentEvent.RETRY: AISDKStreamAdapter._on_retry,
+    AgentEvent.STEER: AISDKStreamAdapter._on_steer,
     AgentEvent.DONE: AISDKStreamAdapter._on_done,
     AgentEvent.ERROR: AISDKStreamAdapter._on_error,
 }

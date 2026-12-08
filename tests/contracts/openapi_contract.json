@@ -124,6 +124,35 @@
       ]
     }
   },
+  "DELETE /api/sessions/{session_id}/steer/{item_id}": {
+    "parameters": [
+      [
+        "item_id",
+        "path",
+        true
+      ],
+      [
+        "session_id",
+        "path",
+        true
+      ]
+    ],
+    "request": [],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "#/components/schemas/SteerCancelResponse"
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
+        ]
+      ]
+    }
+  },
   "GET /": {
     "parameters": [],
     "request": [],
@@ -1559,6 +1588,32 @@
         [
           "application/json",
           null
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
+        ]
+      ]
+    }
+  },
+  "POST /api/sessions/{session_id}/steer": {
+    "parameters": [
+      [
+        "session_id",
+        "path",
+        true
+      ]
+    ],
+    "request": [
+      "application/json"
+    ],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "#/components/schemas/SteerResponse"
         ]
       ],
       "422": [

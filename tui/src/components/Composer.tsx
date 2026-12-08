@@ -46,7 +46,8 @@ import { useAskUserStore } from "../stores/ask-user-store.ts";
 import { useChatStore } from "../stores/chat-store.ts";
 import { useEditStore } from "../stores/edit-store.ts";
 import { useScreenStore } from "../stores/screen-store.ts";
-import { runChatStream, requestInterrupt, editAndResend, enqueueChatStream } from "../stream/chat-stream.ts";
+import { runChatStream, requestInterrupt, editAndResend } from "../stream/chat-stream.ts";
+import { steerSession } from "../api/session-actions.ts";
 import { useTheme } from "../context/theme.tsx";
 import { WORKSPACE_DIR } from "../workspace.ts";
 import { useMenuStore } from "../stores/menu-store.ts";
@@ -462,11 +463,33 @@ export function Composer({
         clearComposer();
         clearAttachments();
         if (isStreaming) {
-            enqueueChatStream({
-                message,
-                displayText: display || undefined,
-                attachments: images,
-            });
+            const sessionId = useChatStore.getState().sessionId;
+            let steered = false;
+            let steerId: string | undefined;
+            if (sessionId) {
+                try {
+                    const result = await steerSession(sessionId, {
+                        message,
+                        displayText: display || undefined,
+                        attachments: images,
+                    });
+                    steered = true;
+                    steerId = result.item_id;
+                } catch {
+                    steered = false;
+                }
+            }
+            useChatStore.getState().enqueueQueuedTurn(
+                {
+                    message,
+                    displayText: display || undefined,
+                    attachments: images,
+                    steer: steered || undefined,
+                    steerId,
+                },
+                undefined,
+                sessionId ?? undefined,
+            );
             return;
         }
         await runChatStream({
@@ -756,7 +779,11 @@ export function Composer({
                     ref={textareaRef}
                     flexGrow={1}
                     focused
-                    placeholder={placeholder}
+                    placeholder={
+                        isStreaming
+                            ? "Steer the running turn… (enter 投递)"
+                            : placeholder
+                    }
                     placeholderColor={theme.text.faint}
                     textColor={theme.text.base}
                     focusedTextColor={theme.text.base}

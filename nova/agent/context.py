@@ -17,6 +17,7 @@ from novakit.events import EventBus
 
 if TYPE_CHECKING:
     from novakit.agent.config import AgentConfig
+    from novakit.agent.ports import PollInbox
     from novakit.agent.tool_guardrails import ToolGuardrails
     from novakit.llm.provider import LLMProvider
     from novakit.session.protocol import SessionProtocol
@@ -55,6 +56,7 @@ class AgentDependencies:
     learning_loop: LearningLoop | None
     is_sub_agent: bool
     allowed_tools: frozenset[str] | None
+    poll_inbox: PollInbox | None = None
 
 
 @dataclass(frozen=True)

@@ -67,6 +67,10 @@ export type QueuedTurn = {
     message: string;
     displayText?: string;
     attachments?: NovaAttachmentData[];
+    /** Steered into the running turn server-side; the local drain never consumes it. */
+    steer?: boolean;
+    /** Server-side inbox id, used to cancel the steer before delivery. */
+    steerId?: string;
 };
 
 /** The transcript state one tab owns. */
@@ -260,6 +264,16 @@ type ChatState = ChatSlice & {
     ) => QueuedTurn | undefined;
     removeQueuedTurn: (
         id: string,
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => void;
+    dropSteerPending: (
+        count: number,
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => void;
+    dropSteerByIds: (
+        ids: string[],
         tabId?: string | null,
         sessionId?: string | null,
     ) => void;
@@ -1091,15 +1105,26 @@ export const useChatStore = create<ChatState>()((set, get) => {
         },
 
         takeNextQueuedTurn: (tabId, sessionId) => {
-            const head = sessionId
-                ? get().byId[sessionId]?.queuedRuns[0]
-                : chatSlice(tabId ?? null).queuedRuns[0];
-            if (!head) return undefined;
+            const runs = sessionId
+                ? (get().byId[sessionId]?.queuedRuns ?? [])
+                : chatSlice(tabId ?? null).queuedRuns;
+            const index = runs.findIndex((turn) => turn.steer !== true);
+            if (index < 0) return undefined;
+            const head = runs[index];
             writeSlice(
                 tabId,
-                (slice) => ({
-                    queuedRuns: slice.queuedRuns.slice(1),
-                }),
+                (slice) => {
+                    const at = slice.queuedRuns.findIndex(
+                        (turn) => turn.steer !== true,
+                    );
+                    if (at < 0) return {};
+                    return {
+                        queuedRuns: [
+                            ...slice.queuedRuns.slice(0, at),
+                            ...slice.queuedRuns.slice(at + 1),
+                        ],
+                    };
+                },
                 sessionId,
             );
             return head;
@@ -1113,6 +1138,38 @@ export const useChatStore = create<ChatState>()((set, get) => {
                         (turn) => turn.id !== id,
                     ),
                 }),
+                sessionId,
+            ),
+
+        dropSteerPending: (count, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => {
+                    let remaining = count;
+                    const queuedRuns = slice.queuedRuns.filter((turn) => {
+                        if (remaining > 0 && turn.steer === true) {
+                            remaining -= 1;
+                            return false;
+                        }
+                        return true;
+                    });
+                    if (remaining === count) return {};
+                    return { queuedRuns };
+                },
+                sessionId,
+            ),
+
+        dropSteerByIds: (ids, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => {
+                    const dropped = new Set(ids);
+                    const queuedRuns = slice.queuedRuns.filter(
+                        (turn) => !(turn.steer === true && turn.steerId && dropped.has(turn.steerId)),
+                    );
+                    if (queuedRuns.length === slice.queuedRuns.length) return {};
+                    return { queuedRuns };
+                },
                 sessionId,
             ),
     };

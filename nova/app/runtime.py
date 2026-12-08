@@ -8,6 +8,7 @@ import logging
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from novakit.agent.ports import PollInbox
 from novakit.llm import FakerLLMProvider, LLMProvider
 from novakit.tools.registry import ToolRegistry
 
@@ -444,6 +445,7 @@ async def build_agent(
     session_id: str | None = None,
     reasoning_effort: str | None = None,
     permission_mode: str | None = None,
+    poll_inbox: PollInbox | None = None,
 ) -> Agent:
     settings = get_settings()
 
@@ -578,6 +580,7 @@ async def build_agent(
         prompt_config=prompt_config,
         data_source=data_source or await get_default_data_source(),
         on_title_updated=on_title_updated,
+        poll_inbox=poll_inbox,
     )
 
     # Cache 3: ToolRegistry (shallow copy + rebind skill tools). The posture

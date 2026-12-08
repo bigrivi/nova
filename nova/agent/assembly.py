@@ -30,6 +30,7 @@ from nova.tools.approval import get_approval_manager
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from novakit.agent.ports import PollInbox
     from novakit.llm import LLMProvider
 
     from nova.agent.core import Agent
@@ -83,6 +84,7 @@ def build_agent_dependencies(
     tool_registry: ToolRegistry | None = None,
     events: EventBus | None = None,
     learning_loop: LearningLoop | None = None,
+    poll_inbox: PollInbox | None = None,
 ) -> AgentDependencies:
     """Prepare every dependency needed to construct an Agent.
 
@@ -104,6 +106,7 @@ def build_agent_dependencies(
         tool_registry: Prepared registry, including a cached toolset.
         events: Prepared event bus.
         learning_loop: Optional explicit learning loop, primarily for tests.
+        poll_inbox: Pending-steer hook polled by the loop between turns.
 
     Returns:
         A complete, immutable dependency description for ``Agent``.
@@ -176,4 +179,5 @@ def build_agent_dependencies(
         learning_loop=learning_loop,
         is_sub_agent=is_sub_agent,
         allowed_tools=allowed_tools,
+        poll_inbox=poll_inbox,
     )

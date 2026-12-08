@@ -545,6 +545,14 @@ async function runTurn(options: TurnOptions): Promise<void> {
             useChatStore
                 .getState()
                 .insertWakeMessage(text, wakeFor, variant, tabId, runSessionId()),
+        onSteerDelivered: (count) =>
+            useChatStore
+                .getState()
+                .dropSteerPending(count, tabId, runSessionId()),
+        dropSteerByIds: (ids) =>
+            useChatStore
+                .getState()
+                .dropSteerByIds(ids, tabId, runSessionId()),
         startTextPart: (messageId) =>
             useChatStore
                 .getState()

@@ -22,7 +22,11 @@ from nova.server.schemas import (
     InterruptRequest,
     InterruptResponse,
     RegenerateRequest,
+    SteerCancelResponse,
+    SteerRequest,
+    SteerResponse,
 )
+from nova.server.steer_inbox import SteerInboxFull, SteerItem
 from nova.tools.approval import get_approval_manager
 
 log = logging.getLogger(__name__)
@@ -124,6 +128,51 @@ async def interrupt(
 ) -> InterruptResponse:
     interrupted = await chat_service.interrupt(body.session_id)
     return InterruptResponse(session_id=body.session_id, interrupted=interrupted)
+
+
+@router.post("/api/sessions/{session_id}/steer", response_model=SteerResponse)
+async def steer(
+    session_id: str,
+    body: SteerRequest,
+    chat_service: ChatService = Depends(get_chat_service),
+) -> SteerResponse:
+    """Queue a steer for a running (or idle) turn without interrupting it."""
+    route = await chat_service.session_service.get_session_route(session_id)
+    if route is None:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
+    try:
+        position, item_id = await chat_service.steer(
+            session_id,
+            SteerItem(
+                message=body.message,
+                display_text=body.display_text,
+                attachments=body.attachments,
+            ),
+        )
+    except SteerInboxFull as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return SteerResponse(status="steering", position=position, item_id=item_id)
+
+
+@router.delete(
+    "/api/sessions/{session_id}/steer/{item_id}",
+    response_model=SteerCancelResponse,
+)
+async def cancel_steer(
+    session_id: str,
+    item_id: str,
+    chat_service: ChatService = Depends(get_chat_service),
+) -> SteerCancelResponse:
+    """Withdraw a steer that has not been delivered yet."""
+    route = await chat_service.session_service.get_session_route(session_id)
+    if route is None:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
+    if not chat_service.cancel_steer(session_id, item_id):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Steer '{item_id}' is not queued: it was already delivered",
+        )
+    return SteerCancelResponse(status="cancelled", item_id=item_id)
 
 
 @router.post("/api/chat/approve")

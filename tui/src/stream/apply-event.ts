@@ -31,6 +31,10 @@ export type StreamEffects = {
 
     setPending(messageId: string, pending: boolean): void;
     insertWakeMessage(text: string, wakeFor: string, variant?: string): void;
+    /** A steer/wake frame confirmed delivery; drop that many steer markers. */
+    onSteerDelivered?(count: number): void;
+    /** Preferred dequeuing: drop the pending bubbles whose server ids arrived. */
+    dropSteerByIds?(ids: string[]): void;
     startTextPart(messageId: string): void;
     appendTextDelta(messageId: string, delta: string): void;
     startReasoningPart(messageId: string): void;
@@ -194,6 +198,81 @@ export function applyStreamEvent(
             const variant = text(data, "variant");
             if (body && wakeFor) {
                 ctx.insertWakeMessage(body, wakeFor, variant || undefined);
+                if (variant === "steer") {
+                    const raw = data.count;
+                    const count =
+                        typeof raw === "number" && Number.isFinite(raw)
+                            ? raw
+                            : 1;
+                    const rawIds = data.ids;
+                    const ids = Array.isArray(rawIds)
+                        ? rawIds.filter(
+                              (id): id is string =>
+                                  typeof id === "string" && id.length > 0,
+                          )
+                        : [];
+                    if (ids.length > 0 && ctx.dropSteerByIds) {
+                        ctx.dropSteerByIds(ids);
+                    } else {
+                        ctx.onSteerDelivered?.(count);
+                    }
+                }
+            }
+            return;
+        }
+        case "data-nova-steer": {
+            // A steered message reached the step boundary: render it like a
+            // wake message and drop its local pending marker.
+            const data = (event.data ?? {}) as EventData;
+            const rawMessages = data.messages;
+            let delivered = 0;
+            if (Array.isArray(rawMessages) && rawMessages.length > 0) {
+                for (const item of rawMessages) {
+                    if (!item || typeof item !== "object") continue;
+                    const entry = item as Record<string, unknown>;
+                    const id = String(entry.id ?? "");
+                    const content = String(
+                        entry.display_text ??
+                            entry.displayText ??
+                            entry.content ??
+                            "",
+                    );
+                    if (!id || !content) continue;
+                    ctx.insertWakeMessage(content, id, "steer");
+                    delivered += 1;
+                }
+            } else {
+                const body = text(data, "text");
+                const wakeFor = text(data, "messageId");
+                if (body && wakeFor) {
+                    const display =
+                        text(data, "displayText") ||
+                        text(data, "display_text") ||
+                        body;
+                    ctx.insertWakeMessage(display, wakeFor, "steer");
+                    delivered = 1;
+                }
+            }
+            const rawCount = data.count;
+            let count =
+                typeof rawCount === "number" && Number.isFinite(rawCount)
+                    ? rawCount
+                    : delivered;
+            if (!Number.isFinite(count) || count <= 0) {
+                const ids = data.messageIds;
+                count = Array.isArray(ids) ? ids.length : delivered;
+            }
+            const rawIds = data.ids;
+            const steerIds = Array.isArray(rawIds)
+                ? rawIds.filter(
+                      (id): id is string =>
+                          typeof id === "string" && id.length > 0,
+                  )
+                : [];
+            if (steerIds.length > 0 && ctx.dropSteerByIds) {
+                ctx.dropSteerByIds(steerIds);
+            } else {
+                ctx.onSteerDelivered?.(count);
             }
             return;
         }

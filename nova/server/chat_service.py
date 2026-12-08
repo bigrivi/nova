@@ -4,6 +4,7 @@ Chat service that maps internal agent events to stable backend events.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncGenerator, Callable
@@ -19,12 +20,13 @@ from nova.project.service import ProjectService
 from nova.server.ai_sdk_frames import iter_parts
 from nova.server.ai_sdk_stream import AISDKStreamAdapter
 from nova.server.pending_prompts import get_pending_prompt_registry
-from nova.server.request_registry import RequestRegistry
+from nova.server.request_registry import _RESERVED, RequestRegistry
 from nova.server.schemas import (
     ChatRequest,
     ChatResponse,
 )
 from nova.server.session_service import SessionService, normalize_workspace_dir
+from nova.server.steer_inbox import SteerInbox, SteerItem
 from nova.server.stream_buffer import StreamBuffer
 from nova.settings import Settings
 
@@ -72,6 +74,8 @@ def _injected_message_variant(request: ChatRequest) -> str | None:
     function, so the chip a live client renders cannot drift from the one it
     renders after a reload.
     """
+    if request.metadata.get("steer"):
+        return "steer"
     return "subagent" if request.metadata.get("from_subagent") else None
 
 
@@ -88,6 +92,8 @@ class ChatService:
         self._request_registry = request_registry or RequestRegistry()
         self._stream_buffer = stream_buffer or StreamBuffer()
         self._request_registry.attach_buffer(self._stream_buffer)
+        self._steer_inbox = SteerInbox()
+        self._steer_kicks: set[str] = set()
         self._data_source = data_source
         self._on_title_updated = on_title_updated
         self.session_service = SessionService(
@@ -156,6 +162,10 @@ class ChatService:
         return self._request_registry
 
     @property
+    def steer_inbox(self) -> SteerInbox:
+        return self._steer_inbox
+
+    @property
     def stream_buffer(self) -> StreamBuffer:
         return self._stream_buffer
 
@@ -173,6 +183,98 @@ class ChatService:
                 log.exception("interrupt buffer append failed for %s", session_id)
             self._stream_buffer.mark_done(session_id)
         return interrupted
+
+    async def steer(self, session_id: str, item: SteerItem) -> tuple[int, str]:
+        """Queue a steer for *session_id* and kick a turn when it is idle.
+
+        Args:
+            session_id: Session the steer belongs to.
+            item: The queued steer.
+
+        Returns:
+            The 1-based queue length after appending, and the item's id.
+
+        Raises:
+            SteerInboxFull: When the session already holds the maximum.
+        """
+        position = self._steer_inbox.enqueue(session_id, item)
+        self._schedule_steer_kick(session_id)
+        return position, item.id
+
+    def cancel_steer(self, session_id: str, item_id: str) -> bool:
+        """Drop an undelivered steer before the turn picks it up.
+
+        Args:
+            session_id: Session the steer belongs to.
+            item_id: Id returned when the steer was accepted.
+
+        Returns:
+            True when the steer was still queued and has been removed.
+        """
+        return self._steer_inbox.remove(session_id, item_id)
+
+    def _schedule_steer_kick(self, session_id: str) -> None:
+        """Start a kick turn for *session_id*, unless one is already running.
+
+        Args:
+            session_id: Session whose inbox may hold undelivered steers.
+        """
+        if session_id in self._steer_kicks:
+            return
+        self._steer_kicks.add(session_id)
+        task = asyncio.create_task(self._steer_turn_loop(session_id))
+        task.add_done_callback(lambda _task: self._steer_kicks.discard(session_id))
+
+    async def _steer_turn_loop(self, session_id: str) -> None:
+        """Run queued steers as user turns until the inbox is empty.
+
+        Args:
+            session_id: Session whose inbox is drained into follow-up turns.
+        """
+        while self._steer_inbox.has_pending(session_id):
+            if not await self._request_registry.try_register(session_id, _RESERVED):
+                return
+            items = self._steer_inbox.pop_all(session_id)
+            if not items:
+                await self._request_registry.mark_done(session_id)
+                return
+            data_source = await self._get_data_source()
+            session = await data_source.get_session(session_id)
+            if session is None:
+                await self._request_registry.mark_done(session_id)
+                return
+            displays = [
+                item.display_text if item.display_text is not None else item.message
+                for item in items
+            ]
+            request = ChatRequest(
+                session_id=session_id,
+                message="\n\n".join(item.message for item in items),
+                display_text=(
+                    "\n\n".join(displays)
+                    if any(item.display_text is not None for item in items)
+                    else None
+                ),
+                attachments=[
+                    attachment for item in items for attachment in item.attachments
+                ],
+                agent_key=session.get("agent_key") or "main",
+                metadata={
+                    "steer": True,
+                    "steer_count": len(items),
+                    "steer_ids": [item.id for item in items],
+                },
+            )
+            try:
+                async for _ in self.chat_stream_ai_sdk(request):
+                    pass
+            except Exception:
+                log.exception("steer turn failed for %s", session_id)
+                try:
+                    await self._request_registry.mark_done(session_id)
+                except Exception:
+                    log.exception("steer cleanup mark_done failed for %s", session_id)
+                return
 
     async def chat(self, request: ChatRequest) -> ChatResponse:
         session_id = request.session_id
@@ -224,6 +326,10 @@ class ChatService:
         adapter = AISDKStreamAdapter(
             wake_variant=_injected_message_variant(request),
             wake_text=request.message,
+            wake_count=int(request.metadata.get("steer_count") or 0),
+            wake_ids=[
+                str(item) for item in request.metadata.get("steer_ids") or []
+            ],
         )
         resolved_session_id = request.session_id
         fallback_sequence = 0
@@ -285,6 +391,10 @@ class ChatService:
         if resolved_session_id:
             self._stream_buffer.mark_done(resolved_session_id)
             await self._request_registry.mark_done(resolved_session_id)
+            # A steer queued after the loop's last poll but before DONE would
+            # otherwise wait for the next user message; the kick starts its
+            # turn now that the slot is free.
+            self._schedule_steer_kick(resolved_session_id)
 
     async def _agent_event_stream(
         self,
@@ -304,6 +414,7 @@ class ChatService:
             permission_mode=request.permission_mode,
             is_sub_agent=is_sub_agent,
             depth=spawn_depth,
+            poll_inbox=self._steer_inbox.drain,
         )
         register_key = request.session_id
         if register_key:
