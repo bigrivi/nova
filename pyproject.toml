@@ -22,7 +22,7 @@ classifiers = [
     "Topic :: Utilities",
 ]
 dependencies = [
-    "novakit>=0.1,<1",
+    "novakit>=0.2.2,<1",
     "aiohttp",
     "aiosqlite",
     "fastapi>=0.141.1",

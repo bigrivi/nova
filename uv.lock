@@ -1215,7 +1215,7 @@ requires-dist = [
     { name = "lark-oapi", marker = "extra == 'gateway'" },
     { name = "markdownify" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11" },
-    { name = "novakit", specifier = ">=0.1,<1" },
+    { name = "novakit", specifier = ">=0.2.2,<1" },
     { name = "pillow" },
     { name = "playwright" },
     { name = "pyinstaller", marker = "extra == 'build'" },
@@ -1242,15 +1242,15 @@ dev = [{ name = "types-regex", specifier = ">=2026.9.29.20261005" }]
 
 [[package]]
 name = "novakit"
-version = "0.2.1"
+version = "0.2.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
     { name = "tiktoken" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ae/5e/07c9eb484afddeaf9d84b00580bf975d49f241531ee37994be29d11d39fe/novakit-0.2.1.tar.gz", hash = "sha256:337ab5e6297cd8830332813b39d991f6fba711e91d7c135f03af642fee8b59b4", size = 270303, upload-time = "2026-12-05T23:05:32.095Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/de/56/08dad73a499693fc904da7667e3d52096268f14ab42fbebe296afde52013/novakit-0.2.2.tar.gz", hash = "sha256:bac69573c65f412a9b276e5cc7f245a1310905789632477aaddb14e71cb97b1b", size = 271284, upload-time = "2026-12-08T13:20:09.784Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f2/87/43142aba14624851469c9e05ab67bf682b135b5e2a32a6e29277beffeb78/novakit-0.2.1-py3-none-any.whl", hash = "sha256:437478917807d8cbcefecfddfe058899993db0f5c2cd1c7fc5ab1388ae0b479a", size = 238819, upload-time = "2026-12-05T23:05:30.702Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/bb/81dbf46d324233d57fa247ef0a19f935a7845a675f6116837b3ff533072a/novakit-0.2.2-py3-none-any.whl", hash = "sha256:617deae92c4947bb367173491ddc22f8998bf84cca678d1ca7e5c9e8e4a3beeb", size = 239761, upload-time = "2026-12-08T13:20:08.302Z" },
 ]
 
 [[package]]
