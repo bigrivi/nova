@@ -54,7 +54,7 @@ cd tui && bun install && bun run build
 | 命令 | 说明 |
 |------|------|
 | `/new` | 开一个新会话 |
-| `/sessions` | 浏览并载入历史会话 |
+| `/sessions` | 浏览、加载和删除会话（ctrl+d 连按两次） |
 | `/rename <name>` | 重命名当前会话 |
 | `/clear` | 清屏 |
 | `/connect` | 连接提供方并发现它的模型 |

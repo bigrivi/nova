@@ -65,7 +65,7 @@ The server port defaults to `51789` and can be set with `server.port` in `~/.nov
 | Command | Description |
 |---------|-------------|
 | `/new` | Start a new session |
-| `/sessions` | Browse and load past sessions |
+| `/sessions` | Browse, load and delete sessions (ctrl+d twice) |
 | `/rename <name>` | Rename the current session |
 | `/clear` | Clear the screen |
 | `/connect` | Connect a provider and discover its models |

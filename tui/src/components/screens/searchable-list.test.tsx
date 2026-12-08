@@ -402,3 +402,142 @@ test("pressing up at the first row scrolls the group header back into view", asy
     expect(frame()).toContain("Alpha");
     expect(frame()).toContain("1/20");
 });
+
+test("onKeyAction sees ctrl+d with the live value and swallows it", async () => {
+    const seen: { name: string; ctrl?: boolean; value: string | undefined }[] =
+        [];
+    let picked = "";
+    const setup = await testRender(
+        <SearchableList
+            title="Models"
+            items={ITEMS}
+            onSelect={(value) => {
+                picked = value;
+            }}
+            onClose={() => {}}
+            onKeyAction={(key, value) => {
+                seen.push({ name: key.name, ctrl: key.ctrl, value });
+                return true;
+            }}
+        />,
+        { width: WIDTH, height: HEIGHT },
+    );
+    await setup.flush();
+    await act(async () => {
+        setup.mockInput.pressKey("d", { ctrl: true });
+    });
+    await setup.flush();
+    // Swallowed: the handler saw the key with the cursor's value, and neither
+    // a submit nor a cursor move followed.
+    expect(seen.length).toBeGreaterThan(0);
+    for (const entry of seen) {
+        expect(entry).toEqual({ name: "d", ctrl: true, value: "model-0" });
+    }
+    expect(picked).toBe("");
+    expect(setup.captureCharFrame()).toContain("1/20");
+});
+
+test("a false onKeyAction lets the default keys through", async () => {
+    const setup = await testRender(
+        <SearchableList
+            title="Models"
+            items={ITEMS}
+            onSelect={() => {}}
+            onClose={() => {}}
+            onKeyAction={() => false}
+        />,
+        { width: WIDTH, height: HEIGHT },
+    );
+    await setup.flush();
+    // A lone ESC byte never resolves in the harness parser, so fall-through
+    // is proven with a cursor key instead: the default move still runs.
+    await act(async () => {
+        setup.renderer.stdin.emit("data", Buffer.from("\x1b[B"));
+    });
+    await setup.flush();
+    expect(setup.captureCharFrame()).toContain("2/20");
+});
+
+test("the confirm row replaces its label and the footer carries hints", async () => {
+    const setup = await testRender(
+        <SearchableList
+            title="Sessions"
+            items={[
+                { label: "alpha", value: "a" },
+                { label: "beta", value: "b" },
+                { label: "gamma", value: "c" },
+            ]}
+            onSelect={() => {}}
+            onClose={() => {}}
+            confirmValue="b"
+            footerHints="ctrl+d 删除"
+        />,
+        // Wide enough that the prompt and the footer each fit on one line.
+        { width: 100, height: 24 },
+    );
+    await setup.flush();
+    // Narrow terminal wraps long rows, so match on whitespace-normalized text.
+    const flat = setup.captureCharFrame().replace(/\s+/g, " ");
+    expect(flat).toContain("Press ctrl+d again to confirm");
+    expect(flat).toContain("ctrl+d 删除");
+    // The confirmed row shows the prompt instead of its own label.
+    const confirmLine = setup
+        .captureCharFrame()
+        .split("\n")
+        .find((line) => line.includes("again to"))!;
+    expect(confirmLine).not.toContain("beta");
+    expect(flat).not.toContain("beta");
+});
+
+test("onSelectionChange reports the cursor after a move", async () => {
+    const seen: (string | undefined)[] = [];
+    const setup = await testRender(
+        <SearchableList
+            title="Models"
+            items={ITEMS}
+            onSelect={() => {}}
+            onClose={() => {}}
+            onSelectionChange={(value) => {
+                seen.push(value);
+            }}
+        />,
+        { width: WIDTH, height: HEIGHT },
+    );
+    await setup.flush();
+    expect(seen[seen.length - 1]).toBe("model-0");
+    await act(async () => {
+        setup.renderer.stdin.emit("data", Buffer.from("\x1b[B"));
+    });
+    await setup.flush();
+    expect(seen[seen.length - 1]).toBe("model-1");
+});
+
+test("date groups breathe: one blank line between groups, none before the first", async () => {
+    const setup = await testRender(
+        <SearchableList
+            title="Sessions"
+            items={[
+                { label: "now-a", value: "a", group: "Today" },
+                { label: "now-b", value: "b", group: "Today" },
+                { label: "old-c", value: "c", group: "Wed Oct 14 2026" },
+            ]}
+            onSelect={() => {}}
+            onClose={() => {}}
+        />,
+        { width: WIDTH, height: HEIGHT },
+    );
+    await setup.flush();
+    const lines = setup.captureCharFrame().split("\n");
+    const frame = lines.join("\n");
+    const first = rowY(frame, "Today");
+    const second = rowY(frame, "Wed Oct 14 2026");
+    // Exactly one blank line between the previous group and the next header.
+    expect(lines[second - 1]!.trim()).toBe("");
+    expect(lines[second - 2]!.trim()).not.toBe("");
+    // Each header sits directly above its first row.
+    expect(lines[first + 1]).toContain("now-a");
+    expect(lines[second + 1]).toContain("old-c");
+    // The list opens with the header: only the input margin above it.
+    expect(lines[first - 1]!.trim()).toBe("");
+    expect(lines[first - 2]!.trim()).not.toBe("");
+});

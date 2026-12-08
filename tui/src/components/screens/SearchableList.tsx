@@ -19,6 +19,14 @@ export type SearchableItem = {
     group?: string;
 };
 
+/** The subset of the key event a list shortcut cares about. */
+export type SearchableKey = {
+    name: string;
+    ctrl?: boolean;
+    shift?: boolean;
+    meta?: boolean;
+};
+
 const VIEWPORT_ROWS = 12;
 /** Rows the panel spends before and after the list: padding (4), title, input
  *  and footer (3), status bar (2) and the app's bottom margin (1). */
@@ -43,6 +51,11 @@ export function SearchableList<T extends SearchableItem>({
     onClose,
     emptyText = "(empty)",
     defaultValue,
+    onKeyAction,
+    onSelectionChange,
+    confirmValue = null,
+    confirmLabel = "Press ctrl+d again to confirm",
+    footerHints,
 }: {
     title: string;
     items: T[];
@@ -59,6 +72,20 @@ export function SearchableList<T extends SearchableItem>({
     emptyText?: string;
     /** The item whose value matches this string is marked as current. */
     defaultValue?: string;
+    /** A shortcut that runs before the cursor/escape handling. Receives the
+     *  live selected value; return true when handled to swallow the key. */
+    onKeyAction?: (
+        key: SearchableKey,
+        selectedValue: string | undefined,
+    ) => boolean;
+    /** Fires with the live selected value whenever the cursor or filter moves. */
+    onSelectionChange?: (value: string | undefined) => void;
+    /** The row carrying this value renders as a destructive-confirm prompt. */
+    confirmValue?: string | null;
+    /** Prompt text on the confirm row, replacing its label. */
+    confirmLabel?: string;
+    /** Extra hint appended to the footer (` • ${footerHints}`). */
+    footerHints?: string;
 }) {
     const theme = useTheme();
     const dimensions = useTerminalDimensions();
@@ -79,6 +106,14 @@ export function SearchableList<T extends SearchableItem>({
             ),
         [items, filter, query],
     );
+    // Deleting the last row (or a filter shrink) can leave the cursor past
+    // the end: clamp to the new last row, which is the previous item. A
+    // mid-list deletion keeps the index, landing on the next item.
+    useEffect(() => {
+        if (cursor > filtered.length - 1) {
+            setCursor(Math.max(0, filtered.length - 1));
+        }
+    }, [cursor, filtered.length]);
     const rows = useMemo(
         () => buildRows(filtered, (item) => item.group),
         [filtered],
@@ -91,6 +126,14 @@ export function SearchableList<T extends SearchableItem>({
     );
     const live = useRef({ filtered, cursor });
     live.current = { filtered, cursor };
+    // The callback is usually an inline arrow; pin it so the effect below
+    // only fires on cursor/filter moves, not on every re-render.
+    const selectionRef = useRef(onSelectionChange);
+    selectionRef.current = onSelectionChange;
+
+    useEffect(() => {
+        selectionRef.current?.(filtered[cursor]?.value);
+    }, [cursor, filtered]);
 
     useEffect(() => {
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -124,6 +167,20 @@ export function SearchableList<T extends SearchableItem>({
 
     useKeyboard((key) => {
         const { filtered: list, cursor: cur } = live.current;
+        if (onKeyAction) {
+            const selected = list[cur]?.value;
+            if (
+                onKeyAction(
+                    key as unknown as SearchableKey,
+                    selected,
+                )
+            ) {
+                (
+                    key as unknown as { preventDefault?: () => void }
+                ).preventDefault?.();
+                return;
+            }
+        }
         if (key.name === "up" || key.name === "down") {
             if (list.length === 0) return;
             const dir = key.name === "up" ? -1 : 1;
@@ -209,14 +266,22 @@ export function SearchableList<T extends SearchableItem>({
                     const isCursor = entry.index === cursor;
                     // Compare values: a filtered-out prefix shifts the indices.
                     const isCurrent = entry.item.value === defaultValue;
+                    // A row awaiting a destructive second press: red fill with
+                    // dark text, replacing both the label and the marker.
+                    const isConfirm =
+                        confirmValue != null &&
+                        confirmValue !== "" &&
+                        entry.item.value === confirmValue;
                     // On the accent band the row switches to the theme's paired
                     // foreground; the dot follows so it cannot sink into it.
                     const dotFg = isCursor
                         ? theme.primary.foreground
                         : theme.primary.base;
-                    const itemFg = isCursor
-                        ? theme.primary.foreground
-                        : theme.text.base;
+                    const itemFg = isConfirm
+                        ? theme.background.base
+                        : isCursor
+                          ? theme.primary.foreground
+                          : theme.text.base;
                     return (
                         <box
                             key={`i:${entry.index}`}
@@ -225,7 +290,13 @@ export function SearchableList<T extends SearchableItem>({
                             height={1}
                             // Only the cursor row is banded; the current item is
                             // marked by `●` alone, so hovering paints it too.
-                            backgroundColor={isCursor ? theme.primary.base : undefined}
+                            backgroundColor={
+                                isConfirm
+                                    ? theme.feedback.error
+                                    : isCursor
+                                      ? theme.primary.base
+                                      : undefined
+                            }
                             onMouseOver={() => setCursor(entry.index)}
                             onMouseUp={(event) => {
                                 if (event.button === LEFT_BUTTON) {
@@ -235,22 +306,34 @@ export function SearchableList<T extends SearchableItem>({
                         >
                             <text
                                 width={MARKER_WIDTH}
-                                fg={isCurrent ? dotFg : theme.text.muted}
+                                fg={
+                                    isConfirm
+                                        ? theme.background.base
+                                        : isCurrent
+                                          ? dotFg
+                                          : theme.text.muted
+                                }
                                 content={
-                                    isCurrent
-                                        ? " ● "
-                                        : (() => {
-                                              const glyph = marker?.(entry.item);
-                                              return glyph ? ` ${glyph} ` : "   ";
-                                          })()
+                                    isConfirm
+                                        ? " ! "
+                                        : isCurrent
+                                          ? " ● "
+                                          : (() => {
+                                                const glyph = marker?.(entry.item);
+                                                return glyph
+                                                    ? ` ${glyph} `
+                                                    : "   ";
+                                            })()
                                 }
                             />
                             <text
                                 fg={itemFg}
                                 content={
-                                    renderLabel
-                                        ? renderLabel(entry.item)
-                                        : entry.item.label
+                                    isConfirm
+                                        ? confirmLabel
+                                        : renderLabel
+                                          ? renderLabel(entry.item)
+                                          : entry.item.label
                                 }
                             />
                         </box>
@@ -265,9 +348,10 @@ export function SearchableList<T extends SearchableItem>({
                 ) : null}
             </scrollbox>
             <text marginLeft={MARKER_WIDTH} marginTop={1} fg={theme.text.muted}>
-                {filtered.length > 0
+                {(filtered.length > 0
                     ? `↑↓ ${cursor + 1}/${filtered.length} • enter • esc`
-                    : "↑↓ • enter • esc"}
+                    : "↑↓ • enter • esc") +
+                    (footerHints ? ` • ${footerHints}` : "")}
             </text>
         </ScreenPanel>
     );

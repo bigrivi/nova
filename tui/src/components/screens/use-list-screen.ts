@@ -30,6 +30,8 @@ export type ListScreen<T> = LoadedList<T> & {
     defaultValue?: string;
     /** Refetch and re-run the ready gate. */
     reload: () => void;
+    /** Drop matching rows locally, keeping the loaded error as is. */
+    removeWhere: (predicate: (item: T) => boolean) => void;
 };
 
 /**
@@ -74,6 +76,12 @@ export function useListScreen<T>(
         reload: () => {
             setReady(false);
             setVersion((value) => value + 1);
+        },
+        removeWhere: (predicate) => {
+            setState((current) => ({
+                ...current,
+                items: current.items.filter((item) => !predicate(item)),
+            }));
         },
     };
 }

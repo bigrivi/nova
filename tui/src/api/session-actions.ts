@@ -27,6 +27,16 @@ export async function renameSession(
     );
 }
 
+/** Delete the session and its history. */
+export async function deleteSession(
+    sessionId: string,
+): Promise<{ status: string; session_id: string }> {
+    return request<{ status: string; session_id: string }>(
+        `/api/sessions/${sessionId}`,
+        { method: "DELETE" },
+    );
+}
+
 /** Copy the conversation into a new session; returns the copy's id. */
 export async function forkSession(
     sessionId: string,

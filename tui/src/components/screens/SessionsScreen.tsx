@@ -1,12 +1,18 @@
-/** Sessions screen: browse/load persisted sessions, forks nested under their origin */
+/** Sessions screen: browse/load/delete persisted sessions, forks nested under their origin */
+import { useState } from "react";
 import { listPendingSessions, listSessions } from "../../api/nova-api.ts";
+import { deleteSession } from "../../api/session-actions.ts";
 import type {
     NovaPendingSummary,
     NovaSessionSummary,
 } from "../../api/types.ts";
 import { useChatStore } from "../../stores/chat-store.ts";
 import { useScreenStore } from "../../stores/screen-store.ts";
+import { useTabStore } from "../../stores/tab-store.ts";
+import { useToastStore } from "../../stores/toast-store.ts";
+import { errorText } from "../../lib/errors.ts";
 import { openSession } from "../../lib/open-session.ts";
+import { closeTab } from "../../lib/tab-actions.ts";
 import { WORKSPACE_DIR } from "../../workspace.ts";
 import { ScreenLoading } from "./ScreenLoading.tsx";
 import { SearchableList } from "./SearchableList.tsx";
@@ -18,23 +24,11 @@ export type SessionListEntry = NovaSessionSummary & {
     pending?: SessionPending;
 };
 
-function formatTime(ms: number): string {
-    const diff = Date.now() - ms;
-    const minutes = Math.floor(diff / 60000);
-    if (minutes < 1) return "just now";
-    if (minutes < 60) return `${minutes}m ago`;
-    const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `${hours}h ago`;
-    const days = Math.floor(hours / 24);
-    if (days < 30) return `${days}d ago`;
-    return new Date(ms).toLocaleDateString();
-}
-
 export type SessionRow = {
     id: string;
     title: string;
     updatedAt: number;
-    /** Header this row sits under; only forks get one. */
+    /** Date header this row sits under, shared by an origin and its forks. */
     group?: string;
     /** True for a fork, so the label can carry the branch marker. */
     isFork: boolean;
@@ -42,16 +36,27 @@ export type SessionRow = {
     pending: SessionPending;
 };
 
+/** Date header for a row: today reads as such, older days as a date string. */
+function dateGroup(updatedAt: number): string {
+    const day = new Date(updatedAt);
+    if (day.toDateString() === new Date().toDateString()) {
+        return "Today";
+    }
+    return day.toDateString();
+}
+
 /**
- * Order sessions for the grouped list: an origin followed by its forks.
+ * Order sessions for the grouped list: an origin followed by its forks,
+ * newest origin first, under a per-day header.
  *
- * The list component only draws a header when the group label *changes*, so the
- * array has to be contiguous per group. A fork whose origin is not in the
- * current folder (the list is filtered by workspace) still gets a row, just
- * without a header: hiding a conversation is worse than an unlabelled one.
+ * The list component only draws a header when the group label *changes*, so
+ * the array has to be contiguous per day: a fork carries its origin's date
+ * label and stays nested right after it. A fork whose origin is not in the
+ * current folder (the list is filtered by workspace) still gets a row under
+ * its own date: hiding a conversation is worse than an unlabelled one.
  *
- * Sessions with a pending approval or question rank above the rest, then the
- * newest origin first; equal keys keep the server's order.
+ * Pending approvals or questions no longer sort first — the day order wins,
+ * like OpenCode's session list — and stay visible as `!`/`?` row marks.
  */
 export function arrangeSessions(sessions: SessionListEntry[]): SessionRow[] {
     const byId = new Map(sessions.map((session) => [session.id, session]));
@@ -73,20 +78,17 @@ export function arrangeSessions(sessions: SessionListEntry[]): SessionRow[] {
             origin,
             forks: forksByOrigin.get(origin.id) ?? [],
         }));
-    groups.sort((a, b) => {
-        const rank = (entry: SessionListEntry) =>
-            entry.pending ? 1 : 0;
-        const rankDelta = rank(b.origin) - rank(a.origin);
-        if (rankDelta !== 0) return rankDelta;
-        return b.origin.updated_at - a.origin.updated_at;
-    });
+    // Stable: equal timestamps keep the server's order.
+    groups.sort((a, b) => b.origin.updated_at - a.origin.updated_at);
 
     const rows: SessionRow[] = [];
     for (const { origin, forks } of groups) {
+        const group = dateGroup(origin.updated_at);
         rows.push({
             id: origin.id,
             title: origin.title ?? "(untitled)",
             updatedAt: origin.updated_at,
+            group,
             isFork: false,
             pending: origin.pending ?? null,
         });
@@ -95,7 +97,7 @@ export function arrangeSessions(sessions: SessionListEntry[]): SessionRow[] {
                 id: fork.id,
                 title: fork.title ?? "(untitled)",
                 updatedAt: fork.updated_at,
-                group: `from ${origin.title ?? "(untitled)"}`,
+                group,
                 isFork: true,
                 pending: fork.pending ?? null,
             });
@@ -114,7 +116,15 @@ export function SessionsScreen() {
     const workspaceDir = WORKSPACE_DIR;
     const currentSessionId = useChatStore((state) => state.sessionId);
     const folder = workspaceDir.split("/").filter(Boolean).at(-1) ?? workspaceDir;
-    const { items: sessions, ready, error, defaultValue } = useListScreen(
+    // Two presses: the first only lights the row red, the second deletes.
+    const [confirmId, setConfirmId] = useState<string | null>(null);
+    const {
+        items: sessions,
+        ready,
+        error,
+        defaultValue,
+        removeWhere,
+    } = useListScreen(
         async () => {
             const [list, pending] = await Promise.all([
                 listSessions({ workspaceDir }),
@@ -136,6 +146,30 @@ export function SessionsScreen() {
         },
         (items) => items.find((s) => s.id === currentSessionId)?.id,
     );
+
+    async function performDelete(id: string): Promise<void> {
+        try {
+            await deleteSession(id);
+        } catch (err) {
+            // Keep the confirm lit so a second press retries; moving away
+            // clears it via onSelectionChange.
+            useToastStore
+                .getState()
+                .show(`删除失败：${errorText(err)}`, 4000);
+            return;
+        }
+        removeWhere((session) => session.id === id);
+        for (const tab of useTabStore.getState().tabs) {
+            if (
+                tab.sessionId === id ||
+                tab.viewStack.some((entry) => entry.sessionId === id)
+            ) {
+                closeTab(tab.id);
+            }
+        }
+        setConfirmId(null);
+        useToastStore.getState().show("Session deleted");
+    }
 
     async function handleSelect(value: string): Promise<void> {
         useScreenStore.getState().close();
@@ -166,15 +200,29 @@ export function SessionsScreen() {
                 label: `${pendingMark(row.pending)}${row.isFork ? "└ " : ""}${row.title}`,
                 value: row.id,
                 group: row.group,
-                updatedAt: row.updatedAt,
             }))}
-            renderLabel={(row) =>
-                `${row.label}  —  ${formatTime(row.updatedAt)}`
-            }
             onSelect={(value) => void handleSelect(value)}
             onClose={() => useScreenStore.getState().close()}
             defaultValue={defaultValue}
             emptyText={error || "no sessions in this folder yet"}
+            confirmValue={confirmId}
+            footerHints="ctrl+d 删除"
+            onSelectionChange={(value) =>
+                setConfirmId((prev) =>
+                    prev && prev !== value ? null : prev,
+                )
+            }
+            onKeyAction={(key, selectedValue) => {
+                if (!key.ctrl || key.name !== "d" || !selectedValue) {
+                    return false;
+                }
+                if (confirmId === selectedValue) {
+                    void performDelete(selectedValue);
+                } else {
+                    setConfirmId(selectedValue);
+                }
+                return true;
+            }}
         />
     );
 }
