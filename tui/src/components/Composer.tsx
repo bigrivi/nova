@@ -45,6 +45,7 @@ import { useApprovalStore } from "../stores/approval-store.ts";
 import { useAskUserStore } from "../stores/ask-user-store.ts";
 import { useChatStore } from "../stores/chat-store.ts";
 import { useEditStore } from "../stores/edit-store.ts";
+import { useToastStore } from "../stores/toast-store.ts";
 import { useScreenStore } from "../stores/screen-store.ts";
 import { runChatStream, requestInterrupt, editAndResend } from "../stream/chat-stream.ts";
 import { steerSession } from "../api/session-actions.ts";
@@ -475,7 +476,14 @@ export function Composer({
                     });
                     steered = true;
                     steerId = result.item_id;
-                } catch {
+                } catch (err) {
+                    // Fall back to the local queue so the message is not lost,
+                    // but say so: a silent fallback looks exactly like a
+                    // working steer that merely delivered late.
+                    console.warn("[steer] endpoint failed, queueing locally", err);
+                    useToastStore
+                        .getState()
+                        .show("插话不可用，已改为排队（等本轮结束发送）", 4000);
                     steered = false;
                 }
             }

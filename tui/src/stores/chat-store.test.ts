@@ -241,6 +241,42 @@ describe("chat-store wake messages", () => {
             "assistant",
         ]);
     });
+
+    test("a steer splits the streaming assistant at the delivery point", () => {
+        const store = useChatStore.getState();
+        store.addUserMessage("first");
+        const firstId = store.startAssistantMessage();
+        store.startTextPart(firstId);
+        store.appendTextDelta(firstId, "already streamed");
+
+        const continuationId = store.insertWakeMessage(
+            "steered",
+            "job1",
+            "steer",
+        );
+
+        expect(continuationId).toBeDefined();
+        expect(continuationId ?? "").not.toBe(firstId);
+        const roles = messages().map((message) => message.role);
+        expect(roles).toEqual(["user", "assistant", "user", "assistant"]);
+        // The finished segment keeps the pre-steer text; the steer message
+        // sits between the segments, matching the persisted order.
+        const finished = messages()[1]!;
+        expect(finished.id).toBe(firstId);
+        expect(finished.status).toBe("done");
+        expect(messages()[2]?.variant).toBe("steer");
+        const continuation = messages()[3]!;
+        expect(continuation.id).toBe(continuationId ?? "");
+        expect(continuation.status).toBe("streaming");
+        // Frames after the split land in the continuation segment.
+        store.appendTextDelta(continuationId!, " after");
+        const last = messages()[3]!;
+        expect(
+            last.parts.some(
+                (part) => part.type === "text" && part.text.includes("after"),
+            ),
+        ).toBe(true);
+    });
 });
 
 describe("chat-store reset", () => {

@@ -456,6 +456,9 @@ async function runTurn(options: TurnOptions): Promise<void> {
             .getState()
             .resetAssistantMessage(assistantId, tabId, runSessionId());
     }
+    // A steer delivery splits the live assistant message; later frames must
+    // land in the continuation segment, not the finished one.
+    let currentAssistantId = assistantId;
     if (sessionId) {
         expectOwnActive.add(sessionId);
     }
@@ -541,10 +544,12 @@ async function runTurn(options: TurnOptions): Promise<void> {
             useChatStore
                 .getState()
                 .setPending(messageId, pending, tabId, runSessionId()),
-        insertWakeMessage: (text, wakeFor, variant) =>
-            useChatStore
+        insertWakeMessage: (text, wakeFor, variant) => {
+            const continuation = useChatStore
                 .getState()
-                .insertWakeMessage(text, wakeFor, variant, tabId, runSessionId()),
+                .insertWakeMessage(text, wakeFor, variant, tabId, runSessionId());
+            if (continuation) currentAssistantId = continuation;
+        },
         onSteerDelivered: (count) =>
             useChatStore
                 .getState()
@@ -606,7 +611,7 @@ async function runTurn(options: TurnOptions): Promise<void> {
         if (event.type === "abort") {
             sawAbort = true;
         }
-        applyStreamEvent(event, assistantId, effects, acc);
+        applyStreamEvent(event, currentAssistantId, effects, acc);
     };
     const onSequence = (sequence: number): void => {
         const sid = runSessionId();
@@ -617,7 +622,7 @@ async function runTurn(options: TurnOptions): Promise<void> {
     const onResync = (): void =>
         useChatStore
             .getState()
-            .resetAssistantMessage(assistantId, tabId, runSessionId());
+            .resetAssistantMessage(currentAssistantId, tabId, runSessionId());
 
     try {
         if (regenerating) {

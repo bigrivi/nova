@@ -125,7 +125,7 @@ type ChatState = ChatSlice & {
         variant?: string,
         tabId?: string | null,
         sessionId?: string | null,
-    ) => void;
+    ) => string | undefined;
     startAssistantMessage: (
         tabId?: string | null,
         sessionId?: string | null,
@@ -547,7 +547,23 @@ export const useChatStore = create<ChatState>()((set, get) => {
                 sessionId,
             ),
 
-        insertWakeMessage: (text, wakeFor, variant, tabId, sessionId) =>
+        insertWakeMessage: (text, wakeFor, variant, tabId, sessionId) => {
+            // A steer lands after the work already streamed: split the live
+            // assistant message at the boundary so the transcript stays
+            // chronological (and matches the reloaded history). Returns the
+            // continuation segment's id when a split happened.
+            const current = sessionId
+                ? get().byId[sessionId]
+                : chatSlice(tabId ?? null);
+            const last = current?.messages[current.messages.length - 1];
+            const split =
+                variant === "steer" &&
+                last?.role === "assistant" &&
+                last.status === "streaming" &&
+                last.parts.some((part) => part.type !== "pending")
+                    ? last
+                    : undefined;
+            const continuationId = split ? makeId() : undefined;
             writeSlice(
                 tabId,
                 (slice) => {
@@ -564,25 +580,56 @@ export const useChatStore = create<ChatState>()((set, get) => {
                         wakeFor,
                         ...(variant ? { variant } : {}),
                     };
-                    const last = slice.messages[slice.messages.length - 1];
+                    const tail = slice.messages[slice.messages.length - 1];
+                    if (
+                        split &&
+                        continuationId &&
+                        tail?.id === split.id &&
+                        tail.role === "assistant" &&
+                        tail.status === "streaming"
+                    ) {
+                        const finished: TuiMessage = {
+                            ...tail,
+                            status: "done",
+                            parts: tail.parts.filter(
+                                (part) => part.type !== "pending",
+                            ),
+                        };
+                        const continuation: TuiMessage = {
+                            id: continuationId,
+                            role: "assistant",
+                            parts: [{ type: "pending" }],
+                            status: "streaming",
+                        };
+                        return {
+                            messages: [
+                                ...slice.messages.slice(0, -1),
+                                finished,
+                                message,
+                                continuation,
+                            ],
+                        };
+                    }
                     // The resume stream seeds its assistant placeholder first; insert the
                     // wake message above it so the chip reads before its reply.
                     if (
-                        last?.role === "assistant" &&
-                        last.status === "streaming"
+                        tail?.role === "assistant" &&
+                        tail.status === "streaming"
                     ) {
                         return {
                             messages: [
                                 ...slice.messages.slice(0, -1),
                                 message,
-                                last,
+                                tail,
                             ],
                         };
                     }
                     return { messages: [...slice.messages, message] };
                 },
                 sessionId,
-            ),
+            );
+            return continuationId;
+        },
 
         startAssistantMessage: (tabId, sessionId) => {
             const id = makeId();
