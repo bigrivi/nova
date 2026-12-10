@@ -7,9 +7,13 @@ registry is populated, so it is kept out of the agent runtime.
 
 from __future__ import annotations
 
+import inspect
 import logging
-from typing import TYPE_CHECKING
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any
 
+from novakit.llm import ToolResult
+from novakit.mcp.naming import MAX_TOOL_NAME_LENGTH, sanitize
 from novakit.tools.registry import Tool, ToolRegistry
 
 from nova.mcp.manager import MCPManager
@@ -40,6 +44,34 @@ _MEMORY_TOOL_NAMES = frozenset(
 # held them could spawn further children. Withholding these at registration is
 # what makes "no nested dispatch" a guarantee rather than a prompt convention.
 _DISPATCH_TOOL_NAMES = frozenset({"delegate_to_agent", "message_subagent"})
+
+
+def _build_plugin_wrapper(
+    plugin_name: str, tool_name: str, func: Callable[..., Any]
+) -> Callable[..., Awaitable[ToolResult]]:
+    """Wrap a plugin tool so a failure reads like an MCP tool failure."""
+
+    async def wrapper(**kwargs: Any) -> ToolResult:
+        try:
+            result = func(**kwargs)
+            if inspect.isawaitable(result):
+                result = await result
+            if isinstance(result, ToolResult):
+                return result
+            if isinstance(result, dict):
+                content = result.get("content", result.get("result", ""))
+                content = content if isinstance(content, str) else str(content)
+                return ToolResult(
+                    success=bool(result.get("success", True)), content=content
+                )
+            if isinstance(result, str):
+                return ToolResult(success=True, content=result)
+            return ToolResult(success=True, content=str(result))
+        except Exception as e:
+            return ToolResult(success=False, content=f"Plugin tool error: {e}")
+
+    wrapper.__qualname__ = f"Plugin.{plugin_name}.{tool_name}"
+    return wrapper
 
 
 class ToolsetBuilder:
@@ -98,6 +130,7 @@ class ToolsetBuilder:
         if not self._is_sub_agent:
             await self._register_delegation()
             await self._register_mcp_tools()
+            await self._register_plugin_tools()
         self._register_behaviors()
         self._register_tool_policies()
         self._register_code_mode()
@@ -312,6 +345,79 @@ class ToolsetBuilder:
                         self._registry.unregister(tool.name)
         except Exception:
             log.exception("Failed to initialize MCP servers")
+
+    async def _register_plugin_tools(self) -> None:
+        """Register plugin tools under ``plugin__<plugin>__<tool>``.
+
+        Primary agents only. The namespace keeps a plugin from displacing a
+        built-in or an MCP tool; a colliding full name is skipped, never
+        overwritten. Registration never raises: one bad spec only skips itself.
+        """
+        from nova.plugins.manager import PluginManager
+
+        try:
+            specs = PluginManager.get_shared().plugin_tools()
+        except Exception:
+            log.warning("Plugin tools unavailable; skipping", exc_info=True)
+            return
+        for plugin_name, spec in specs:
+            try:
+                name = (spec.name or "").strip()
+                description = (spec.description or "").strip()
+                if not name or not description:
+                    log.warning(
+                        "Plugin '%s': skipping tool with empty name/description",
+                        plugin_name,
+                    )
+                    continue
+                if not callable(spec.func):
+                    log.warning(
+                        "Plugin '%s': skipping tool '%s': func is not callable",
+                        plugin_name,
+                        name,
+                    )
+                    continue
+                schema = spec.params_schema
+                if not isinstance(schema, dict) or schema.get("type") != "object":
+                    log.warning(
+                        "Plugin '%s': skipping tool '%s': "
+                        "params_schema must be an object schema",
+                        plugin_name,
+                        name,
+                    )
+                    continue
+                full_name = (
+                    f"plugin__{sanitize(plugin_name, 'plugin')}"
+                    f"__{sanitize(name, 'tool')}"
+                )[:MAX_TOOL_NAME_LENGTH]
+                if full_name in self._registry.tools:
+                    log.warning(
+                        "Plugin '%s': skipping tool '%s': name '%s' is taken",
+                        plugin_name,
+                        name,
+                        full_name,
+                    )
+                    continue
+                if not self._allows(full_name):
+                    continue
+                self._registry.register_direct(
+                    name=full_name,
+                    description=description,
+                    func=_build_plugin_wrapper(plugin_name, name, spec.func),
+                    params_schema=schema,
+                    from_mcp=False,
+                    codemode=False,
+                    read_only=spec.read_only,
+                    timeout=spec.timeout,
+                    requires_approval=spec.requires_approval,
+                )
+            except Exception:
+                log.warning(
+                    "Plugin '%s': skipping tool '%s'",
+                    plugin_name,
+                    getattr(spec, "name", "?"),
+                    exc_info=True,
+                )
 
     def _register_behaviors(self) -> None:
         from nova.tools.ask_user import AskUserToolBehavior
