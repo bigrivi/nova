@@ -36,6 +36,11 @@ _MEMORY_TOOL_NAMES = frozenset(
     {"save_memory", "search_memory", "delete_memory", "list_memories"}
 )
 
+# Dispatch and messaging are primary-agent capabilities too: a sub-agent that
+# held them could spawn further children. Withholding these at registration is
+# what makes "no nested dispatch" a guarantee rather than a prompt convention.
+_DISPATCH_TOOL_NAMES = frozenset({"delegate_to_agent", "message_subagent"})
+
 
 class ToolsetBuilder:
     """Fills a registry with everything one agent is allowed to call.
@@ -232,6 +237,8 @@ class ToolsetBuilder:
             if not self._allows(name):
                 continue
             if self._is_sub_agent and name in _MEMORY_TOOL_NAMES:
+                continue
+            if self._is_sub_agent and name in _DISPATCH_TOOL_NAMES:
                 continue
             func = getattr(tools_module, name, None)
             if not callable(func) or getattr(func, "__novakit_tool__", None) is None:
