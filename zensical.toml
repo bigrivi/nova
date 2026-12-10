@@ -45,6 +45,7 @@ nav = [
     ] },
     { "Memory" = "memory/index.md" },
     { "Skills" = "skills/index.md" },
+    { "Plugins" = "plugins.md" },
     { "TUI" = "tui/index.md" },
     { "Desktop" = "desktop/index.md" },
     { "Advanced" = [
@@ -80,6 +81,7 @@ nav = [
         ] },
         { "记忆" = "zh-CN/memory/index.md" },
         { "技能" = "zh-CN/skills/index.md" },
+        { "插件" = "zh-CN/plugins.md" },
         { "TUI" = "zh-CN/tui/index.md" },
         { "桌面端" = "zh-CN/desktop/index.md" },
         { "进阶" = [
