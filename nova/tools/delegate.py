@@ -31,7 +31,9 @@ log = logging.getLogger(__name__)
         "— end your response and the result will arrive on its own. Do NOT block "
         "on it: if you or the user needs to know whether it has finished, "
         "`subagent_status` reports it. Delegate a self-contained unit of work; "
-        "do it yourself for a single lookup or a trivial edit."
+        "do it yourself for a single lookup or a trivial edit. While a "
+        "sub-agent task is still running, `message_subagent` (with its task_id) "
+        "appends an extra instruction instead of delegating again."
     ),
     parameters={
         "type": "object",

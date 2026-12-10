@@ -137,14 +137,9 @@ def build_context(settings: Settings) -> AppContext:
     task_manager.set_listener(context.publish_task)
     _wire_task_autowake(context)
 
-    from nova.tasks.executors.scheduled import set_chat_service_provider
+    from nova.server.service_ref import set_chat_service_provider
 
     set_chat_service_provider(lambda: context.chat_service)
-    from nova.tasks.executors.subagent import (
-        set_chat_service_provider as set_subagent_chat_service_provider,
-    )
-
-    set_subagent_chat_service_provider(lambda: context.chat_service)
     return context
 
 

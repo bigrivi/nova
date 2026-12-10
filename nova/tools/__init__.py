@@ -15,6 +15,7 @@ from nova.tools.edit import TOOL as edit
 from nova.tools.glob import TOOL as glob
 from nova.tools.grep import TOOL as grep
 from nova.tools.image import read_image
+from nova.tools.message_subagent import TOOL as message_subagent
 from nova.tools.read import TOOL as read
 from nova.tools.shell import TOOL as shell
 from nova.tools.subagent_status import TOOL as subagent_status
@@ -42,6 +43,7 @@ __all__ = [
     "edit",
     "glob",
     "grep",
+    "message_subagent",
     "read",
     "read_image",
     "shell",

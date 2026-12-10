@@ -23,7 +23,6 @@ from nova.server.request_registry import _RESERVED, RequestRegistry
 from nova.server.schemas import ChatRequest
 from nova.server.stream_buffer import StreamBuffer
 from nova.settings import Settings, get_settings
-from nova.tasks.executors import scheduled as scheduled_module
 from nova.tasks.executors.scheduled import ScheduledRunExecutor
 from nova.tasks.models import TaskExecutionResult
 
@@ -292,9 +291,17 @@ class _StubContext:
 
 
 def _bind(provider: Any) -> Any:
-    previous = scheduled_module._chat_service_provider
-    scheduled_module.set_chat_service_provider(provider)
+    import nova.server.service_ref as service_ref_mod
+
+    previous = service_ref_mod._provider
+    service_ref_mod.set_chat_service_provider(provider)
     return previous
+
+
+def _unbind(previous: Any) -> None:
+    import nova.server.service_ref as service_ref_mod
+
+    service_ref_mod.set_chat_service_provider(previous)
 
 
 async def _make_session(repository: Any, session_id: str) -> None:
@@ -337,7 +344,7 @@ async def test_executor_runs_headless_turn_with_dontask(repository) -> None:  # 
             _StubContext(),  # type: ignore[arg-type]
         )
     finally:
-        scheduled_module.set_chat_service_provider(previous)
+        _unbind(previous)
 
     assert result.success is True
     assert len(chat_service.seen_requests) == 1
@@ -376,7 +383,7 @@ async def test_executor_skips_busy_session(repository) -> None:  # type: ignore[
             _StubContext(),  # type: ignore[arg-type]
         )
     finally:
-        scheduled_module.set_chat_service_provider(previous)
+        _unbind(previous)
 
     assert result.success is True
     assert "skipped" in result.result
@@ -411,7 +418,7 @@ async def test_executor_skips_a_vanished_session(repository) -> None:  # type: i
             _StubContext(),  # type: ignore[arg-type]
         )
     finally:
-        scheduled_module.set_chat_service_provider(previous)
+        _unbind(previous)
 
     assert result.success is True
     assert chat_service.seen_requests == [], "no turn ran against a missing session"
@@ -443,7 +450,7 @@ async def test_executor_fails_without_chat_service(repository) -> None:  # type:
             _StubContext(),  # type: ignore[arg-type]
         )
     finally:
-        scheduled_module.set_chat_service_provider(previous)
+        _unbind(previous)
 
     assert result.success is False
     stored = await repository.get_schedule("job-nobind")
@@ -486,7 +493,7 @@ async def test_executor_records_failure_when_turn_raises(
             _StubContext(),  # type: ignore[arg-type]
         )
     finally:
-        scheduled_module.set_chat_service_provider(previous)
+        _unbind(previous)
 
     assert result.success is False
     assert "turn boom" in (result.error or "")
@@ -528,7 +535,7 @@ async def test_executor_never_raises_when_status_persist_fails(
             _StubContext(),  # type: ignore[arg-type]
         )
     finally:
-        scheduled_module.set_chat_service_provider(previous)
+        _unbind(previous)
 
     assert result.success is True
 

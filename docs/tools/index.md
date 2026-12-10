@@ -1,6 +1,6 @@
 # Tool Overview
 
-Nova ships with 27 built-in tools. The LLM decides which tools to call based on
+Nova ships with 28 built-in tools. The LLM decides which tools to call based on
 your request. You don't need to invoke them manually -- just describe what you
 want, and Nova handles the rest.
 
@@ -64,6 +64,7 @@ tools nor `delegate_to_agent`.
 |------|-------------|
 | [delegate_to_agent](../advanced/multi-agent.md) | Delegate tasks to sub-agents |
 | `subagent_status` | Check on a running delegated task |
+| `message_subagent` | Send a follow-up instruction to a running sub-agent |
 
 ## Background Tasks
 

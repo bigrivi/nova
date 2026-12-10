@@ -63,8 +63,8 @@ class _RecordingContext:
 
 def _wire(monkeypatch, agent, session_manager):
     import nova.app.runtime as runtime_mod
+    import nova.server.service_ref as service_ref_mod
     import nova.session.manager as session_mod
-    import nova.tasks.executors.subagent as subagent_mod
 
     async def _build_agent(**kwargs):
         _build_agent.kwargs = kwargs
@@ -75,7 +75,7 @@ def _wire(monkeypatch, agent, session_manager):
     monkeypatch.setattr(session_mod, "get_session_manager", lambda: session_manager)
     # An app created earlier in this process binds the real ChatService
     # provider; these cases exercise the direct fallback, so unbind it.
-    monkeypatch.setattr(subagent_mod, "_chat_service_provider", None)
+    monkeypatch.setattr(service_ref_mod, "_provider", None)
     return _build_agent
 
 
@@ -251,17 +251,10 @@ def _frames(*parts: dict) -> list[bytes]:
     return [encode_ai_sdk_sse(part) for part in parts] + [encode_ai_sdk_done()]
 
 
-def _bind_fake(monkeypatch, fake) -> None:
-    import nova.tasks.executors.subagent as subagent_mod
-
-    subagent_mod.set_chat_service_provider(lambda: fake)
-    monkeypatch.setattr(subagent_mod, "_chat_service_provider", lambda: fake)
-
-
 @pytest.mark.asyncio
 async def test_chat_service_path_streams_text_to_result(monkeypatch) -> None:
+    import nova.server.service_ref as service_ref_mod
     import nova.session.manager as session_mod
-    import nova.tasks.executors.subagent as subagent_mod
 
     frames = _frames(
         {"type": "text-start", "id": "t"},
@@ -274,13 +267,9 @@ async def test_chat_service_path_streams_text_to_result(monkeypatch) -> None:
     monkeypatch.setattr(
         session_mod, "get_session_manager", lambda: _FakeSessionManager()
     )
-    subagent_mod.set_chat_service_provider(lambda: fake)
-    monkeypatch.setattr(subagent_mod, "_chat_service_provider", lambda: fake)
+    monkeypatch.setattr(service_ref_mod, "_provider", lambda: fake)
 
-    try:
-        result = await SubagentExecutor().execute(_args(), _RecordingContext())
-    finally:
-        subagent_mod.set_chat_service_provider(None)
+    result = await SubagentExecutor().execute(_args(), _RecordingContext())
 
     assert result.success is True
     assert result.result == "hello world"
@@ -297,8 +286,8 @@ async def test_chat_service_path_streams_text_to_result(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_chat_service_path_error_frame_is_a_failure(monkeypatch) -> None:
+    import nova.server.service_ref as service_ref_mod
     import nova.session.manager as session_mod
-    import nova.tasks.executors.subagent as subagent_mod
 
     frames = _frames(
         {"type": "text-start", "id": "t"},
@@ -309,13 +298,9 @@ async def test_chat_service_path_error_frame_is_a_failure(monkeypatch) -> None:
     monkeypatch.setattr(
         session_mod, "get_session_manager", lambda: _FakeSessionManager()
     )
-    subagent_mod.set_chat_service_provider(lambda: fake)
-    monkeypatch.setattr(subagent_mod, "_chat_service_provider", lambda: fake)
+    monkeypatch.setattr(service_ref_mod, "_provider", lambda: fake)
 
-    try:
-        result = await SubagentExecutor().execute(_args(), _RecordingContext())
-    finally:
-        subagent_mod.set_chat_service_provider(None)
+    result = await SubagentExecutor().execute(_args(), _RecordingContext())
 
     assert result.success is False
     assert "provider exploded" in (result.error or "")
@@ -324,8 +309,8 @@ async def test_chat_service_path_error_frame_is_a_failure(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_chat_service_path_busy_child_session_is_a_failure(monkeypatch) -> None:
+    import nova.server.service_ref as service_ref_mod
     import nova.session.manager as session_mod
-    import nova.tasks.executors.subagent as subagent_mod
     from nova.server.request_registry import _RESERVED
 
     frames = _frames({"type": "finish"})
@@ -334,14 +319,12 @@ async def test_chat_service_path_busy_child_session_is_a_failure(monkeypatch) ->
     monkeypatch.setattr(
         session_mod, "get_session_manager", lambda: _FakeSessionManager()
     )
-    subagent_mod.set_chat_service_provider(lambda: fake)
-    monkeypatch.setattr(subagent_mod, "_chat_service_provider", lambda: fake)
+    monkeypatch.setattr(service_ref_mod, "_provider", lambda: fake)
 
     try:
         result = await SubagentExecutor().execute(_args(), _RecordingContext())
     finally:
         await fake.request_registry.mark_done("child-from-manager")
-        subagent_mod.set_chat_service_provider(None)
 
     assert result.success is False
     assert fake.calls == []
@@ -351,8 +334,8 @@ async def test_chat_service_path_busy_child_session_is_a_failure(monkeypatch) ->
 async def test_chat_service_path_input_required_is_a_failure(monkeypatch) -> None:
     import json
 
+    import nova.server.service_ref as service_ref_mod
     import nova.session.manager as session_mod
-    import nova.tasks.executors.subagent as subagent_mod
 
     message = json.dumps({"questions": [{"id": "q1"}]})
     frames = _frames(
@@ -364,13 +347,9 @@ async def test_chat_service_path_input_required_is_a_failure(monkeypatch) -> Non
     monkeypatch.setattr(
         session_mod, "get_session_manager", lambda: _FakeSessionManager()
     )
-    subagent_mod.set_chat_service_provider(lambda: fake)
-    monkeypatch.setattr(subagent_mod, "_chat_service_provider", lambda: fake)
+    monkeypatch.setattr(service_ref_mod, "_provider", lambda: fake)
 
-    try:
-        result = await SubagentExecutor().execute(_args(), _RecordingContext())
-    finally:
-        subagent_mod.set_chat_service_provider(None)
+    result = await SubagentExecutor().execute(_args(), _RecordingContext())
 
     assert result.success is False
     assert "requires_input" in (result.error or "")

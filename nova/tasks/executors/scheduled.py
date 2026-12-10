@@ -24,9 +24,9 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Mapping
-from typing import Any
+from collections.abc import Mapping
 
+from nova.server.service_ref import get_chat_service
 from nova.tasks.models import (
     TaskExecutionContext,
     TaskExecutionResult,
@@ -34,16 +34,6 @@ from nova.tasks.models import (
 )
 
 log = logging.getLogger(__name__)
-
-#: How the executor reaches the ChatService. Bound once in app assembly
-#: (``lambda: context.chat_service``); a test binds its own fake.
-_chat_service_provider: Callable[[], Any] | None = None
-
-
-def set_chat_service_provider(provider: Callable[[], Any] | None) -> None:
-    """Point the executor at the process ChatService (or unbind with None)."""
-    global _chat_service_provider
-    _chat_service_provider = provider
 
 
 class ScheduledRunExecutor(TaskExecutor):
@@ -73,8 +63,7 @@ class ScheduledRunExecutor(TaskExecutor):
             )
         context.set_metadata("schedule_id", schedule_id)
 
-        provider = _chat_service_provider
-        chat_service = provider() if provider is not None else None
+        chat_service = get_chat_service()
         if chat_service is None:
             reason = "scheduler has no chat service bound"
             await self._mark_schedule(schedule_id, "failed", reason)

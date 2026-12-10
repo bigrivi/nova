@@ -19,7 +19,8 @@ const CONFIGS: SimpleConfig[] = [
     { name: "list_memories", running: "Listing", done: "Listed", error: "Failed to list", argKeys: ["scope"] },
     { name: "load_skill", running: "Loading", done: "Loaded", error: "Failed to load", argKeys: ["name", "slug", "skill"] },
     { name: "install_skill", running: "Installing", done: "Installed", error: "Failed to install", argKeys: ["slug", "name", "skill"] },
-    { name: "delegate_to_agent", running: "Delegating", done: "Delegated", error: "Failed to delegate", argKeys: ["agent_key"] },
+    { name: "delegate_to_agent", running: "Delegating", done: "Delegated", error: "Failed to delegate", argKeys: ["target"] },
+    { name: "message_subagent", running: "Messaging", done: "Messaged", error: "Failed to message", argKeys: ["message"] },
     { name: "list_skills", running: "Listing", done: "Listed", error: "Failed to list", argKeys: [] },
 ];
 

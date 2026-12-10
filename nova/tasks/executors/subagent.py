@@ -2,27 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from novakit.agent.protocol import ChatAgent
 
 from nova.agent.spawn import SPAWN_DEPTH
+from nova.server.service_ref import get_chat_service
 from nova.tasks.models import (
     TaskExecutionContext,
     TaskExecutionResult,
     TaskExecutor,
 )
-
-#: How the executor reaches the ChatService. Bound once in app assembly
-#: (``lambda: context.chat_service``); a test binds its own fake.
-_chat_service_provider: Callable[[], Any] | None = None
-
-
-def set_chat_service_provider(provider: Callable[[], Any] | None) -> None:
-    """Point the executor at the process ChatService (or unbind with None)."""
-    global _chat_service_provider
-    _chat_service_provider = provider
 
 
 class SubagentExecutor(TaskExecutor):
@@ -71,8 +62,7 @@ class SubagentExecutor(TaskExecutor):
         context.set_metadata("child_session_id", session.id)
         context.set_metadata("task_title", " ".join(task_message.split())[:80])
 
-        provider = _chat_service_provider
-        chat_service = provider() if provider is not None else None
+        chat_service = get_chat_service()
         if chat_service is not None:
             return await _execute_via_chat_service(
                 chat_service, session, target, task_message, workspace, depth
