@@ -8,7 +8,6 @@ own kind and budget policy. Registering a new kind means adding its module to
 from __future__ import annotations
 
 from nova.tasks.executors.code_run import CodeRunExecutor
-from nova.tasks.executors.orchestration import OrchestrationExecutor
 from nova.tasks.executors.scheduled import ScheduledRunExecutor
 from nova.tasks.executors.shell import ShellExecutor
 from nova.tasks.executors.subagent import SubagentExecutor
@@ -19,7 +18,6 @@ BUILTIN_EXECUTORS: tuple[TaskExecutor, ...] = (
     ShellExecutor(),
     CodeRunExecutor(),
     SubagentExecutor(),
-    OrchestrationExecutor(),
     ScheduledRunExecutor(),
 )
 
@@ -27,7 +25,6 @@ BUILTIN_EXECUTORS: tuple[TaskExecutor, ...] = (
 __all__ = [
     "BUILTIN_EXECUTORS",
     "CodeRunExecutor",
-    "OrchestrationExecutor",
     "ScheduledRunExecutor",
     "ShellExecutor",
     "SubagentExecutor",

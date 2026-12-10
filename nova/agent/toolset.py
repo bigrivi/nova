@@ -36,11 +36,6 @@ _MEMORY_TOOL_NAMES = frozenset(
     {"save_memory", "search_memory", "delete_memory", "list_memories"}
 )
 
-# Dispatch and messaging are primary-agent capabilities too: a sub-agent that
-# held them could spawn further children. Withholding these at registration is
-# what makes "no nested dispatch" a guarantee rather than a prompt convention.
-_DISPATCH_TOOL_NAMES = frozenset({"delegate_to_agent", "message_subagent"})
-
 
 class ToolsetBuilder:
     """Fills a registry with everything one agent is allowed to call.
@@ -238,8 +233,6 @@ class ToolsetBuilder:
                 continue
             if self._is_sub_agent and name in _MEMORY_TOOL_NAMES:
                 continue
-            if self._is_sub_agent and name in _DISPATCH_TOOL_NAMES:
-                continue
             func = getattr(tools_module, name, None)
             if not callable(func) or getattr(func, "__novakit_tool__", None) is None:
                 continue
@@ -259,6 +252,8 @@ class ToolsetBuilder:
             )
 
     async def _register_delegation(self) -> None:
+        if not self._allows("delegate_to_agent"):
+            return
         """Register delegation with a target enum of this agent's children.
 
         The roster in the system prompt is advisory text; a model can still emit
@@ -269,33 +264,20 @@ class ToolsetBuilder:
 
         from nova.tools.delegate import delegate_to_agent
 
-        if self._allows("delegate_to_agent"):
-            metadata = getattr(  # noqa: B009 -- dunder attr invisible to mypy
-                delegate_to_agent, "__novakit_tool__"
-            )
-            schema = deepcopy(metadata["parameters"])
-            target_keys = await self._delegate_targets()
-            if target_keys:
-                target = schema.setdefault("properties", {}).setdefault("target", {})
-                target["enum"] = sorted(target_keys)
-            self._registry.register_direct(
-                name="delegate_to_agent",
-                description=metadata["description"],
-                func=delegate_to_agent,
-                params_schema=schema,
-            )
-        if self._allows("delegate_lanes"):
-            from nova.tools.delegate_lanes import delegate_lanes as _delegate_lanes
-
-            lanes_metadata = getattr(  # noqa: B009 -- dunder attr invisible to mypy
-                _delegate_lanes, "__novakit_tool__"
-            )
-            self._registry.register_direct(
-                name="delegate_lanes",
-                description=lanes_metadata["description"],
-                func=_delegate_lanes,
-                params_schema=deepcopy(lanes_metadata["parameters"]),
-            )
+        metadata = getattr(  # noqa: B009 -- dunder attr invisible to mypy
+            delegate_to_agent, "__novakit_tool__"
+        )
+        schema = deepcopy(metadata["parameters"])
+        target_keys = await self._delegate_targets()
+        if target_keys:
+            target = schema.setdefault("properties", {}).setdefault("target", {})
+            target["enum"] = sorted(target_keys)
+        self._registry.register_direct(
+            name="delegate_to_agent",
+            description=metadata["description"],
+            func=delegate_to_agent,
+            params_schema=schema,
+        )
 
     async def _delegate_targets(self) -> list[str]:
         """Child agent keys, or an empty list when there is nobody to delegate to."""

@@ -95,8 +95,7 @@ def test_only_subagents_are_unlimited() -> None:
     # Unlimited bypasses the semaphore and the per-session quota, so it stays a
     # deliberate per-kind choice rather than a default that leaked. Scheduled
     # runs join subagents: their fan-out is bounded by the tick cadence, not
-    # by the shared concurrency budget. Orchestration joins them too: it only
-    # fans out to subagents, whose recursion is bounded by spawn depth.
+    # by the shared concurrency budget.
     unlimited = {e.kind for e in BUILTIN_EXECUTORS if e.unlimited}
 
-    assert unlimited == {"subagent", "scheduled_run", "orchestration"}
+    assert unlimited == {"subagent", "scheduled_run"}
