@@ -206,6 +206,12 @@ class TerminalSettings:
 
 
 @dataclass(frozen=True)
+class OrchestrationProfiles:
+    active: str = ""
+    profiles: dict[str, dict[str, str]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class CompactionSettings:
     """Context compaction thresholds, overridable via config.json ``compaction`` block."""
 
@@ -285,6 +291,7 @@ def _build_default_config_payload() -> dict[str, Any]:
     return {
         "providers": {},
         "code_mode": {"enabled": False},
+        "orchestration_profiles": {"active": "", "profiles": {}},
         "server": {
             "host": "127.0.0.1",
             "port": DEFAULT_SERVER_PORT,
@@ -772,6 +779,26 @@ def _parse_summary_keep_tokens(raw: dict[str, Any], default_window: int) -> int:
     return CompactionSettings.summary_keep_tokens
 
 
+def _parse_orchestration_profiles(raw: object) -> OrchestrationProfiles:
+    if not isinstance(raw, dict):
+        return OrchestrationProfiles()
+    active_raw = raw.get("active", "")
+    active = str(active_raw).strip() if isinstance(active_raw, str) else ""
+    profiles: dict[str, dict[str, str]] = {}
+    raw_profiles = raw.get("profiles", {})
+    if isinstance(raw_profiles, dict):
+        for name, routes in raw_profiles.items():
+            if not isinstance(name, str) or not isinstance(routes, dict):
+                continue
+            cleaned: dict[str, str] = {}
+            for agent_key, route in routes.items():
+                if not isinstance(agent_key, str) or not isinstance(route, str):
+                    continue
+                cleaned[agent_key] = route
+            profiles[name] = cleaned
+    return OrchestrationProfiles(active=active, profiles=profiles)
+
+
 def _parse_fs_roots(raw: object) -> tuple[str, ...]:
     """``server.fs_roots``: directories remote clients may browse, if any."""
     if not isinstance(raw, dict):
@@ -877,6 +904,11 @@ class Settings:
     # Shell execution backend (local / ssh / docker).
     terminal: TerminalSettings = field(default_factory=TerminalSettings)
 
+    # Orchestration profiles: named agent_key -> "provider/model" batches.
+    orchestration_profiles: OrchestrationProfiles = field(
+        default_factory=OrchestrationProfiles
+    )
+
     # Runtime config file path.
     config_path: Path | None = None
 
@@ -948,6 +980,9 @@ class Settings:
             config_payload.get("server")
         )
         fs_roots = _parse_fs_roots(config_payload.get("server"))
+        orchestration_profiles = _parse_orchestration_profiles(
+            config_payload.get("orchestration_profiles")
+        )
         raw_frontend_dist = os.getenv("NOVA_FRONTEND_DIST", "").strip()
         frontend_dist_path = Path(raw_frontend_dist) if raw_frontend_dist else None
         return cls(
@@ -975,6 +1010,7 @@ class Settings:
             auth_user=auth_user,
             auth_password=auth_password,
             fs_roots=fs_roots,
+            orchestration_profiles=orchestration_profiles,
         )
 
     def ensure_directories(self) -> None:

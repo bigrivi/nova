@@ -346,6 +346,23 @@ def _default_model(settings: Settings, provider: str) -> str:
     return next(iter(rows), "")
 
 
+def profile_route(settings: Settings, agent_key: str) -> tuple[str | None, str | None]:
+    """The (provider, model) the active orchestration profile gives *agent_key*."""
+    active = settings.orchestration_profiles.active.strip()
+    if not active:
+        return None, None
+    routes = settings.orchestration_profiles.profiles.get(active)
+    if not isinstance(routes, dict):
+        return None, None
+    raw = routes.get(agent_key, routes.get("*"))
+    if not isinstance(raw, str) or not raw:
+        return None, None
+    provider, _, model = raw.partition("/")
+    if not provider.strip() or not model.strip():
+        return None, None
+    return provider.strip(), model.strip()
+
+
 def resolve_route(
     settings: Settings, tiers: Sequence[tuple[object, object]]
 ) -> tuple[str, str]:
@@ -503,9 +520,11 @@ async def build_agent(
     if is_sub_agent:
         # A sub-agent runs on its own configured route; empty inherits the
         # caller, then falls back to the first configured route.
+        profile_provider, profile_model = profile_route(settings, agent_key)
         resolved_provider, resolved_model = resolve_route(
             settings,
             (
+                (profile_provider, profile_model),
                 ((record or {}).get("provider"), (record or {}).get("model")),
                 (provider, model),
             ),
@@ -514,11 +533,13 @@ async def build_agent(
         # Request beats session beats agent. The session tier is what makes a
         # resumed conversation run on the model it was run with, instead of
         # silently following the agent to whatever it points at now.
+        profile_provider, profile_model = profile_route(settings, agent_key)
         resolved_provider, resolved_model = resolve_route(
             settings,
             (
                 (provider, model),
                 (session_route.get("provider"), session_route.get("model")),
+                (profile_provider, profile_model),
                 ((record or {}).get("provider"), (record or {}).get("model")),
             ),
         )
