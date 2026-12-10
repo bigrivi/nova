@@ -38,8 +38,6 @@ class SubagentExecutor(TaskExecutor):
         depth is set here so any tools the child delegates recurse under the
         ceiling.
         """
-        from nova.session.manager import get_session_manager
-
         target = str(arguments.get("target", ""))
         task_message = str(arguments.get("task_message", ""))
         depth = int(str(arguments.get("depth", 1)))
@@ -51,23 +49,51 @@ class SubagentExecutor(TaskExecutor):
         SPAWN_DEPTH.set(depth)
         context.set_metadata("target", target)
 
-        session_manager = get_session_manager()
-        session = await session_manager.create_session(
-            persist=True,
-            first_message=task_message,
-            agent_key=target,
-            parent_id=parent_session_id,
-            workspace_dir=workspace,
+        result, child_session_id = await run_child_agent(
+            target=target,
+            task_message=task_message,
+            depth=depth,
+            workspace=workspace,
+            parent_session_id=parent_session_id,
         )
-        context.set_metadata("child_session_id", session.id)
-        context.set_metadata("task_title", " ".join(task_message.split())[:80])
+        if child_session_id is not None:
+            context.set_metadata("child_session_id", child_session_id)
+            context.set_metadata("task_title", " ".join(task_message.split())[:80])
+        return result
 
-        chat_service = get_chat_service()
-        if chat_service is not None:
-            return await _execute_via_chat_service(
+
+async def run_child_agent(
+    *,
+    target: str,
+    task_message: str,
+    depth: int,
+    workspace: str | None,
+    parent_session_id: str | None,
+) -> tuple[TaskExecutionResult, str | None]:
+    """Run one child agent to completion; return (result, child_session_id)."""
+    from nova.session.manager import get_session_manager
+
+    session_manager = get_session_manager()
+    session = await session_manager.create_session(
+        persist=True,
+        first_message=task_message,
+        agent_key=target,
+        parent_id=parent_session_id,
+        workspace_dir=workspace,
+    )
+
+    chat_service = get_chat_service()
+    if chat_service is not None:
+        return (
+            await _execute_via_chat_service(
                 chat_service, session, target, task_message, workspace, depth
-            )
-        return await _execute_direct(session, target, task_message, workspace, depth)
+            ),
+            session.id,
+        )
+    return (
+        await _execute_direct(session, target, task_message, workspace, depth),
+        session.id,
+    )
 
 
 async def _execute_direct(

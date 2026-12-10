@@ -70,3 +70,30 @@ def test_allowed_tools_for_posture() -> None:
     assert allowed_tools_for("full") is None
     assert allowed_tools_for(None) is None
     assert allowed_tools_for("bogus") is None
+
+
+async def _build_agent(is_sub_agent: bool, allowed_tools) -> ToolRegistry:
+    registry = ToolRegistry()
+    with tempfile.TemporaryDirectory() as tmp:
+        skill_service = SkillService(skills_dir=Path(tmp) / "skills")
+        builder = ToolsetBuilder(
+            registry=registry,
+            skill_service=skill_service,
+            approval=get_approval_manager(),
+            is_sub_agent=is_sub_agent,
+            allowed_tools=allowed_tools,
+        )
+        await builder.build()
+    return registry
+
+
+@pytest.mark.asyncio
+async def test_full_sub_agent_cannot_dispatch() -> None:
+    # posture=full only lifts the allowlist; dispatch tools stay withheld so a
+    # sub-agent cannot spawn further children (registration-time guarantee).
+    registry = await _build_agent(is_sub_agent=True, allowed_tools=None)
+    names = set(registry.tools)
+
+    assert "write" in names
+    for dispatch in ("delegate_to_agent", "message_subagent", "delegate_lanes"):
+        assert dispatch not in names, f"{dispatch} must not reach a sub-agent"
