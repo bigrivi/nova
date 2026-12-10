@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 _llm_cache: dict[str, LLMProvider] = {}
 _identity_cache: dict[str, PromptConfig] = {}
 _registry_cache: dict[str, ToolRegistry] = {}
+_last_plugin_marker: list[str] = [""]
 
 
 async def reload_mcp_servers() -> None:
@@ -380,6 +381,7 @@ def registry_cache_key(
     learning_enabled: bool = False,
     code_mode_enabled: bool = False,
     mcp_codemode_marker: str = "",
+    plugin_marker: str = "",
 ) -> str:
     """The identity of a cached tool registry.
 
@@ -408,7 +410,7 @@ def registry_cache_key(
     return (
         f"{agent_key}:{model}:{is_sub_agent}:{posture_marker}:"
         f"{permission_mode}:{int(learning_enabled)}:{int(code_mode_enabled)}:"
-        f"{mcp_codemode_marker}"
+        f"{mcp_codemode_marker}:{plugin_marker}"
     )
 
 
@@ -448,6 +450,14 @@ async def build_agent(
     poll_inbox: PollInbox | None = None,
 ) -> Agent:
     settings = get_settings()
+
+    from nova.plugins.manager import ensure_plugins_loaded, get_plugin_marker
+
+    await ensure_plugins_loaded()
+    plugin_marker = get_plugin_marker()
+    if plugin_marker != _last_plugin_marker[0]:
+        _identity_cache.clear()
+        _last_plugin_marker[0] = plugin_marker
 
     agent_dir = await _agent_dir(agent_key)
     agent_dir.mkdir(parents=True, exist_ok=True)
@@ -605,6 +615,7 @@ async def build_agent(
         learning_enabled=bool(agent.learning_loop),
         code_mode_enabled=settings.code_mode.enabled and is_code_mode_available(),
         mcp_codemode_marker=build_mcp_codemode_marker(settings),
+        plugin_marker=plugin_marker,
     )
     cached_registry = _registry_cache.get(reg_key)
     if cached_registry is not None:

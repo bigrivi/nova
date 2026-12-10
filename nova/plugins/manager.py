@@ -1,0 +1,285 @@
+"""Minimal plugin system (v1).
+
+A plugin is ``$NOVA_HOME/plugins/<name>/`` with an optional ``plugin.toml``
+manifest and a ``plugin.py`` defining ``register(ctx)``. Loading is idempotent;
+one broken plugin is skipped with a warning and never stops the process.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import logging
+import re
+import tomllib
+from pathlib import Path
+from types import ModuleType
+
+from nova.agent.posture import normalize_posture
+from nova.plugins.context import PluginContext, PromptSection
+from nova.settings import get_settings
+
+log = logging.getLogger(__name__)
+
+
+def _major(text: str) -> int | None:
+    match = re.match(r"\s*v?(\d+)", text or "")
+    return int(match.group(1)) if match else None
+
+
+def _manifest_allows(manifest: dict[str, object]) -> bool:
+    if manifest.get("enabled") is False:
+        return False
+    requires = str(manifest.get("requires_nova") or "").strip()
+    if not requires:
+        return True
+    try:
+        from nova.version import __version__
+    except ImportError:
+        return True
+    want, have = _major(requires), _major(__version__)
+    return not (want is not None and have is not None and want != have)
+
+
+def _load_module(name: str, path: Path) -> ModuleType | None:
+    spec = importlib.util.spec_from_file_location(f"nova_plugin_{name}", path)
+    if spec is None or spec.loader is None:
+        log.warning("Skipping plugin '%s': cannot load %s", name, path)
+        return None
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        log.warning("Skipping plugin '%s': plugin.py raised", name, exc_info=True)
+        return None
+    return module
+
+
+class PluginManager:
+    """Process-global plugin registry. See ``ensure_plugins_loaded``."""
+
+    _instance: PluginManager | None = None
+
+    def __init__(self) -> None:
+        self._loaded = False
+        self._lock = asyncio.Lock()
+        self._marker = ""
+        self._skill_dirs: list[Path] = []
+        self._sections: list[PromptSection] = []
+        self._status: dict[str, dict[str, object]] = {}
+
+    @classmethod
+    def get_shared(cls) -> PluginManager:
+        if cls._instance is None:
+            cls._instance = PluginManager()
+        return cls._instance
+
+    async def ensure_plugins_loaded(self) -> None:
+        if self._loaded:
+            return
+        async with self._lock:
+            if self._loaded:
+                return
+            await self._scan()
+            self._loaded = True
+
+    async def reload_plugins(self) -> None:
+        async with self._lock:
+            await self._scan()
+            self._loaded = True
+        from nova.app import runtime as _runtime
+
+        _runtime._registry_cache.clear()
+
+    async def _scan(self) -> None:
+        home = get_settings().home
+        root = home / "plugins"
+        contexts: dict[str, PluginContext] = {}
+        markers: list[str] = []
+        if root.is_dir():
+            for entry in sorted(root.iterdir()):
+                if not entry.is_dir():
+                    continue
+                if entry.name.startswith("."):
+                    continue
+                manifest = self._read_manifest(entry)
+                if manifest is None:
+                    continue
+                name = str(manifest.get("name") or entry.name)
+                if not _manifest_allows(manifest):
+                    continue
+                module_path = entry / "plugin.py"
+                if not module_path.is_file():
+                    log.warning("Skipping plugin '%s': plugin.py is missing", name)
+                    continue
+                module = _load_module(name, module_path)
+                if module is None:
+                    continue
+                register = getattr(module, "register", None)
+                if not callable(register):
+                    log.warning("Skipping plugin '%s': register(ctx) is missing", name)
+                    continue
+                ctx = PluginContext()
+                try:
+                    register(ctx)
+                except Exception:
+                    log.warning(
+                        "Skipping plugin '%s': register() raised", name, exc_info=True
+                    )
+                    continue
+                contexts[name] = ctx
+                version = str(manifest.get("version") or "0")
+                try:
+                    mtime = int((entry / "plugin.toml").stat().st_mtime)
+                except OSError:
+                    mtime = 0
+                markers.append(f"{name}@{version}:{mtime}")
+        self._marker = ",".join(sorted(markers))
+        self._skill_dirs = []
+        self._sections = []
+        self._status = {}
+        for name, ctx in contexts.items():
+            await self._seed(name, ctx)
+
+    def _read_manifest(self, entry: Path) -> dict[str, object] | None:
+        path = entry / "plugin.toml"
+        if not path.is_file():
+            log.warning("Skipping plugin '%s': plugin.toml is missing", entry.name)
+            return None
+        try:
+            with path.open("rb") as f:
+                manifest = tomllib.load(f)
+        except Exception:
+            log.warning(
+                "Skipping plugin '%s': plugin.toml is invalid",
+                entry.name,
+                exc_info=True,
+            )
+            return None
+        if not isinstance(manifest, dict):
+            log.warning("Skipping plugin '%s': plugin.toml is invalid", entry.name)
+            return None
+        return manifest
+
+    async def _seed(self, plugin_name: str, ctx: PluginContext) -> None:
+        from nova.config.service import AgentCreateRequest, ConfigService
+        from nova.db import get_default_data_source
+
+        settings = get_settings()
+        home = settings.home
+        service = ConfigService(settings)
+        source = await get_default_data_source()
+        for spec in ctx.agents:
+            if not spec.key.strip():
+                continue
+            existing = await service.get_agent(spec.key)
+            if existing is None:
+                await service.save_agent(
+                    AgentCreateRequest(
+                        key=spec.key,
+                        name=spec.name or spec.key,
+                        description=spec.description,
+                        tools=spec.tools,
+                        posture=normalize_posture(spec.posture),
+                        parent_ids=list(spec.parents) or None,
+                        mode="subagent" if spec.parents else "primary",
+                    )
+                )
+            for parent in spec.parents:
+                try:
+                    await source.add_agent_parent(spec.key, parent)
+                except Exception:
+                    log.warning(
+                        "Plugin '%s': cannot link %s under %s",
+                        plugin_name,
+                        spec.key,
+                        parent,
+                        exc_info=True,
+                    )
+            if spec.identity_md:
+                target = home / "agents" / spec.key / "IDENTITY.md"
+                if not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(spec.identity_md, encoding="utf-8")
+        roots: list[Path] = []
+        for skill in ctx.skills:
+            if skill.source_dir is not None:
+                candidate = Path(skill.source_dir).expanduser()
+                if candidate.is_dir():
+                    # A single skill dir holds SKILL.md itself; a skills root
+                    # holds one subdir per skill. Scan the root either way.
+                    roots.append(
+                        candidate.parent
+                        if (candidate / "SKILL.md").is_file()
+                        else candidate
+                    )
+            elif skill.skill_md.strip():
+                target = (
+                    home / "plugins" / ".seeded" / plugin_name / skill.name / "SKILL.md"
+                )
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(skill.skill_md, encoding="utf-8")
+                roots.append(target.parent.parent)
+        for root in roots:
+            resolved = root.resolve()
+            if resolved not in [d.resolve() for d in self._skill_dirs]:
+                self._skill_dirs.append(resolved)
+        self._sections.extend(ctx.sections)
+        self._sections.sort(key=lambda s: s.order)
+        self._status[plugin_name] = {
+            "agents": [a.key for a in ctx.agents],
+            "skills": [s.name for s in ctx.skills],
+            "sections": len(ctx.sections),
+        }
+        # Sidecar for `nova plugins remove`: which DB rows this plugin seeded,
+        # so removal can clean them up without re-running the plugin.
+        try:
+            sidecar_dir = home / "plugins" / ".seeded"
+            sidecar_dir.mkdir(parents=True, exist_ok=True)
+            (sidecar_dir / f"{plugin_name}.json").write_text(
+                json.dumps(
+                    {
+                        "agents": [a.key for a in ctx.agents],
+                        "skills": [s.name for s in ctx.skills],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+        except OSError:
+            log.warning(
+                "Plugin '%s': cannot write sidecar", plugin_name, exc_info=True
+            )
+
+    def get_plugin_marker(self) -> str:
+        return self._marker
+
+    def skill_dirs(self) -> list[Path]:
+        return list(self._skill_dirs)
+
+    def prompt_sections(self) -> list[str]:
+        return [s.markdown for s in self._sections if s.markdown.strip()]
+
+    def status(self) -> dict[str, dict[str, object]]:
+        return {name: dict(info) for name, info in self._status.items()}
+
+
+def get_shared() -> PluginManager:
+    return PluginManager.get_shared()
+
+
+async def ensure_plugins_loaded() -> None:
+    await PluginManager.get_shared().ensure_plugins_loaded()
+
+
+def get_plugin_marker() -> str:
+    return PluginManager.get_shared().get_plugin_marker()
+
+
+async def reload_plugins() -> None:
+    await PluginManager.get_shared().reload_plugins()
+
+
+def _reset_for_tests() -> None:
+    PluginManager._instance = None

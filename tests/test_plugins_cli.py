@@ -1,0 +1,209 @@
+"""nova plugins CLI: list / install / remove / reload."""
+
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+
+from nova.app import runtime as runtime_module
+from nova.cli import plugins as plugins_cli
+from nova.db.config import DatabaseConfig
+from nova.db.database import close_db, init_db
+from nova.plugins import manager as plugin_manager
+from nova.settings import get_settings
+
+PLUGIN_PY = """\
+from nova.plugins import PluginContext, AgentSpec
+
+def register(ctx: PluginContext) -> None:
+    ctx.register_agent(AgentSpec(
+        key="cli-helper",
+        name="CLI Helper",
+        description="Seeded by the plugins CLI test",
+        posture="read_only",
+        identity_md="# CLI Helper\\n",
+        parents=["main"],
+    ))
+"""
+
+MANIFEST = 'name = "NAME"\nversion = "1.2.3"\n'
+
+
+def _write_source(base: Path, name: str) -> Path:
+    src = base / f"{name}-src"
+    src.mkdir(parents=True, exist_ok=True)
+    (src / "plugin.toml").write_text(MANIFEST.replace("NAME", name), encoding="utf-8")
+    (src / "plugin.py").write_text(PLUGIN_PY, encoding="utf-8")
+    return src
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _plugin_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    home = tmp_path / "cli-home"
+    (home / "plugins").mkdir(parents=True, exist_ok=True)
+    (home / "config.json").write_text(json.dumps({"providers": {}}), encoding="utf-8")
+    monkeypatch.setenv("NOVA_HOME", str(home))
+    get_settings.cache_clear()
+    plugin_manager.PluginManager._instance = None
+    runtime_module._registry_cache.clear()
+    runtime_module._identity_cache.clear()
+    runtime_module._last_plugin_marker[0] = ""
+    await init_db(DatabaseConfig(path=str(tmp_path / "plugins-cli.db")))
+    yield home
+    await close_db()
+    plugin_manager.PluginManager._instance = None
+    runtime_module._registry_cache.clear()
+    runtime_module._identity_cache.clear()
+    runtime_module._last_plugin_marker[0] = ""
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_list_empty_returns_zero(_plugin_env: Path) -> None:
+    out = io.StringIO()
+    code = await plugins_cli.list_plugins(get_settings(), False, out=out)
+    assert code == 0
+    assert "no plugins installed" in out.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_list_json_reports_installed(_plugin_env: Path) -> None:
+    settings = get_settings()
+    src = _write_source(_plugin_env, "demo")
+    assert (
+        await plugins_cli.install_plugin(
+            str(src), settings, False, out=io.StringIO(), err=io.StringIO()
+        )
+        == 0
+    )
+    out = io.StringIO()
+    code = await plugins_cli.list_plugins(settings, True, out=out)
+    assert code == 0
+    rows = json.loads(out.getvalue())
+    assert rows[0]["name"] == "demo"
+    assert rows[0]["status"] == "active"
+
+
+@pytest.mark.asyncio
+async def test_install_local_dir_and_force(_plugin_env: Path) -> None:
+    settings = get_settings()
+    src = _write_source(_plugin_env, "demo")
+    assert (
+        await plugins_cli.install_plugin(
+            str(src), settings, False, out=io.StringIO(), err=io.StringIO()
+        )
+        == 0
+    )
+    dest = settings.home / "plugins" / "demo"
+    assert (dest / "plugin.toml").is_file()
+    assert (dest / "plugin.py").is_file()
+    assert (
+        await plugins_cli.install_plugin(
+            str(src), settings, False, out=io.StringIO(), err=io.StringIO()
+        )
+        != 0
+    )
+    assert (
+        await plugins_cli.install_plugin(
+            str(src), settings, True, out=io.StringIO(), err=io.StringIO()
+        )
+        == 0
+    )
+
+
+@pytest.mark.asyncio
+async def test_install_zip(_plugin_env: Path) -> None:
+    settings = get_settings()
+    src = _write_source(_plugin_env, "zipped")
+    archive = _plugin_env / "zipped.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.write(src / "plugin.toml", "zipped/plugin.toml")
+        zf.write(src / "plugin.py", "zipped/plugin.py")
+    code = await plugins_cli.install_plugin(
+        str(archive), settings, False, out=io.StringIO(), err=io.StringIO()
+    )
+    assert code == 0
+    assert (settings.home / "plugins" / "zipped" / "plugin.py").is_file()
+
+
+@pytest.mark.asyncio
+async def test_remove_cleans_db_and_sidecar(_plugin_env: Path) -> None:
+    from nova.config.service import ConfigService
+
+    settings = get_settings()
+    src = _write_source(_plugin_env, "demo")
+    assert (
+        await plugins_cli.install_plugin(
+            str(src), settings, False, out=io.StringIO(), err=io.StringIO()
+        )
+        == 0
+    )
+    await plugin_manager.ensure_plugins_loaded()
+    service = ConfigService(settings)
+    assert await service.get_agent("cli-helper") is not None
+    sidecar = settings.home / "plugins" / ".seeded" / "demo.json"
+    assert sidecar.is_file()
+    code = await plugins_cli.remove_plugin(
+        "demo", settings, False, out=io.StringIO(), err=io.StringIO()
+    )
+    assert code == 0
+    assert await service.get_agent("cli-helper") is None
+    assert not (settings.home / "agents" / "cli-helper").exists()
+    assert not sidecar.exists()
+    assert not (settings.home / "plugins" / "demo").exists()
+
+
+@pytest.mark.asyncio
+async def test_remove_keep_db_leaves_agent(_plugin_env: Path) -> None:
+    from nova.config.service import ConfigService
+
+    settings = get_settings()
+    src = _write_source(_plugin_env, "demo")
+    assert (
+        await plugins_cli.install_plugin(
+            str(src), settings, False, out=io.StringIO(), err=io.StringIO()
+        )
+        == 0
+    )
+    await plugin_manager.ensure_plugins_loaded()
+    code = await plugins_cli.remove_plugin(
+        "demo", settings, True, out=io.StringIO(), err=io.StringIO()
+    )
+    assert code == 0
+    assert not (settings.home / "plugins" / "demo").exists()
+    service = ConfigService(settings)
+    assert await service.get_agent("cli-helper") is not None
+
+
+@pytest.mark.asyncio
+async def test_remove_missing_returns_nonzero(_plugin_env: Path) -> None:
+    code = await plugins_cli.remove_plugin(
+        "nope", get_settings(), False, out=io.StringIO(), err=io.StringIO()
+    )
+    assert code != 0
+
+
+@pytest.mark.asyncio
+async def test_reload_loads_installed_plugin(_plugin_env: Path) -> None:
+    from nova.config.service import ConfigService
+
+    settings = get_settings()
+    src = _write_source(_plugin_env, "demo")
+    assert (
+        await plugins_cli.install_plugin(
+            str(src), settings, False, out=io.StringIO(), err=io.StringIO()
+        )
+        == 0
+    )
+    out, err = io.StringIO(), io.StringIO()
+    code = await plugins_cli.reload_plugins(settings, False, out=out, err=err)
+    assert code == 0
+    assert "demo" in out.getvalue()
+    service = ConfigService(settings)
+    assert await service.get_agent("cli-helper") is not None

@@ -191,6 +191,27 @@ def _console_exit_code(args: argparse.Namespace, settings: Settings) -> int:
         if not args.target:
             raise SystemExit("nova delete needs a session id: nova delete <id>")
         coro = console.delete_session(args.target, settings=settings)
+    elif args.mode == "plugins":
+        from nova.cli import plugins as plugins_cli
+
+        action = args.target or "list"
+        if action == "list":
+            coro = plugins_cli.list_plugins(settings, args.json_output)
+        elif action == "install":
+            if not args.subject:
+                raise SystemExit("nova plugins install needs a path or URL")
+            coro = plugins_cli.install_plugin(args.subject, settings, args.force)
+        elif action == "remove":
+            if not args.subject:
+                raise SystemExit("nova plugins remove needs a name")
+            coro = plugins_cli.remove_plugin(args.subject, settings, args.keep_db)
+        elif action == "reload":
+            coro = plugins_cli.reload_plugins(settings, args.json_output)
+        else:
+            raise SystemExit(
+                f"nova plugins: unknown action {action!r} "
+                "(list|install|remove|reload)"
+            )
     else:
         if not args.target:
             raise SystemExit('nova run needs a prompt: nova run "..."')
@@ -272,17 +293,24 @@ def main() -> None:
             "rewind",
             "fork",
             "delete",
+            "plugins",
             "websearch-stats",
             "gateway",
         ],
         default=_default_mode(),
-        help="Run mode: tui (terminal client; the default when there is a terminal, otherwise serve), serve (HTTP backend), web (backend + browser UI), desktop (GUI window), run (one non-interactive turn), sessions (list sessions), delete (delete a session), websearch-stats (summarise web_search backend usage), gateway (messaging gateway for Telegram/Feishu/QQ)",
+        help="Run mode: tui (terminal client; the default when there is a terminal, otherwise serve), serve (HTTP backend), web (backend + browser UI), desktop (GUI window), run (one non-interactive turn), sessions (list sessions), delete (delete a session), plugins (manage plugins: list|install|remove|reload), websearch-stats (summarise web_search backend usage), gateway (messaging gateway for Telegram/Feishu/QQ)",
     )
     parser.add_argument(
         "target",
         nargs="?",
         default=None,
-        help="[run] the prompt to send, [delete] the session id, [agent-import] the Markdown file",
+        help="[run] the prompt to send, [delete] the session id, [agent-import] the Markdown file, [plugins] the action (list|install|remove|reload)",
+    )
+    parser.add_argument(
+        "subject",
+        nargs="?",
+        default=None,
+        help="[plugins] install source path or URL, or remove name",
     )
     parser.add_argument(
         "--json",
@@ -348,7 +376,14 @@ def main() -> None:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="[rewind] overwrite files that changed after the agent wrote them",
+        help="[rewind] overwrite files that changed after the agent wrote them; "
+        "[plugins] replace the installed plugin of the same name",
+    )
+    parser.add_argument(
+        "--keep-db",
+        dest="keep_db",
+        action="store_true",
+        help="[plugins] keep the seeded agent rows when removing a plugin",
     )
     parser.add_argument(
         "--from",
@@ -424,6 +459,7 @@ def main() -> None:
             "fork",
             "delete",
             "agent-import",
+            "plugins",
         ):
             try:
                 code = _console_exit_code(args, settings)

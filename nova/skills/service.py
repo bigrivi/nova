@@ -20,16 +20,26 @@ def _is_within(root: Path, path: Path) -> bool:
 
 
 class SkillService:
-    def __init__(self, skills_dir: Path, fallback_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        skills_dir: Path,
+        fallback_dir: Path | None = None,
+        extra_dirs: list[Path] | None = None,
+    ) -> None:
         self.skills_dir = skills_dir.expanduser().resolve()
         self.fallback_dir = (
             fallback_dir.expanduser().resolve() if fallback_dir else None
         )
+        self.extra_dirs = [
+            d.expanduser().resolve() for d in (extra_dirs or []) if d is not None
+        ]
         self.catalog = SkillCatalog()
 
     def _scan_one(self, directory: Path) -> list[SkillSummary]:
         if directory == self.skills_dir:
             directory.mkdir(parents=True, exist_ok=True)
+        if not directory.is_dir():
+            return []
         return scan_skills_dir(directory)
 
     def scan_skills(self) -> list[SkillSummary]:
@@ -38,6 +48,10 @@ class SkillService:
             fallback = self._scan_one(self.fallback_dir)
             existing = {s.name.lower() for s in summaries}
             summaries.extend(s for s in fallback if s.name.lower() not in existing)
+        for extra in self.extra_dirs:
+            others = self._scan_one(extra)
+            existing = {s.name.lower() for s in summaries}
+            summaries.extend(s for s in others if s.name.lower() not in existing)
         self.catalog.replace(summaries)
         return self.catalog.list()
 
@@ -49,10 +63,15 @@ class SkillService:
         if summary is None:
             raise KeyError(skill_name)
         skill_path = Path(summary.skill_md_path)
-        if self.fallback_dir and not _is_within(self.skills_dir, skill_path):
-            skills_dir = self.fallback_dir
-        else:
-            skills_dir = self.skills_dir
+        skills_dir = self.skills_dir
+        for candidate in [
+            self.skills_dir,
+            *([self.fallback_dir] if self.fallback_dir else []),
+            *self.extra_dirs,
+        ]:
+            if _is_within(candidate, skill_path):
+                skills_dir = candidate
+                break
         return load_skill_document(skill_path, skills_dir=skills_dir)
 
     async def install_from_clawhub(

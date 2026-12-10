@@ -59,6 +59,7 @@ class PromptConfig:
     memory_index: str = ""
     subagent_roster: str = ""
     workspace_dir: str = ""
+    orchestration: str = ""
 
     @classmethod
     def from_agent_dir(cls, agent_dir: str | Path) -> PromptConfig:
@@ -229,6 +230,9 @@ class PromptBuilder:
         project_section = render_project_instructions(project_instructions)
         if project_section is not None:
             parts.append(project_section)
+
+        if self.config.orchestration.strip():
+            parts.append(f"## Orchestration\n\n{self.config.orchestration.strip()}")
 
         if self.config.subagent_roster:
             parts.append(

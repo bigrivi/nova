@@ -39,11 +39,17 @@ if TYPE_CHECKING:
 
 
 def _build_skill_service(agent_key: str, agent_dir: Path) -> SkillService:
+    from nova.plugins.manager import get_shared
+
+    extra_dirs = get_shared().skill_dirs()
     if agent_key == DEFAULT_AGENT_KEY:
-        return SkillService(skills_dir=agent_dir.parent.parent / "skills")
+        return SkillService(
+            skills_dir=agent_dir.parent.parent / "skills", extra_dirs=extra_dirs
+        )
     return SkillService(
         skills_dir=agent_dir / "skills",
         fallback_dir=nova_home() / "skills",
+        extra_dirs=extra_dirs,
     )
 
 
@@ -123,8 +129,16 @@ def build_agent_dependencies(
         data_source=data_source,
         parent_agent=parent_agent,
     )
+    resolved_prompt = prompt_config or PromptConfig.from_agent_dir(agent_dir)
+    if is_sub_agent:
+        resolved_prompt.orchestration = ""
+    else:
+        from nova.plugins.manager import get_shared
+
+        sections = get_shared().prompt_sections()
+        resolved_prompt.orchestration = "\n\n".join(sections)
     prompt_builder = PromptBuilder(
-        prompt_config or PromptConfig.from_agent_dir(agent_dir),
+        resolved_prompt,
         agent_key=agent_key,
         is_sub_agent=is_sub_agent,
         data_source=data_source,
