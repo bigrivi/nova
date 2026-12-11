@@ -209,6 +209,7 @@ class TerminalSettings:
 class OrchestrationProfiles:
     active: str = ""
     profiles: dict[str, dict[str, str]] = field(default_factory=dict)
+    extends: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -291,7 +292,7 @@ def _build_default_config_payload() -> dict[str, Any]:
     return {
         "providers": {},
         "code_mode": {"enabled": False},
-        "orchestration_profiles": {"active": "", "profiles": {}},
+        "orchestration_profiles": {"active": "", "extends": {}, "profiles": {}},
         "server": {
             "host": "127.0.0.1",
             "port": DEFAULT_SERVER_PORT,
@@ -784,6 +785,12 @@ def _parse_orchestration_profiles(raw: object) -> OrchestrationProfiles:
         return OrchestrationProfiles()
     active_raw = raw.get("active", "")
     active = str(active_raw).strip() if isinstance(active_raw, str) else ""
+    extends: dict[str, str] = {}
+    raw_extends = raw.get("extends", {})
+    if isinstance(raw_extends, dict):
+        for name, base in raw_extends.items():
+            if isinstance(name, str) and isinstance(base, str):
+                extends[name] = base
     profiles: dict[str, dict[str, str]] = {}
     raw_profiles = raw.get("profiles", {})
     if isinstance(raw_profiles, dict):
@@ -796,7 +803,36 @@ def _parse_orchestration_profiles(raw: object) -> OrchestrationProfiles:
                     continue
                 cleaned[agent_key] = route
             profiles[name] = cleaned
-    return OrchestrationProfiles(active=active, profiles=profiles)
+    resolved: dict[str, dict[str, str]] = {}
+    for name, own in profiles.items():
+        chain: list[str] = []
+        seen = {name}
+        current = name
+        cyclic = False
+        while True:
+            base = extends.get(current)
+            if not base or base not in profiles:
+                break
+            if base in seen:
+                cyclic = True
+                break
+            seen.add(base)
+            chain.append(base)
+            current = base
+        if cyclic:
+            logging.getLogger(__name__).warning(
+                "orchestration_profiles extends cycle detected at %r; "
+                "using only its own routes",
+                name,
+            )
+            resolved[name] = dict(own)
+            continue
+        merged: dict[str, str] = {}
+        for base in reversed(chain):
+            merged.update(profiles[base])
+        merged.update(own)
+        resolved[name] = merged
+    return OrchestrationProfiles(active=active, profiles=resolved, extends=extends)
 
 
 def _parse_fs_roots(raw: object) -> tuple[str, ...]:
