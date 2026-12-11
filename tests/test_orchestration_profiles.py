@@ -83,7 +83,7 @@ def test_profile_route_empty_active(settings_factory):
     settings = _with_profiles(
         settings_factory("first"), "", {"p": {"plan": "first/first-model"}}
     )
-    assert profile_route(settings, "plan") == (None, None)
+    assert profile_route(settings, "plan") == (None, None, None)
 
 
 def test_profile_route_exact_and_wildcard(settings_factory):
@@ -93,15 +93,15 @@ def test_profile_route_exact_and_wildcard(settings_factory):
         "p",
         {"p": {"plan": "first/plan-model", "*": "first/wild-model"}},
     )
-    assert profile_route(settings, "plan") == ("first", "plan-model")
-    assert profile_route(settings, "other") == ("first", "wild-model")
+    assert profile_route(settings, "plan") == ("first", "plan-model", None)
+    assert profile_route(settings, "other") == ("first", "wild-model", None)
 
 
 def test_profile_route_missing_slash(settings_factory):
     settings = _with_profiles(
         settings_factory("first"), "p", {"p": {"*": "noslash"}}
     )
-    assert profile_route(settings, "plan") == (None, None)
+    assert profile_route(settings, "plan") == (None, None, None)
 
 
 def test_profile_beats_record_but_loses_to_request(settings_factory):

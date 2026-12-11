@@ -346,21 +346,25 @@ def _default_model(settings: Settings, provider: str) -> str:
     return next(iter(rows), "")
 
 
-def profile_route(settings: Settings, agent_key: str) -> tuple[str | None, str | None]:
-    """The (provider, model) the active orchestration profile gives *agent_key*."""
+def profile_route(
+    settings: Settings, agent_key: str
+) -> tuple[str | None, str | None, str | None]:
+    """The (provider, model, effort) the active orchestration profile gives *agent_key*."""
     active = settings.orchestration_profiles.active.strip()
     if not active:
-        return None, None
+        return None, None, None
     routes = settings.orchestration_profiles.profiles.get(active)
     if not isinstance(routes, dict):
-        return None, None
+        return None, None, None
     raw = routes.get(agent_key, routes.get("*"))
     if not isinstance(raw, str) or not raw:
-        return None, None
-    provider, _, model = raw.partition("/")
+        return None, None, None
+    route_part, _, effort_raw = raw.partition("@")
+    provider, _, model = route_part.partition("/")
     if not provider.strip() or not model.strip():
-        return None, None
-    return provider.strip(), model.strip()
+        return None, None, None
+    effort = effort_raw.strip() or None
+    return provider.strip(), model.strip(), effort
 
 
 def resolve_route(
@@ -520,7 +524,7 @@ async def build_agent(
     if is_sub_agent:
         # A sub-agent runs on its own configured route; empty inherits the
         # caller, then falls back to the first configured route.
-        profile_provider, profile_model = profile_route(settings, agent_key)
+        profile_provider, profile_model, profile_effort = profile_route(settings, agent_key)
         resolved_provider, resolved_model = resolve_route(
             settings,
             (
@@ -533,7 +537,7 @@ async def build_agent(
         # Request beats session beats agent. The session tier is what makes a
         # resumed conversation run on the model it was run with, instead of
         # silently following the agent to whatever it points at now.
-        profile_provider, profile_model = profile_route(settings, agent_key)
+        profile_provider, profile_model, profile_effort = profile_route(settings, agent_key)
         resolved_provider, resolved_model = resolve_route(
             settings,
             (
@@ -558,7 +562,7 @@ async def build_agent(
         session_effort=session_route.get("reasoning_effort"),
         # A sub-agent inherits the caller's level rather than the agent's
         # default: it was not chosen with this agent in mind.
-        agent_effort=None if is_sub_agent else (record or {}).get("reasoning_effort"),
+        agent_effort=profile_effort or (None if is_sub_agent else (record or {}).get("reasoning_effort")),
     )
 
     allowed_tools = resolve_allowed_tools(record)

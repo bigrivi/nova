@@ -107,5 +107,5 @@ def test_profile_route_sees_inherited_routes():
         }
     )
     settings = SimpleNamespace(orchestration_profiles=parsed)
-    assert profile_route(settings, "fixer") == ("anthropic", "claude")
-    assert profile_route(settings, "plan") == ("openai", "gpt-4o")
+    assert profile_route(settings, "fixer") == ("anthropic", "claude", None)
+    assert profile_route(settings, "plan") == ("openai", "gpt-4o", None)
