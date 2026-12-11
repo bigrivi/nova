@@ -25,6 +25,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
         "web_fetch",
         "read_image",
         "todo_write",
+        "report_to_parent",
         "search_memory",
         "list_memories",
         "list_skills",
