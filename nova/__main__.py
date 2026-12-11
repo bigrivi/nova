@@ -209,9 +209,20 @@ def _console_exit_code(args: argparse.Namespace, settings: Settings) -> int:
             coro = plugins_cli.reload_plugins(settings, args.json_output)
         else:
             raise SystemExit(
-                f"nova plugins: unknown action {action!r} "
-                "(list|install|remove|reload)"
+                f"nova plugins: unknown action {action!r} (list|install|remove|reload)"
             )
+    elif args.mode == "profiles":
+        from nova.cli import profiles as profiles_cli
+
+        action = args.target or "list"
+        if action == "list":
+            coro = profiles_cli.list_profiles(settings, args.json_output)
+        elif action == "use":
+            if not args.subject:
+                raise SystemExit("nova profiles use needs a profile name")
+            coro = profiles_cli.use_profile(args.subject, settings)
+        else:
+            raise SystemExit(f"nova profiles: unknown action {action!r} (list|use)")
     else:
         if not args.target:
             raise SystemExit('nova run needs a prompt: nova run "..."')
@@ -294,23 +305,24 @@ def main() -> None:
             "fork",
             "delete",
             "plugins",
+            "profiles",
             "websearch-stats",
             "gateway",
         ],
         default=_default_mode(),
-        help="Run mode: tui (terminal client; the default when there is a terminal, otherwise serve), serve (HTTP backend), web (backend + browser UI), desktop (GUI window), run (one non-interactive turn), sessions (list sessions), delete (delete a session), plugins (manage plugins: list|install|remove|reload), websearch-stats (summarise web_search backend usage), gateway (messaging gateway for Telegram/Feishu/QQ)",
+        help="Run mode: tui (terminal client; the default when there is a terminal, otherwise serve), serve (HTTP backend), web (backend + browser UI), desktop (GUI window), run (one non-interactive turn), sessions (list sessions), delete (delete a session), plugins (manage plugins: list|install|remove|reload), profiles (switch orchestration profiles: list|use), websearch-stats (summarise web_search backend usage), gateway (messaging gateway for Telegram/Feishu/QQ)",
     )
     parser.add_argument(
         "target",
         nargs="?",
         default=None,
-        help="[run] the prompt to send, [delete] the session id, [agent-import] the Markdown file, [plugins] the action (list|install|remove|reload)",
+        help="[run] the prompt to send, [delete] the session id, [agent-import] the Markdown file, [plugins] the action (list|install|remove|reload), [profiles] the action (list|use)",
     )
     parser.add_argument(
         "subject",
         nargs="?",
         default=None,
-        help="[plugins] install source path or URL, or remove name",
+        help="[plugins] install source path or URL, or remove name; [profiles] profile name for use",
     )
     parser.add_argument(
         "--json",
@@ -460,6 +472,7 @@ def main() -> None:
             "delete",
             "agent-import",
             "plugins",
+            "profiles",
         ):
             try:
                 code = _console_exit_code(args, settings)
