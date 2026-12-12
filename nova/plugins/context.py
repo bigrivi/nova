@@ -42,6 +42,7 @@ class ToolSpec:
     read_only: bool = False
     timeout: float | None = None
     requires_approval: bool = False
+    sub_agent_visible: bool = False
 
 
 class PluginContext:

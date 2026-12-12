@@ -130,7 +130,7 @@ class ToolsetBuilder:
         if not self._is_sub_agent:
             await self._register_delegation()
             await self._register_mcp_tools()
-            await self._register_plugin_tools()
+        await self._register_plugin_tools()
         self._register_behaviors()
         self._register_tool_policies()
         self._register_code_mode()
@@ -349,9 +349,11 @@ class ToolsetBuilder:
     async def _register_plugin_tools(self) -> None:
         """Register plugin tools under ``plugin__<plugin>__<tool>``.
 
-        Primary agents only. The namespace keeps a plugin from displacing a
-        built-in or an MCP tool; a colliding full name is skipped, never
-        overwritten. Registration never raises: one bad spec only skips itself.
+        Primary agents get every valid spec. Sub-agents only get specs that
+        opt in with ``sub_agent_visible=True``. The namespace keeps a plugin
+        from displacing a built-in or an MCP tool; a colliding full name is
+        skipped, never overwritten. Registration never raises: one bad spec
+        only skips itself.
         """
         from nova.plugins.manager import PluginManager
 
@@ -362,6 +364,8 @@ class ToolsetBuilder:
             return
         for plugin_name, spec in specs:
             try:
+                if self._is_sub_agent and not spec.sub_agent_visible:
+                    continue
                 name = (spec.name or "").strip()
                 description = (spec.description or "").strip()
                 if not name or not description:

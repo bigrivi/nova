@@ -289,3 +289,70 @@ async def test_sub_agent_registry_has_no_plugin_tools(
 
     assert FULL_POKE not in registry.tools
     assert not any(name.startswith("plugin__") for name in registry.tools)
+
+
+VISIBILITY_PLUGIN_PY = """\
+from novakit.llm import ToolResult
+from nova.plugins import PluginContext, ToolSpec
+
+async def visible_fn(**kwargs):
+    return ToolResult(success=True, content="visible")
+
+async def hidden_fn(**kwargs):
+    return ToolResult(success=True, content="hidden")
+
+def register(ctx: PluginContext) -> None:
+    ctx.register_tool(ToolSpec(
+        name="visible_tool",
+        description="Visible to sub-agents.",
+        func=visible_fn,
+        params_schema={"type": "object"},
+        sub_agent_visible=True,
+    ))
+    ctx.register_tool(ToolSpec(
+        name="hidden_tool",
+        description="Hidden from sub-agents.",
+        func=hidden_fn,
+        params_schema={"type": "object"},
+    ))
+"""
+
+VISIBLE_FULL = "plugin__vis__visible_tool"
+HIDDEN_FULL = "plugin__vis__hidden_tool"
+
+
+@pytest.mark.asyncio
+async def test_plugin_tool_sub_agent_visibility_opt_in(
+    _plugin_env: Path,
+) -> None:
+    _write_plugin(_plugin_env, "vis", plugin_py=VISIBILITY_PLUGIN_PY)
+    await plugin_manager.ensure_plugins_loaded()
+
+    primary = await _build_registry()
+    assert VISIBLE_FULL in primary.tools
+    assert HIDDEN_FULL in primary.tools
+
+    sub = await _build_registry(is_sub_agent=True)
+    assert VISIBLE_FULL in sub.tools
+    assert HIDDEN_FULL not in sub.tools
+
+
+@pytest.mark.asyncio
+async def test_plugin_tool_sub_agent_visible_still_needs_allowlist(
+    _plugin_env: Path,
+) -> None:
+    _write_plugin(_plugin_env, "vis", plugin_py=VISIBILITY_PLUGIN_PY)
+    await plugin_manager.ensure_plugins_loaded()
+
+    clipped = await _build_registry(
+        is_sub_agent=True, allowed_tools=READ_ONLY_TOOLS
+    )
+    assert VISIBLE_FULL not in clipped.tools
+    assert HIDDEN_FULL not in clipped.tools
+
+    admitted = await _build_registry(
+        is_sub_agent=True,
+        allowed_tools=frozenset({*READ_ONLY_TOOLS, VISIBLE_FULL}),
+    )
+    assert VISIBLE_FULL in admitted.tools
+    assert HIDDEN_FULL not in admitted.tools
