@@ -25,6 +25,8 @@ export type StreamEffects = {
     setAskActive(questions: AskQuestion[] | null): void;
     setCtx(used: number, limit: number, percent: number): void;
     setTodos(input: unknown): void;
+    setPlan(input: unknown): void;
+    patchPlanStep(input: unknown): void;
     startCompaction(messageCount: number, tokenCount: number): void;
     endCompaction(): void;
     setRetry(retry: RetryState | null): void;
@@ -308,6 +310,12 @@ export function applyStreamEvent(
             }
             if (event.toolName === "todo_write") {
                 ctx.setTodos(event.input);
+            }
+            if (event.toolName === "plan_write") {
+                ctx.setPlan(event.input);
+            }
+            if (event.toolName === "plan_update") {
+                ctx.patchPlanStep(event.input);
             }
             return;
         }

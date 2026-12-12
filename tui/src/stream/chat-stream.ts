@@ -41,6 +41,11 @@ import { useCtxStore } from "../stores/ctx-store.ts";
 import { usePermissionStore } from "../stores/permission-store.ts";
 import { useToastStore } from "../stores/toast-store.ts";
 import { parseTodos, useTodoStore } from "../stores/todo-store.ts";
+import {
+    parsePlanUpdate,
+    parsePlanWrite,
+    usePlanStore,
+} from "../stores/plan-store.ts";
 import { activeTab, tabForSession, sessionSequence, setSessionSequence, useTabStore, NEW_TAB_TITLE } from "../stores/tab-store.ts";
 import { WORKSPACE_DIR } from "../workspace.ts";
 import { truncateEnd } from "../lib/display-width.ts";
@@ -526,6 +531,24 @@ async function runTurn(options: TurnOptions): Promise<void> {
             const sessionId = chatSlice(tabId).sessionId;
             if (sessionId) {
                 useTodoStore.getState().setTodos(sessionId, parseTodos(input));
+            }
+        },
+        setPlan: (input) => {
+            const sessionId = chatSlice(tabId).sessionId;
+            if (sessionId) {
+                const plan = parsePlanWrite(input);
+                if (plan) {
+                    usePlanStore.getState().setPlan(sessionId, plan);
+                }
+            }
+        },
+        patchPlanStep: (input) => {
+            const sessionId = chatSlice(tabId).sessionId;
+            if (sessionId) {
+                const update = parsePlanUpdate(input);
+                if (update) {
+                    usePlanStore.getState().patchStep(sessionId, update);
+                }
             }
         },
         startCompaction: (messages, tokens) => {

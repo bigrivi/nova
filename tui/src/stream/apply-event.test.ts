@@ -39,6 +39,8 @@ function makeEffects(overrides: Partial<StreamEffects> = {}) {
         setCtx: (used, limit, percent) =>
             calls.push(`ctx:${used}/${limit}/${percent}`),
         setTodos: () => calls.push("todos"),
+        setPlan: () => calls.push("plan"),
+        patchPlanStep: () => calls.push("plan-update"),
         startCompaction: (messages, tokens) =>
             calls.push(`compaction-start:${messages}/${tokens}`),
         endCompaction: () => calls.push("compaction-end"),
@@ -248,6 +250,30 @@ describe("applyStreamEvent", () => {
             effects,
         );
         expect(calls).toContain("todos");
+    });
+
+    test("routes plan_write and plan_update to the plan effects", () => {
+        const { effects, calls } = makeEffects();
+        run(
+            {
+                type: "tool-input-available",
+                toolCallId: "t1",
+                toolName: "plan_write",
+                input: { goal: "g", steps: [] },
+            },
+            effects,
+        );
+        run(
+            {
+                type: "tool-input-available",
+                toolCallId: "t2",
+                toolName: "plan_update",
+                input: { id: "s1", status: "done" },
+            },
+            effects,
+        );
+        expect(calls).toContain("plan");
+        expect(calls).toContain("plan-update");
     });
 
     test("builds an approval with defaults", () => {

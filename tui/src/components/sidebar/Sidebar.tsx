@@ -20,6 +20,7 @@ import { WORKSPACE_DIR } from "../../workspace.ts";
 import { CompactingPanel } from "./CompactingPanel.tsx";
 import { ContextPanel } from "./ContextPanel.tsx";
 import { McpPanel } from "./McpPanel.tsx";
+import { PlanPanel } from "./PlanPanel.tsx";
 import { SIDEBAR_WIDTH } from "./layout.ts";
 import { TodoPanel } from "./TodoPanel.tsx";
 
@@ -86,6 +87,7 @@ export function Sidebar() {
             <scrollbox flexGrow={1} minHeight={0} scrollY>
                 <box flexDirection="column" gap={1}  paddingBottom={1}>
                     <ContextPanel />
+                    <PlanPanel />
                     <TodoPanel />
                     <CompactingPanel />
                     <McpPanel />
