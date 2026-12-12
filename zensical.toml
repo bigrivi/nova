@@ -33,6 +33,7 @@ nav = [
     { "Configuration" = [
         { "Providers & Models" = "configuration/providers.md" },
         { "Settings" = "configuration/settings.md" },
+        { "Orchestration Profiles" = "configuration/profiles.md" },
     ] },
     { "Tools" = [
         { "Overview" = "tools/index.md" },
@@ -69,6 +70,7 @@ nav = [
         { "配置" = [
             { "模型提供方" = "zh-CN/configuration/providers.md" },
             { "设置" = "zh-CN/configuration/settings.md" },
+            { "编排档位" = "zh-CN/configuration/profiles.md" },
         ] },
         { "工具" = [
             { "总览" = "zh-CN/tools/index.md" },
