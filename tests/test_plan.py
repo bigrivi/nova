@@ -120,6 +120,60 @@ async def test_get_plan_unknown_root_is_empty(repository) -> None:  # type: igno
     assert await repository.get_plan("missing") == {"goal": "", "steps": []}
 
 
+def _replan_steps() -> list[dict[str, Any]]:
+    return [
+        {"id": "T1", "content": "First"},
+        {"id": "T2", "content": "Second"},
+        {"id": "T3", "content": "Third"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_save_plan_merges_progress(repository) -> None:  # type: ignore[no-untyped-def]
+    await repository.save_plan("root-1", "Goal", _replan_steps())
+    assert {
+        s["id"]: s["status"] for s in (await repository.get_plan("root-1"))["steps"]
+    } == {
+        "T1": "pending",
+        "T2": "pending",
+        "T3": "pending",
+    }
+
+    await repository.update_plan_step("root-1", "T1", status="done", note="x")
+    await repository.save_plan("root-1", "Goal", _replan_steps())
+
+    by_id = {s["id"]: s for s in (await repository.get_plan("root-1"))["steps"]}
+    assert by_id["T1"]["status"] == "done"
+    assert by_id["T1"]["note"] == "x"
+    assert by_id["T2"]["status"] == "pending"
+    assert by_id["T3"]["status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_save_plan_add_remove_and_explicit_status(repository) -> None:  # type: ignore[no-untyped-def]
+    await repository.save_plan("root-1", "Goal", _replan_steps())
+    await repository.update_plan_step("root-1", "T1", status="done", note="x")
+
+    await repository.save_plan(
+        "root-1",
+        "Goal",
+        [
+            {"id": "T1", "content": "First"},
+            {"id": "T2", "content": "Second v2", "status": "blocked"},
+            {"id": "T4", "content": "Fourth"},
+        ],
+    )
+
+    plan = await repository.get_plan("root-1")
+    by_id = {s["id"]: s for s in plan["steps"]}
+    assert sorted(by_id) == ["T1", "T2", "T4"]
+    assert by_id["T1"]["status"] == "done"
+    assert by_id["T1"]["note"] == "x"
+    assert by_id["T2"]["status"] == "blocked"
+    assert by_id["T2"]["content"] == "Second v2"
+    assert by_id["T4"]["status"] == "pending"
+
+
 @pytest.mark.asyncio
 async def test_update_plan_step_touches_one_row(repository) -> None:  # type: ignore[no-untyped-def]
     await repository.save_plan("root-1", "Ship it", _steps())

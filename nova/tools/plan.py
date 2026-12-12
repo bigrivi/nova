@@ -118,21 +118,24 @@ def _find_cycle(ids: list[str], steps: list[dict[str, Any]]) -> list[str] | None
 
 
 def _normalize_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Fill defaults so every stored step carries the full shape."""
+    """Fill defaults so every stored step carries the full shape.
+
+    ``status``/``owner``/``note`` keep key-absence: a replanned step without
+    them preserves the stored progress (``save_plan`` merges by id).
+    """
     normalized = []
     for step in steps:
-        normalized.append(
-            {
-                "id": step.get("id", ""),
-                "content": step.get("content", ""),
-                "status": step.get("status", "pending"),
-                "deps": list(step.get("deps") or []),
-                "owner": step.get("owner"),
-                "write_scope": list(step.get("write_scope") or []),
-                "verify": step.get("verify"),
-                "note": step.get("note"),
-            }
-        )
+        entry = {
+            "id": step.get("id", ""),
+            "content": step.get("content", ""),
+            "deps": list(step.get("deps") or []),
+            "write_scope": list(step.get("write_scope") or []),
+            "verify": step.get("verify"),
+        }
+        for key in ("status", "owner", "note"):
+            if step.get(key) is not None:
+                entry[key] = step[key]
+        normalized.append(entry)
     return normalized
 
 
@@ -207,7 +210,10 @@ def _render_plan(goal: str, steps: list[dict[str, Any]]) -> str:
     },
 )
 async def plan_write(goal: str, steps: list[dict]) -> ToolResult:
-    """Replace the root session's plan after validating the step graph.
+    """Merge the step list into the root session's plan after validation.
+
+    Same-id steps keep their stored progress unless the new step sets
+    status/owner/note explicitly; missing ids are removed.
 
     Args:
         goal: The goal this plan works toward.

@@ -50,7 +50,14 @@ class SqlitePlanMixin(PlanStore):
     async def save_plan(
         self, root_session_id: str, goal: str, steps: list[dict[str, Any]]
     ) -> None:
-        """Replace the whole plan for *root_session_id* in one transaction."""
+        """Merge *steps* into the stored plan, preserving step progress.
+
+        Replanning (a second ``plan_write``) reuses step ids: same-id steps
+        keep their old ``status``/``owner``/``note`` unless the new step
+        carries that key explicitly, while ``content``/``deps``/``write_scope``/
+        ``verify`` are always overwritten. New ids start ``pending`` (or the
+        explicit status); ids missing from *steps* are deleted.
+        """
         await self._ensure_connected()
         now = int(time.time() * 1000)
         async with self._lock:
@@ -61,28 +68,49 @@ class SqlitePlanMixin(PlanStore):
                 goal=excluded.goal, updated_at=excluded.updated_at""",
                 (root_session_id, goal, now),
             )
+            cursor = await self._db.execute(
+                """SELECT step_id, status, owner, note FROM session_plan_steps
+                WHERE root_session_id = ?""",
+                (root_session_id,),
+            )
+            old = {row["step_id"]: row for row in await cursor.fetchall()}
+
+            def _kept(step_id: str, field: str, default: Any) -> Any:
+                row = old.get(step_id)
+                return row[field] if row is not None else default
+
+            merged = [
+                (
+                    root_session_id,
+                    step.get("id", ""),
+                    step.get("content", ""),
+                    step["status"]
+                    if step.get("status") is not None
+                    else _kept(step.get("id", ""), "status", "pending"),
+                    json.dumps(step.get("deps") or []),
+                    step["owner"]
+                    if step.get("owner") is not None
+                    else _kept(step.get("id", ""), "owner", None),
+                    json.dumps(step.get("write_scope") or []),
+                    step.get("verify"),
+                    step["note"]
+                    if step.get("note") is not None
+                    else _kept(step.get("id", ""), "note", None),
+                    now,
+                )
+                for step in steps
+            ]
             await self._db.execute(
                 "DELETE FROM session_plan_steps WHERE root_session_id = ?",
                 (root_session_id,),
             )
-            for step in steps:
+            for row in merged:
                 await self._db.execute(
                     """INSERT INTO session_plan_steps
                     (root_session_id, step_id, content, status, deps_json,
                      owner, write_scope_json, verify, note, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (
-                        root_session_id,
-                        step.get("id", ""),
-                        step.get("content", ""),
-                        step.get("status", "pending"),
-                        json.dumps(step.get("deps") or []),
-                        step.get("owner"),
-                        json.dumps(step.get("write_scope") or []),
-                        step.get("verify"),
-                        step.get("note"),
-                        now,
-                    ),
+                    row,
                 )
             await self._db.commit()
 

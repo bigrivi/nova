@@ -24,24 +24,43 @@ class InMemoryPlanMixin(PlanStore):
     async def save_plan(
         self, root_session_id: str, goal: str, steps: list[dict[str, Any]]
     ) -> None:
+        """Merge *steps* into the stored plan, preserving step progress.
+
+        Same-id steps keep their old ``status``/``owner``/``note`` unless the
+        new step sets that key explicitly; new ids start ``pending``. Ids
+        missing from *steps* are deleted.
+        """
         now = int(time.time() * 1000)
-        self._plans[root_session_id] = {
-            "goal": goal,
-            "updated_at": now,
-            "steps": [
+        old = {
+            step["id"]: step
+            for step in self._plans.get(root_session_id, {}).get("steps", [])
+        }
+        merged = []
+        for step in steps:
+            previous = old.get(step.get("id", ""))
+            merged.append(
                 {
                     "id": step.get("id", ""),
                     "content": step.get("content", ""),
-                    "status": step.get("status", "pending"),
+                    "status": step["status"]
+                    if step.get("status") is not None
+                    else (previous["status"] if previous else "pending"),
                     "deps": list(step.get("deps") or []),
-                    "owner": step.get("owner"),
+                    "owner": step["owner"]
+                    if step.get("owner") is not None
+                    else (previous["owner"] if previous else None),
                     "write_scope": list(step.get("write_scope") or []),
                     "verify": step.get("verify"),
-                    "note": step.get("note"),
+                    "note": step["note"]
+                    if step.get("note") is not None
+                    else (previous["note"] if previous else None),
                     "updated_at": now,
                 }
-                for step in steps
-            ],
+            )
+        self._plans[root_session_id] = {
+            "goal": goal,
+            "updated_at": now,
+            "steps": merged,
         }
 
     async def get_plan(self, root_session_id: str) -> dict[str, Any]:
