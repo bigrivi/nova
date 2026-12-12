@@ -30,6 +30,8 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
         "list_memories",
         "list_skills",
         "load_skill",
+        "plan_read",
+        "plan_update",
     }
 )
 

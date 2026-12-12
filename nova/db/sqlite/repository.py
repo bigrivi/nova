@@ -19,6 +19,7 @@ from nova.db.repository import NovaRepository
 from nova.db.sqlite.agent import SqliteAgentMixin
 from nova.db.sqlite.memory import SqliteMemoryMixin
 from nova.db.sqlite.message import SqliteMessageMixin
+from nova.db.sqlite.plan import SqlitePlanMixin
 from nova.db.sqlite.project import SqliteProjectMixin
 from nova.db.sqlite.schedule import SqliteScheduleMixin
 from nova.db.sqlite.session import SqliteSessionMixin
@@ -187,6 +188,26 @@ CREATE TABLE IF NOT EXISTS user_profiles (
     profile_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS session_plans (
+  root_session_id TEXT PRIMARY KEY,
+  goal             TEXT NOT NULL DEFAULT '',
+  updated_at       INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS session_plan_steps (
+  root_session_id  TEXT NOT NULL,
+  step_id          TEXT NOT NULL,
+  content          TEXT NOT NULL,
+  status           TEXT NOT NULL,
+  deps_json        TEXT NOT NULL DEFAULT '[]',
+  owner            TEXT,
+  write_scope_json TEXT NOT NULL DEFAULT '[]',
+  verify           TEXT,
+  note             TEXT,
+  updated_at       INTEGER NOT NULL,
+  PRIMARY KEY (root_session_id, step_id)
+);
 """
 
 
@@ -222,6 +243,7 @@ class SqliteRepository(
     SqliteAgentMixin,
     SqliteMessageMixin,
     SqliteSessionMixin,
+    SqlitePlanMixin,
     NovaRepository,
 ):
     def __init__(self, config: DatabaseConfig | None = None) -> None:

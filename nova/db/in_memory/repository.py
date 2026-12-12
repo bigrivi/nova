@@ -8,6 +8,7 @@ from novakit.session.models import Message
 from nova.db.in_memory.agent import InMemoryAgentMixin
 from nova.db.in_memory.memory import InMemoryMemoryMixin
 from nova.db.in_memory.message import InMemoryMessageMixin
+from nova.db.in_memory.plan import InMemoryPlanMixin
 from nova.db.in_memory.project import InMemoryProjectMixin
 from nova.db.in_memory.schedule import InMemoryScheduleMixin
 from nova.db.in_memory.session import InMemorySessionMixin
@@ -25,6 +26,7 @@ class InMemoryRepository(
     InMemoryAgentMixin,
     InMemoryMessageMixin,
     InMemorySessionMixin,
+    InMemoryPlanMixin,
     NovaRepository,
 ):
     def __init__(self) -> None:
@@ -48,6 +50,7 @@ class InMemoryRepository(
             }
         }
         self._agent_parents: set[tuple[str, str]] = set()
+        self._plans: dict[str, dict[str, Any]] = {}
         self._memories: dict[str, dict[str, Any]] = {}
         self._connected = False
 

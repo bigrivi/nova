@@ -46,6 +46,10 @@ _MEMORY_TOOL_NAMES = frozenset(
 # what makes "no nested dispatch" a guarantee rather than a prompt convention.
 _DISPATCH_TOOL_NAMES = frozenset({"delegate_to_agent", "message_subagent"})
 
+# plan_write replaces the whole shared plan; only the primary agent may do
+# that. Children tick their own steps off with plan_update instead.
+_PRIMARY_ONLY_TOOL_NAMES = frozenset({"plan_write"})
+
 
 def _build_plugin_wrapper(
     plugin_name: str, tool_name: str, func: Callable[..., Any]
@@ -274,6 +278,8 @@ class ToolsetBuilder:
             if self._is_sub_agent and name in _MEMORY_TOOL_NAMES:
                 continue
             if self._is_sub_agent and name in _DISPATCH_TOOL_NAMES:
+                continue
+            if self._is_sub_agent and name in _PRIMARY_ONLY_TOOL_NAMES:
                 continue
             func = getattr(tools_module, name, None)
             if not callable(func) or getattr(func, "__novakit_tool__", None) is None:
