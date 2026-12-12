@@ -76,10 +76,15 @@ export function TasksScreen() {
     }
 
     const ordered = sortForDisplay(tasks);
+    const running = tasks.filter((task) => task.status === "running").length;
 
     return (
         <SearchableList
-            title="Background tasks"
+            title={
+                running > 0
+                    ? `Background tasks (${running} running)`
+                    : "Background tasks"
+            }
             items={ordered.map((task) => ({
                 label: taskLine(task),
                 value: task.task_id,
