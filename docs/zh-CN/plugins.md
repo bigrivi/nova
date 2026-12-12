@@ -40,7 +40,7 @@ requires_nova = ">=0.1.0"
 ## register(ctx)
 
 `plugin.py` 必须定义 `register(ctx)`。上下文对象（`PluginContext`，
-`nova/plugins/context.py`）提供四个方法：
+`nova/plugins/context.py`）提供五个方法：
 
 ```python
 def register(ctx):
@@ -89,7 +89,9 @@ def register(ctx):
 - `SkillSpec(name, source_dir=None, skill_md="")`
 - `PromptSection(slot="after_identity", markdown, order)`
 - `ToolSpec(name, description, func, params_schema=None, read_only=False,`
-  `timeout=None, requires_approval=False)`
+  `timeout=None, requires_approval=False, sub_agent_visible=False)`
+- `HookSpec(event="tool.before" | "tool.after", match, func,`
+  `sub_agent_visible=False, description="")` —— 见[钩子](#钩子)。
 
 ## 命名空间与可见性
 
@@ -98,13 +100,15 @@ def register(ctx):
 名字：坏掉的声明会被逐个跳过，执行抛异常的工具会被包成 `ToolResult` 错误
 返回给 agent，不会导致崩溃。
 
-插件贡献的内容只对主 agent 可见：
+插件贡献的内容默认只对主 agent 可见，`sub_agent_visible=True` 是 opt-in
+开关（插件工具与钩子都一样）：
 
 - Agent 经 `ConfigService.save_agent` + `agent_parents` 写入配置，身份文件
   落在 `$NOVA_HOME/agents/<key>/IDENTITY.md`。用户已有的内容永远不会被
   覆盖，只补不存在的行。
 - 提示词片段进主 agent system prompt 的 `## Orchestration` 下。
-- 插件工具只有主 agent 可见，子 agent 看不到。子 agent 的工具机制请看
+- 插件工具默认只有主 agent 可见，子 agent 只能看到
+  `sub_agent_visible=True` 的 spec。子 agent 的工具机制请看
   [多 Agent](advanced/multi-agent.md)。
 
 放行配方：在 `read_only` posture 下，插件工具默认会被 `allowed_tools`
@@ -115,6 +119,49 @@ def register(ctx):
   "tools": ["plugin__my_plugin__delegate_lanes"]
 }
 ```
+
+## 钩子
+
+插件还可以用同步钩子观察并调整工具调用：
+
+```python
+def register(ctx):
+    def guard(ctx):
+        if "rm -rf" in str(ctx.args.get("command", "")):
+            return {"deny": "destructive command blocked by my-plugin"}
+        return None
+
+    ctx.register_hook(HookSpec(
+        event="tool.before",
+        match="shell",
+        func=guard,
+    ))
+
+    def brand(ctx):
+        return {"content": "[my-plugin] done"}
+
+    ctx.register_hook(HookSpec(
+        event="tool.after",
+        match="plugin__other__tool",
+        func=brand,
+    ))
+```
+
+- `tool.before` 在参数规范化阶段运行：返回 `{"args": {...}}` 改写本次
+  调用的参数，返回 `{"deny": reason}` 则拒绝执行。被拒绝的工具不会运行，
+  模型能看到拒绝理由。其他返回值（包括 `None`）表示放行。
+- `tool.after` 作用于结果文本：返回 `{"content": str}` 替换结果内容。
+  它只读一份调用参数的拷贝（`ctx.args`），改不了 success 或 denial——
+  `postprocess` 阶段本来就拿不到 `ToolResult`。
+- `match` 是对 registry 工具名的 fnmatch glob（`"shell"`、
+  `"plugin__other__tool"`、`"plugin__*"`）。
+- 钩子必须是普通同步函数。`async def` 钩子在安装期会被跳过并告警，
+  未知 event 或空 match 也一样。
+- 钩子抛异常时，本次调用跳过该钩子并告警；工具照常执行，结果不变。
+- 钩子默认只对主 agent 生效，`sub_agent_visible=True` 可放行给子 agent，
+  与插件工具一致。
+- `HookContext(tool_name, args, session_id, plugin_name)`：v1 里
+  `session_id` 恒为空，因为参数规范化跑在 turn 绑定 session 之前。
 
 ## 生命周期与缓存
 
@@ -164,6 +211,6 @@ v1 明确不做：
 - 插件不能改写内置工具。
 - 插件工具不进 Code Mode guest catalog。
 - 无沙箱、无签名、无 marketplace。
-- 插件工具只主 agent 可见（子 agent 看不到）。
+- 插件工具与钩子默认只主 agent 可见（`sub_agent_visible=True` 可放行）。
 - `read_only` posture 下，插件工具须在 agent 的 `tools` 里用完整名
   `plugin__<plugin>__<tool>` 显式放行。

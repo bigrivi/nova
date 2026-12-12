@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from nova.learning.loop import LearningLoop
     from nova.learning.tools import LearningTools
     from nova.memory.tools import MemoryTools
+    from nova.plugins.context import HookSpec
     from nova.skills.service import SkillService
     from nova.skills.tools import SkillTools
     from nova.tools.approval_review import Reviewer
@@ -132,6 +133,7 @@ class ToolsetBuilder:
             await self._register_mcp_tools()
         await self._register_plugin_tools()
         self._register_behaviors()
+        self._register_plugin_hooks()
         self._register_tool_policies()
         self._register_code_mode()
 
@@ -422,6 +424,83 @@ class ToolsetBuilder:
                     getattr(spec, "name", "?"),
                     exc_info=True,
                 )
+
+    def _register_plugin_hooks(self) -> None:
+        """Wrap matched tools with plugin before/after hooks.
+
+        Validation (unknown event, async func, bad match) skips one spec with
+        a warning. Installed after behaviours so hooks wrap them, and before
+        policies so the policy stays outermost and a policy deny still wins.
+        """
+        import fnmatch
+        import inspect
+
+        from nova.agent.plugin_hooks import PluginHookBehavior
+        from nova.plugins.manager import PluginManager
+
+        try:
+            specs = PluginManager.get_shared().plugin_hooks()
+        except Exception:
+            log.warning("Plugin hooks unavailable; skipping", exc_info=True)
+            return
+        valid: list[tuple[str, HookSpec]] = []
+        for plugin_name, spec in specs:
+            try:
+                if self._is_sub_agent and not spec.sub_agent_visible:
+                    continue
+                if spec.event not in ("tool.before", "tool.after"):
+                    log.warning(
+                        "Plugin '%s': skipping hook with unknown event '%s'",
+                        plugin_name,
+                        spec.event,
+                    )
+                    continue
+                if inspect.iscoroutinefunction(spec.func):
+                    log.warning(
+                        "Plugin '%s': skipping async hook for '%s': "
+                        "hooks must be sync functions",
+                        plugin_name,
+                        spec.match,
+                    )
+                    continue
+                if (
+                    not callable(spec.func)
+                    or not isinstance(spec.match, str)
+                    or not spec.match.strip()
+                ):
+                    log.warning(
+                        "Plugin '%s': skipping hook with bad match/func: %r",
+                        plugin_name,
+                        spec.match,
+                    )
+                    continue
+                valid.append((plugin_name, spec))
+            except Exception:
+                log.warning("Plugin '%s': skipping hook", plugin_name, exc_info=True)
+        if not valid:
+            return
+        for tool in list(self._registry.list_tools()):
+            before = [
+                (name, spec)
+                for name, spec in valid
+                if spec.event == "tool.before"
+                and fnmatch.fnmatch(tool.name, spec.match)
+            ]
+            after = [
+                (name, spec)
+                for name, spec in valid
+                if spec.event == "tool.after" and fnmatch.fnmatch(tool.name, spec.match)
+            ]
+            if not before and not after:
+                continue
+            inner = (
+                self._registry.behavior_for(tool.name)
+                if self._registry.has_behavior(tool.name)
+                else None
+            )
+            self._registry.set_behavior(
+                tool.name, PluginHookBehavior(tool.name, before, after, inner)
+            )
 
     def _register_behaviors(self) -> None:
         from nova.tools.ask_user import AskUserToolBehavior

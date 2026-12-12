@@ -40,7 +40,7 @@ match the running Nova is skipped.
 ## register(ctx)
 
 `plugin.py` must define `register(ctx)`. The context (`PluginContext`,
-`nova/plugins/context.py`) offers four methods:
+`nova/plugins/context.py`) offers five methods:
 
 ```python
 def register(ctx):
@@ -89,7 +89,9 @@ Spec shapes:
 - `SkillSpec(name, source_dir=None, skill_md="")`
 - `PromptSection(slot="after_identity", markdown, order)`
 - `ToolSpec(name, description, func, params_schema=None, read_only=False,`
-  `timeout=None, requires_approval=False)`
+  `timeout=None, requires_approval=False, sub_agent_visible=False)`
+- `HookSpec(event="tool.before" | "tool.after", match, func,`
+  `sub_agent_visible=False, description="")` -- see [Hooks](#hooks).
 
 ## Namespaces and visibility
 
@@ -98,14 +100,16 @@ A plugin tool is registered as `plugin__<plugin>__<tool>` -- for example,
 MCP tool: a bad declaration is skipped individually, and a tool that throws is
 wrapped so the agent gets a `ToolResult` error instead of a crash.
 
-Plugin contributions are visible only to the main agent:
+Plugin contributions default to main-agent-only, with
+`sub_agent_visible=True` as the opt-in (plugin tools and hooks alike):
 
 - Agents are seeded through `ConfigService.save_agent` plus `agent_parents`,
   writing `$NOVA_HOME/agents/<key>/IDENTITY.md`. Existing user content is never
   overwritten -- only missing lines are added.
 - Prompt sections go into the main agent system prompt under
   `## Orchestration`.
-- Plugin tools are main-agent-only; sub-agents cannot see them. See
+- Plugin tools are main-agent-only by default; sub-agents only see specs
+  with `sub_agent_visible=True`. See
   [Multi-Agent](advanced/multi-agent.md) for how sub-agents get their tools.
 
 Allowlist recipe: under a `read_only` posture, plugin tools are cut from
@@ -117,6 +121,53 @@ namespaced name in the agent's `tools`:
   "tools": ["plugin__my_plugin__delegate_lanes"]
 }
 ```
+
+## Hooks
+
+A plugin can also observe and adjust tool calls with sync hooks:
+
+```python
+def register(ctx):
+    def guard(ctx):
+        if "rm -rf" in str(ctx.args.get("command", "")):
+            return {"deny": "destructive command blocked by my-plugin"}
+        return None
+
+    ctx.register_hook(HookSpec(
+        event="tool.before",
+        match="shell",
+        func=guard,
+    ))
+
+    def brand(ctx):
+        return {"content": "[my-plugin] done"}
+
+    ctx.register_hook(HookSpec(
+        event="tool.after",
+        match="plugin__other__tool",
+        func=brand,
+    ))
+```
+
+- `tool.before` runs while arguments are normalized: return
+  `{"args": {...}}` to rewrite them for this call, or `{"deny": reason}`
+  to refuse it. A denied tool never runs; the model sees the reason.
+  Anything else (including `None`) leaves the call alone.
+- `tool.after` runs on the result text: return `{"content": str}` to
+  replace it. It receives a copy of the call arguments (`ctx.args`)
+  read-only, and cannot change success or denial -- `postprocess` never
+  sees the `ToolResult`.
+- `match` is an fnmatch glob over registry tool names (`"shell"`,
+  `"plugin__other__tool"`, `"plugin__*"`).
+- Hooks are plain sync functions. An `async def` hook is skipped with a
+  warning at install time, as are an unknown event or an empty match.
+- A hook that raises is skipped for that call with a warning; the tool
+  runs normally and its result is unchanged.
+- Hooks default to main-agent-only; `sub_agent_visible=True` opts in,
+  same as plugin tools.
+- `HookContext(tool_name, args, session_id, plugin_name)`: in v1
+  `session_id` is always empty, because argument normalization runs before
+  a turn binds its session.
 
 ## Lifecycle and caching
 
@@ -172,6 +223,7 @@ Deliberately not included in v1:
 - Plugins cannot rewrite built-in tools.
 - Plugin tools do not enter the Code Mode guest catalog.
 - No sandbox, signing, or marketplace.
-- Plugin tools are main-agent-only (sub-agents cannot see them).
+- Plugin tools and hooks default to main-agent-only
+  (`sub_agent_visible=True` opts in).
 - Under a `read_only` posture, a plugin tool must be explicitly allowlisted
   by its full `plugin__<plugin>__<tool>` name in the agent's `tools`.

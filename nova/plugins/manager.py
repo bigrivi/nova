@@ -17,7 +17,12 @@ from pathlib import Path
 from types import ModuleType
 
 from nova.agent.posture import normalize_posture
-from nova.plugins.context import PluginContext, PromptSection, ToolSpec
+from nova.plugins.context import (
+    HookSpec,
+    PluginContext,
+    PromptSection,
+    ToolSpec,
+)
 from nova.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -68,6 +73,7 @@ class PluginManager:
         self._skill_dirs: list[Path] = []
         self._sections: list[PromptSection] = []
         self._tool_specs: list[tuple[str, ToolSpec]] = []
+        self._hook_specs: list[tuple[str, HookSpec]] = []
         self._status: dict[str, dict[str, object]] = {}
 
     @classmethod
@@ -144,6 +150,7 @@ class PluginManager:
         self._skill_dirs = []
         self._sections = []
         self._tool_specs = []
+        self._hook_specs = []
         self._status = {}
         for name, ctx in contexts.items():
             await self._seed(name, ctx)
@@ -235,11 +242,14 @@ class PluginManager:
         self._sections.sort(key=lambda s: s.order)
         for tool_spec in ctx.tools:
             self._tool_specs.append((plugin_name, tool_spec))
+        for hook_spec in ctx.hooks:
+            self._hook_specs.append((plugin_name, hook_spec))
         self._status[plugin_name] = {
             "agents": [a.key for a in ctx.agents],
             "skills": [s.name for s in ctx.skills],
             "sections": len(ctx.sections),
             "tools": [t.name for t in ctx.tools],
+            "hooks": [f"{h.event}:{h.match}" for h in ctx.hooks],
         }
         # Sidecar for `nova plugins remove`: which DB rows this plugin seeded,
         # so removal can clean them up without re-running the plugin.
@@ -270,6 +280,9 @@ class PluginManager:
 
     def plugin_tools(self) -> list[tuple[str, ToolSpec]]:
         return list(self._tool_specs)
+
+    def plugin_hooks(self) -> list[tuple[str, HookSpec]]:
+        return list(self._hook_specs)
 
     def status(self) -> dict[str, dict[str, object]]:
         return {name: dict(info) for name, info in self._status.items()}

@@ -2,6 +2,8 @@
 
 from nova.plugins.context import (
     AgentSpec,
+    HookContext,
+    HookSpec,
     PluginContext,
     PromptSection,
     SkillSpec,
@@ -16,6 +18,8 @@ from nova.plugins.manager import (
 
 __all__ = [
     "AgentSpec",
+    "HookContext",
+    "HookSpec",
     "PluginContext",
     "PromptSection",
     "SkillSpec",

@@ -45,6 +45,32 @@ class ToolSpec:
     sub_agent_visible: bool = False
 
 
+@dataclass
+class HookContext:
+    """What a tool hook sees. ``args`` is a copy; mutate via the return value.
+
+    ``session_id`` is empty in v1: novakit normalizes arguments before a turn
+    binds its session, and hooks run in that phase.
+    """
+
+    tool_name: str
+    args: dict
+    session_id: str
+    plugin_name: str
+
+
+@dataclass
+class HookSpec:
+    """A sync two-phase hook: ``tool.before`` rewrites/denies, ``tool.after``
+    rewrites content. ``match`` is an fnmatch glob over registry tool names."""
+
+    event: str  # "tool.before" | "tool.after"
+    match: str
+    func: Callable[[HookContext], object]
+    sub_agent_visible: bool = False
+    description: str = ""
+
+
 class PluginContext:
     """Collects what a plugin declares. Registration only stores data, no IO."""
 
@@ -53,6 +79,7 @@ class PluginContext:
         self.skills: list[SkillSpec] = []
         self.sections: list[PromptSection] = []
         self.tools: list[ToolSpec] = []
+        self.hooks: list[HookSpec] = []
 
     def register_agent(self, spec: AgentSpec) -> None:
         self.agents.append(spec)
@@ -65,3 +92,6 @@ class PluginContext:
 
     def register_tool(self, spec: ToolSpec) -> None:
         self.tools.append(spec)
+
+    def register_hook(self, spec: HookSpec) -> None:
+        self.hooks.append(spec)
