@@ -50,6 +50,14 @@ log = logging.getLogger(__name__)
                 "type": "string",
                 "description": "Additional context or instructions (optional)",
             },
+            "session_id": {
+                "type": "string",
+                "description": (
+                    "Continue the task on this child session instead of "
+                    "starting a new one; it must be one of your sub-agent "
+                    "sessions (optional)"
+                ),
+            },
         },
         "required": ["target", "task"],
     },
@@ -58,8 +66,20 @@ async def delegate_to_agent(
     target: str,
     task: str,
     context: str | None = None,
+    session_id: str | None = None,
 ) -> ToolResult:
-    """Fire *task* to sub-agent *target* in the background and return a handle."""
+    """Fire *task* to sub-agent *target* in the background and return a handle.
+
+    Args:
+        target: Key of the sub-agent to delegate to.
+        task: Self-contained task for the sub-agent to execute.
+        context: Additional context or instructions (optional).
+        session_id: Existing child session to continue on instead of
+            starting a new one (optional).
+
+    Returns:
+        A tool result with the background task handle, or a refusal.
+    """
     try:
         from nova.db import get_default_data_source
         from nova.session.manager import get_session_manager
@@ -126,6 +146,7 @@ async def delegate_to_agent(
                 "depth": child_depth,
                 "workspace": parent_workspace,
                 "parent_session_id": parent_session_id,
+                "resume_session_id": session_id,
             },
             session_id=parent_session_id,
             label=f"delegate:{target}",

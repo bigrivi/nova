@@ -47,18 +47,46 @@ class SubagentExecutor(TaskExecutor):
         workspace = str(workspace) if workspace else None
         parent_session_id = arguments.get("parent_session_id")
         parent_session_id = str(parent_session_id) if parent_session_id else None
+        resume_session_id = arguments.get("resume_session_id")
+        resume_session_id = str(resume_session_id) if resume_session_id else None
 
         SPAWN_DEPTH.set(depth)
         context.set_metadata("target", target)
 
         session_manager = get_session_manager()
-        session = await session_manager.create_session(
-            persist=True,
-            first_message=task_message,
-            agent_key=target,
-            parent_id=parent_session_id,
-            workspace_dir=workspace,
-        )
+        if resume_session_id:
+            session = await session_manager.load_session(resume_session_id)
+            if session is None:
+                return TaskExecutionResult(
+                    success=False, error=f"Unknown session '{resume_session_id}'."
+                )
+            if parent_session_id and session.parent_id != parent_session_id:
+                return TaskExecutionResult(
+                    success=False,
+                    error="Session does not belong to this conversation.",
+                )
+            if session.agent_key != target:
+                return TaskExecutionResult(
+                    success=False,
+                    error="Session runs a different sub-agent.",
+                )
+            if (
+                workspace
+                and session.workspace_dir
+                and workspace != session.workspace_dir
+            ):
+                return TaskExecutionResult(
+                    success=False, error="Session belongs to another workspace."
+                )
+            workspace = session.workspace_dir or workspace
+        else:
+            session = await session_manager.create_session(
+                persist=True,
+                first_message=task_message,
+                agent_key=target,
+                parent_id=parent_session_id,
+                workspace_dir=workspace,
+            )
         context.set_metadata("child_session_id", session.id)
         context.set_metadata("task_title", " ".join(task_message.split())[:80])
 
