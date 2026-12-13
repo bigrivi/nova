@@ -10,7 +10,6 @@ from pathlib import Path
 
 from novakit.tasks.process import run_process
 
-from nova.settings import nova_home
 from nova.tasks.models import (
     TaskExecutionContext,
     TaskExecutionResult,
@@ -71,11 +70,6 @@ class CodeRunExecutor(TaskExecutor):
             else Path(get_active_workspace() or Path.cwd())
         )
         environment = os.environ.copy()
-        nova_site = str(nova_home() / "site-packages")
-        existing_python_path = environment.get("PYTHONPATH")
-        environment["PYTHONPATH"] = (
-            f"{nova_site}:{existing_python_path}" if existing_python_path else nova_site
-        )
         if getattr(sys, "frozen", False):
             command = [sys.executable, "--_run-code", str(target), *safe_args]
         else:

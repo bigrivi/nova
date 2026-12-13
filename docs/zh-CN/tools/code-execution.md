@@ -12,8 +12,8 @@ Calculate the first 20 Fibonacci numbers using Python
 
 ## 自定义包
 
-Nova 会按需自动把需要的包装到 `~/.nova/site-packages/`。如果代码 import 了一个没装的包，
-Nova 会先问你是否要安装。
+`code_run` 不会按需安装任何包，也不会把 Nova 私有的目录塞进 `sys.path`。按常规方式给 Nova
+所用的解释器装包即可（`uv add`、`pip install`，或用 shell 工具），代码片段就能 import 到。
 
 ## 桌面构建
 

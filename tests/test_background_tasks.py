@@ -208,6 +208,33 @@ async def test_code_run_executor_uses_generic_task_runtime() -> None:
     await manager.shutdown()
 
 
+@pytest.mark.asyncio
+async def test_code_run_does_not_inject_a_nova_package_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """Snippets must import from the interpreter's own environment only."""
+    home = tmp_path / "nova-home"
+    monkeypatch.setenv("NOVA_HOME", str(home))
+    manager = BackgroundTaskManager()
+    manager.register_executor(CodeRunExecutor())
+    task = manager.submit(
+        "code_run",
+        {"code": "import os; print(os.environ.get('PYTHONPATH', ''))", "args": []},
+        session_id="session-env",
+        label="Inspect snippet environment",
+        timeout_seconds=5,
+        background=True,
+    )
+
+    completed = await manager.wait(task.task_id, "session-env", timeout=2)
+
+    assert completed is not None
+    assert completed.status == "succeeded"
+    assert str(home) not in completed.output_tail
+
+    await manager.shutdown()
+
+
 def test_task_tools_and_background_flags_are_registered_for_the_model() -> None:
     """The model should receive typed controls for starting and managing jobs."""
     from nova import tools as tools_module

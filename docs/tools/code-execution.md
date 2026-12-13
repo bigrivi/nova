@@ -13,9 +13,9 @@ The code is displayed with Python syntax highlighting in the frontend.
 
 ## Custom Packages
 
-Nova automatically installs required packages on demand to
-`~/.nova/site-packages/`. If the code imports a package that isn't installed,
-Nova asks whether to install it.
+`code_run` installs nothing on demand and does not put a Nova-owned directory on
+`sys.path`. Install packages the normal way for the interpreter Nova runs
+(`uv add`, `pip install`, or the shell tool), and the snippet sees them.
 
 ## Desktop Builds
 
