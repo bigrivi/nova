@@ -4,6 +4,8 @@ Nova - General-purpose agent system.
 Launch command: python -m nova
 """
 
+from __future__ import annotations
+
 import argparse
 import asyncio
 import logging
@@ -14,14 +16,12 @@ import sys
 import webbrowser
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from nova import __version__
-from nova.desktop.main import run_desktop
-from nova.mcp.manager import MCPManager
-from nova.server import run_server
-from nova.server.auth import UnsafeBindError
-from nova.settings import Settings, configure_logging, get_settings
-from nova.tools.dependency_manager import init_site_packages
+from nova.version import __version__
+
+if TYPE_CHECKING:
+    from nova.settings import Settings
 
 log = logging.getLogger(__name__)
 
@@ -288,8 +288,6 @@ def main() -> None:
         version=f"nova {__version__}",
         help="Print the version and exit",
     )
-    settings = get_settings()
-    provider_names = settings.provider_names or []
     parser.add_argument(
         "mode",
         nargs="?",
@@ -417,7 +415,6 @@ def main() -> None:
     parser.add_argument(
         "--provider",
         "-p",
-        choices=provider_names,
         default=None,
         help=("LLM provider alias (default: the session's provider, then the agent's)"),
     )
@@ -460,7 +457,23 @@ def main() -> None:
         # A port of zero would let two shared backends boot against the same
         # database instead of the second one backing off to the first.
         parser.error("--port must be between 1 and 65535")
-    init_site_packages()
+    if args.mode == "tui":
+        # The TUI client starts (or reuses) the backend itself: loading the
+        # Python settings and configuring logging here would only slow down
+        # the exec into bun.
+        _run_tui()
+        return
+    from nova.settings import configure_logging, get_settings
+
+    settings = get_settings()
+    provider_names = settings.provider_names or []
+    if args.provider is not None and args.provider not in provider_names:
+        parser.error(
+            "argument --provider/-p: invalid choice: "
+            f"{args.provider!r} (choose from "
+            f"{', '.join(repr(name) for name in provider_names)})"
+        )
+
     configure_logging(settings, console=args.mode in ("serve", "web", "gateway"))
 
     try:
@@ -496,15 +509,16 @@ def main() -> None:
         if args.mode == "websearch-stats":
             _print_web_search_stats(args.days)
             return
-        if args.mode == "tui":
-            _run_tui()
-            return
         if args.mode == "gateway":
             from nova.gateway.main import run as run_gateway
 
             asyncio.run(run_gateway())
             return
         if args.mode == "desktop":
+            # Imported here, not at the top: the desktop stack is ~90ms of
+            # modules that `serve` and `web` do not need on the cold path.
+            from nova.desktop.main import run_desktop
+
             run_desktop(settings=settings, dev=args.dev)
             return
 
@@ -517,6 +531,11 @@ def main() -> None:
             settings = _web_settings(settings, project_root)
             if not args.no_open:
                 on_ready = _open_web_browser
+
+        # Imported here, not at the top: the server stack is 700ms+ of modules
+        # that the console modes above never touch.
+        from nova.server import run_server
+        from nova.server.auth import UnsafeBindError
 
         try:
             asyncio.run(
@@ -532,6 +551,8 @@ def main() -> None:
             sys.exit(2)
     finally:
         try:
+            from nova.mcp.manager import MCPManager
+
             loop = asyncio.new_event_loop()
             loop.run_until_complete(MCPManager.get_shared().shutdown())
             loop.close()

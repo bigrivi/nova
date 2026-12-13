@@ -46,8 +46,7 @@ def test_main_defaults_to_serve(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVA_HOME", str(home))
     sentinel = object()
     monkeypatch.setattr(
-        nova_main,
-        "run_server",
+        "nova.server.run_server",
         lambda **kw: called.update(kw) or sentinel,
     )
     monkeypatch.setattr(
@@ -85,8 +84,7 @@ def test_main_web_serves_built_frontend(monkeypatch, tmp_path):
     monkeypatch.setattr(nova_main, "_build_frontend", lambda root: dist)
     sentinel = object()
     monkeypatch.setattr(
-        nova_main,
-        "run_server",
+        "nova.server.run_server",
         lambda **kw: called.update(kw) or sentinel,
     )
     monkeypatch.setattr(
@@ -141,8 +139,7 @@ def test_main_desktop_dispatch(monkeypatch, tmp_path):
 
     monkeypatch.setenv("NOVA_HOME", str(home))
     monkeypatch.setattr(
-        nova_main,
-        "run_desktop",
+        "nova.desktop.main.run_desktop",
         lambda **kw: called.update(kw),
     )
     monkeypatch.setattr(
@@ -183,7 +180,7 @@ def test_main_websearch_stats_prints_a_table_and_starts_nothing(
         raise AssertionError("websearch-stats must not start the server")
 
     monkeypatch.setenv("NOVA_HOME", str(home))
-    monkeypatch.setattr(nova_main, "run_server", boom)
+    monkeypatch.setattr("nova.server.run_server", boom)
     monkeypatch.setattr(sys, "argv", ["nova", "websearch-stats", "--days", "7"])
 
     nova_main.main()
@@ -252,7 +249,7 @@ def test_bare_nova_starts_the_tui_when_a_terminal_is_attached(monkeypatch):
 def test_bare_nova_starts_the_backend_without_a_terminal(monkeypatch):
     started: list[str] = []
     monkeypatch.setattr(nova_main.sys, "argv", ["nova"])
-    monkeypatch.setattr(nova_main, "run_server", lambda **kw: started.append("serve"))
+    monkeypatch.setattr("nova.server.run_server", lambda **kw: started.append("serve"))
     monkeypatch.setattr(
         nova_main.asyncio, "run", lambda coro: coro.close() if coro else None
     )
@@ -269,7 +266,7 @@ def test_the_mode_can_still_be_named_explicitly(monkeypatch):
     monkeypatch.setattr(nova_main.sys, "stdin", _FakeTty())
     monkeypatch.setattr(nova_main.sys, "stdout", _FakeTty())
     monkeypatch.setattr(nova_main, "_run_tui", lambda: started.append("tui"))
-    monkeypatch.setattr(nova_main, "run_server", lambda **kw: started.append("serve"))
+    monkeypatch.setattr("nova.server.run_server", lambda **kw: started.append("serve"))
     monkeypatch.setattr(
         nova_main.asyncio, "run", lambda coro: coro.close() if coro else None
     )
