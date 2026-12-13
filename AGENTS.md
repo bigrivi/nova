@@ -102,7 +102,9 @@ artifact; a committed copy is a second source of truth. `~/.nova/` is runtime st
 
 `docs/` is the site source. `zensical build --strict` fails on a broken internal link or
 a page missing from the `zensical.toml` nav, so renaming a doc means updating its inbound
-links *and* the nav in the same change.
+links *and* the nav in the same change. zensical slugifies a heading with no Latin
+characters to `_2`, `_3`, … so a CJK heading can never be linked: Chinese pages must give
+any linkable heading an explicit id (`## 钩子 {#hooks}`) and link to that.
 
 ## Commits
 

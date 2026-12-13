@@ -603,6 +603,30 @@
       ]
     }
   },
+  "GET /api/sessions/{session_id}/goal": {
+    "parameters": [
+      [
+        "session_id",
+        "path",
+        true
+      ]
+    ],
+    "request": [],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "object"
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
+        ]
+      ]
+    }
+  },
   "GET /api/sessions/{session_id}/messages": {
     "parameters": [
       [
@@ -1516,6 +1540,32 @@
     }
   },
   "POST /api/sessions/{session_id}/fork": {
+    "parameters": [
+      [
+        "session_id",
+        "path",
+        true
+      ]
+    ],
+    "request": [
+      "application/json"
+    ],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "object"
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
+        ]
+      ]
+    }
+  },
+  "POST /api/sessions/{session_id}/goal": {
     "parameters": [
       [
         "session_id",

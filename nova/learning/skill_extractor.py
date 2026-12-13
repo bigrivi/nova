@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -43,11 +43,26 @@ def _strip_version(content: str) -> str:
 
 
 @dataclass
+class EditSignal:
+    """One file write observed during a turn.
+
+    Recorded by Nova's checkpoint wrapper (which sees both the pre-image and
+    the new text) because the checkpoint store itself only keeps the pre-image
+    plus a hash of the new text.
+    """
+
+    path: str
+    old_text: str | None = None
+    new_text: str = ""
+
+
+@dataclass
 class TurnContext:
     session_id: str
     messages: list[dict]
     tool_call_count: int
     user_id: str = ""
+    edits: list[EditSignal] = field(default_factory=list)
 
 
 @dataclass

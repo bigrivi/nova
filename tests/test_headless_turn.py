@@ -23,12 +23,14 @@ class _FakeChatService:
         self.request_registry = registry
         self._data_source = _FakeDataSource(session)
         self.seen_requests: list[Any] = []
+        self.seen_origins: list[str] = []
 
     async def _get_data_source(self):
         return self._data_source
 
-    async def chat_stream_ai_sdk(self, request):
+    async def chat_stream_ai_sdk(self, request, origin: str = "user"):
         self.seen_requests.append(request)
+        self.seen_origins.append(origin)
         await self.request_registry.mark_done(request.session_id)
         return
         yield  # pragma: no cover - makes this an async generator
@@ -45,6 +47,7 @@ async def test_drives_turn_when_parent_free() -> None:
 
     assert started is True
     assert len(service.seen_requests) == 1
+    assert service.seen_origins == ["headless"]
     request = service.seen_requests[0]
     assert request.session_id == "p1"
     assert request.agent_key == "coach"

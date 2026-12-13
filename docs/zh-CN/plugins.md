@@ -91,7 +91,7 @@ def register(ctx):
 - `ToolSpec(name, description, func, params_schema=None, read_only=False,`
   `timeout=None, requires_approval=False, sub_agent_visible=False)`
 - `HookSpec(event="tool.before" | "tool.after", match, func,`
-  `sub_agent_visible=False, description="")` —— 见[钩子](#钩子)。
+  `sub_agent_visible=False, description="")` —— 见[钩子](#hooks)。
 
 ## 命名空间与可见性
 
@@ -120,7 +120,7 @@ def register(ctx):
 }
 ```
 
-## 钩子
+## 钩子 {#hooks}
 
 插件还可以用同步钩子观察并调整工具调用：
 

@@ -60,6 +60,10 @@ class _Slot:
     stream_sequence: int = 0
     state: str = ACTIVE
     last_access: float = field(default_factory=time.monotonic)
+    # Who started the turn holding this slot: "user" (user message, steer
+    # kick) or "headless" (auto-wake / scheduled / goal resume). A user turn
+    # may preempt a headless one, never the reverse.
+    origin: str = "user"
 
 
 class RequestRegistry:
@@ -178,28 +182,52 @@ class RequestRegistry:
 
     # ── registration ──
 
-    async def register(self, session_id: str, agent: InterruptibleAgent) -> None:
-        """Bind *agent* to *session_id* (active state, touch, bump sequence)."""
+    async def register(
+        self,
+        session_id: str,
+        agent: InterruptibleAgent,
+        origin: str | None = None,
+    ) -> None:
+        """Bind *agent* to *session_id* (active state, touch, bump sequence).
+
+        Args:
+            session_id: Session to bind.
+            agent: Live agent owning the turn.
+            origin: Turn source ("user" or "headless"). None keeps the slot's
+                current origin, so a reservation made by ``try_register`` is
+                not overwritten with the default when the agent binds later.
+        """
         lock = await self._session_lock(session_id)
         async with lock, self._map_lock:
             slot = self._slots.get(session_id)
             sequence_number = (slot.stream_sequence + 1) if slot is not None else 0
+            resolved = origin
+            if resolved is None:
+                resolved = slot.origin if slot is not None else "user"
             self._slots[session_id] = _Slot(
                 owner=agent,
                 stream_sequence=sequence_number,
                 state=ACTIVE,
                 last_access=time.monotonic(),
+                origin=resolved,
             )
             self._mark_active_locked(session_id)
             self._enforce_cap_locked()
 
-    async def try_register(self, session_id: str, agent: object) -> bool:
+    async def try_register(
+        self, session_id: str, agent: object, origin: str = "user"
+    ) -> bool:
         """Atomically reserve a session slot; False if already held.
 
         The stream endpoint uses this with _RESERVED to refuse overlapping
         turns on one session with 409 instead of silently overwriting the
         entry, which used to orphan live approvals (approve → 404).
         Detached slots still hold the slot (409); done slots are free.
+
+        Args:
+            session_id: Session to reserve.
+            agent: Reservation owner (usually _RESERVED until the agent binds).
+            origin: Turn source ("user" or "headless"), recorded on the slot.
         """
         lock = await self._session_lock(session_id)
         async with lock, self._map_lock:
@@ -212,6 +240,7 @@ class RequestRegistry:
                 stream_sequence=sequence_number,
                 state=ACTIVE,
                 last_access=time.monotonic(),
+                origin=origin,
             )
             # A cancel recorded against a turn that never got an Agent must not
             # outlive it; the next turn on this session starts clean.
@@ -282,6 +311,24 @@ class RequestRegistry:
                     del self._slots[session_id]
                     self._mark_free_locked(session_id)
             return True
+
+    async def interrupt_if_headless(self, session_id: str) -> bool:
+        """Interrupt the slot only when its turn is headless.
+
+        A user message must win over a background turn (auto-wake, scheduled,
+        goal resume) that nobody is watching; a user turn is never preempted
+        this way and still gets the 409 path.
+
+        Returns:
+            True when the slot's origin is "headless" (the interrupt was
+            attempted), False otherwise -- including when there is no slot.
+        """
+        async with self._map_lock:
+            slot = self._slots.get(session_id)
+            if slot is None or slot.origin != "headless":
+                return False
+        await self.interrupt(session_id)
+        return True
 
     async def _interrupt_owner(self, session_id: str, owner: object) -> bool:
         """Call an owner's interrupt hook, reporting False when it has none.
@@ -538,6 +585,16 @@ class RequestRegistry:
         async with self._map_lock:
             slot = self._slots.get(session_id)
             return slot.state if slot is not None else None
+
+    async def slot_origin(self, session_id: str) -> str | None:
+        """Return the origin ("user"/"headless") recorded on the slot.
+
+        Returns:
+            The slot's origin, or None when there is no slot.
+        """
+        async with self._map_lock:
+            slot = self._slots.get(session_id)
+            return slot.origin if slot is not None else None
 
     async def active_stream_states(self) -> dict[str, str]:
         """Snapshot session_id -> state for in-flight streams.

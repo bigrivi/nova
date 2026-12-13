@@ -61,6 +61,8 @@ ROUTES = {
     "PUT /api/sessions/{session_id}/pinned",
     "PUT /api/sessions/{session_id}/project",
     "PUT /api/sessions/{session_id}/workspace",
+    "GET /api/sessions/{session_id}/goal",
+    "POST /api/sessions/{session_id}/goal",
     "GET /api/sessions/{session_id}/route",
     "PUT /api/sessions/{session_id}/route",
     "GET /api/sessions/{session_id}/pending",

@@ -17,6 +17,7 @@ import aiosqlite
 from nova.db.config import DatabaseConfig
 from nova.db.repository import NovaRepository
 from nova.db.sqlite.agent import SqliteAgentMixin
+from nova.db.sqlite.goal import SqliteGoalMixin
 from nova.db.sqlite.memory import SqliteMemoryMixin
 from nova.db.sqlite.message import SqliteMessageMixin
 from nova.db.sqlite.plan import SqlitePlanMixin
@@ -208,6 +209,20 @@ CREATE TABLE IF NOT EXISTS session_plan_steps (
   updated_at       INTEGER NOT NULL,
   PRIMARY KEY (root_session_id, step_id)
 );
+
+CREATE TABLE IF NOT EXISTS session_goals (
+  root_session_id TEXT PRIMARY KEY,
+  goal_id         TEXT NOT NULL,
+  objective       TEXT NOT NULL,
+  status          TEXT NOT NULL,
+  reason          TEXT NOT NULL DEFAULT '',
+  rounds          INTEGER NOT NULL DEFAULT 0,
+  max_rounds      INTEGER NOT NULL DEFAULT 50,
+  stalls          INTEGER NOT NULL DEFAULT 0,
+  boot            TEXT NOT NULL DEFAULT '',
+  last_turn_at    INTEGER NOT NULL DEFAULT 0,
+  updated_at      INTEGER NOT NULL
+);
 """
 
 
@@ -244,6 +259,7 @@ class SqliteRepository(
     SqliteMessageMixin,
     SqliteSessionMixin,
     SqlitePlanMixin,
+    SqliteGoalMixin,
     NovaRepository,
 ):
     def __init__(self, config: DatabaseConfig | None = None) -> None:

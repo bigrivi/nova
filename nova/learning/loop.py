@@ -55,6 +55,8 @@ def get_learning_loop(
         loop.settings = settings
         loop.llm = llm
         loop.model = model
+        loop._user_model.llm = llm
+        loop._user_model.model = model
     return loop
 
 
@@ -74,7 +76,7 @@ class LearningLoop:
         self.model = model
         self._bg_tasks: set[asyncio.Task] = set()
         self._session_search = SessionSearch(db_path)
-        self._user_model = UserModel(db_path)
+        self._user_model = UserModel(db_path, llm, model)
         self._skill_extractor = SkillExtractor(
             skills_dir, settings.skill_extraction_min_tool_calls, llm, model
         )
@@ -123,7 +125,26 @@ class LearningLoop:
         return "\n".join(f"[{h.session_id}] {h.snippet}" for h in hits)
 
     async def get_user_model_text(self, user_id: str) -> str:
+        """Render the user's learned preferences for the prompt.
+
+        Preferences are extracted from file diffs, so the text is untrusted by
+        construction: a repo that taught the model a preference could have
+        taught it an instruction. A hit is dropped rather than shown, matching
+        how the prompt builder treats memory.
+
+        Args:
+            user_id: User whose profile should be rendered.
+
+        Returns:
+            The rendered preferences, or "" when disabled, absent, or flagged.
+        """
         if not self.settings.user_model_enabled or not user_id:
             return ""
+        from nova.prompt.threat_patterns import has_threats
+
         profile = await self._user_model.load(user_id)
-        return self._user_model.render(profile)
+        text = self._user_model.render(profile)
+        if text and has_threats(text):
+            log.warning("user model text flagged as potential injection; omitted")
+            return ""
+        return text

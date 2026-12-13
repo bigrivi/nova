@@ -226,6 +226,15 @@ def _console_exit_code(args: argparse.Namespace, settings: Settings) -> int:
     else:
         if not args.target:
             raise SystemExit('nova run needs a prompt: nova run "..."')
+        if args.max_turns is not None and args.max_turns <= 0:
+            # Exit 1, not 2: the flag value is wrong, the turn is not waiting
+            # on a human, so the "needs input" code would mislead a CI job.
+            print(
+                f"nova run: --max-turns must be a positive integer, "
+                f"got {args.max_turns}",
+                file=sys.stderr,
+            )
+            return console.EXIT_ERROR
         coro = console.run_prompt(
             args.target,
             settings=settings,
@@ -234,6 +243,7 @@ def _console_exit_code(args: argparse.Namespace, settings: Settings) -> int:
             agent_key=args.agent,
             provider=args.provider,
             model=args.model,
+            max_turns=args.max_turns,
             as_json=args.json_output,
         )
 
@@ -420,6 +430,13 @@ def main() -> None:
     )
     parser.add_argument(
         "--model", "-m", default=None, help="Model name (default: per-agent DB config)"
+    )
+    parser.add_argument(
+        "--max-turns",
+        dest="max_turns",
+        type=int,
+        default=None,
+        help="[run] cap agent loop iterations for this turn",
     )
     from nova.constants import DEFAULT_AGENT_KEY
 

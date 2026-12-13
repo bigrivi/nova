@@ -55,6 +55,10 @@ class ChatRequest(BaseModel):
     # that would wait for approval is refused instead of hanging a turn nobody
     # is watching.
     permission_mode: str | None = None
+    # Per-turn cap on agent loop iterations. None keeps AgentConfig's default;
+    # a value overrides AgentConfig.max_iterations for this turn only.
+    # `nova run --max-turns` sets this so CI can bound one request's turns.
+    max_turns: int | None = None
     # SSE resume cursor: replay buffered frames after this sequence number, then
     # live-tail while the stream is in flight. None = start a new turn.
     # Unknown cursors replay the full in-flight buffer with resync

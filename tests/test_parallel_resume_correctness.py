@@ -123,7 +123,7 @@ def test_1_3_sparse_output_long_connection_not_parked(monkeypatch, tmp_path) -> 
 
     monkeypatch.setattr(stream_module, "STREAM_HEARTBEAT_INTERVAL_SECONDS", 0.05)
 
-    async def slow_stream(request):  # type: ignore[no-untyped-def]
+    async def slow_stream(request, **kwargs):  # type: ignore[no-untyped-def]
         yield AgentEvent.SESSION, "sess-IDLE"
         yield AgentEvent.TURN_START, None
         for index in range(8):

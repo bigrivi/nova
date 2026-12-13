@@ -61,6 +61,7 @@ async def run_prompt(
     agent_key: str = DEFAULT_AGENT_KEY,
     provider: str | None = None,
     model: str | None = None,
+    max_turns: int | None = None,
     as_json: bool = False,
     out: TextIO | None = None,
     err: TextIO | None = None,
@@ -75,22 +76,33 @@ async def run_prompt(
         agent_key: Which agent answers.
         provider: Provider override for this turn.
         model: Model override for this turn.
+        max_turns: Cap on agent loop iterations for this turn (maps to
+            ``AgentConfig.max_iterations``); None keeps the built-in default.
         as_json: Emit one JSON object instead of streaming text to *out*.
         out: Stream for the answer, defaults to stdout.
         err: Stream for diagnostics, defaults to stderr.
 
     Returns:
         ``0`` completed, ``1`` error or cancellation, ``2`` the turn needs a
-        human (input or approval), ``130`` interrupted.
+        human (input or approval), ``130`` interrupted. A non-positive
+        *max_turns* is rejected with ``1`` before anything runs, and a turn
+        stopped by the cap surfaces as an ``error`` frame, so it also exits
+        ``1`` rather than growing a new code.
     """
     out = out or sys.stdout
     err = err or sys.stderr
+    if max_turns is not None and max_turns <= 0:
+        err.write(
+            f"nova run: --max-turns must be a positive integer, got {max_turns}\n"
+        )
+        return EXIT_ERROR
     service = ChatService(settings=settings)
     request = ChatRequest(
         session_id=session_id,
         message=prompt,
         provider=provider,
         model=model,
+        max_turns=max_turns,
         agent_key=agent_key,
         workspace_dir=workspace_dir or str(Path.cwd()),
         # Nobody is at the keyboard, so a rule that would ask is refused instead

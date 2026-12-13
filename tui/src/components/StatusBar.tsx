@@ -16,6 +16,7 @@ import {
 } from "../lib/catalog.ts";
 import { useApp } from "../context/app.tsx";
 import { displayWidth } from "../lib/display-width.ts";
+import { getGoal } from "../lib/goal.ts";
 import { ensureSessionContext } from "../lib/session-context.ts";
 import { deriveAgentStatus, lastAssistantStatus } from "../lib/status.ts";
 import {
@@ -32,6 +33,7 @@ import { useSubagentPanelStore } from "../stores/subagent-panel-store.ts";
 import { MODE_LABEL, usePermissionStore } from "../stores/permission-store.ts";
 import { useSubagentTasks, isSubagentActive } from "../lib/subagents.ts";
 import { useCtx } from "../stores/ctx-store.ts";
+import { useGoal, useGoalStore } from "../stores/goal-store.ts";
 import { WORKSPACE_DIR } from "../workspace.ts";
 import { ContextMeter } from "./status/ContextMeter.tsx";
 import { ShortcutHints } from "./status/ShortcutHints.tsx";
@@ -57,6 +59,7 @@ export function StatusBar() {
     const hasApproval = useApprovalStore((state) => state.pending !== null);
     const hasQuestion = useAskUserStore((state) => state.active !== null);
     const { used, limit, percent } = useCtx(sessionId);
+    const goal = useGoal(sessionId);
     const mode = usePermissionStore((state) => state.mode);
     const modeColor =
         mode === "dontAsk"
@@ -75,6 +78,17 @@ export function StatusBar() {
         if (sessionId) {
             ensureSessionContext(sessionId);
         }
+    }, [sessionId]);
+
+    // One goal read per session switch, no polling; `/goal` refreshes the
+    // store itself. A refusal clears the badge instead of leaving a stale one.
+    useEffect(() => {
+        if (!sessionId) return;
+        const current = sessionId;
+        getGoal(current).then(
+            ({ goal }) => useGoalStore.getState().setGoal(current, goal),
+            () => useGoalStore.getState().setGoal(current, null),
+        );
     }, [sessionId]);
 
     const status = deriveAgentStatus({
@@ -202,6 +216,29 @@ export function StatusBar() {
                                         flexShrink={0}
                                     />
                                 </box>
+                            </>
+                        ) : null}
+                        {goal && goal.status !== "complete" ? (
+                            <>
+                                <text
+                                    fg={theme.text.muted}
+                                    content="·"
+                                    flexShrink={0}
+                                />
+                                <text
+                                    fg={
+                                        goal.status === "active"
+                                            ? theme.feedback.running
+                                            : theme.text.muted
+                                    }
+                                    content={
+                                        goal.status === "active"
+                                            ? `goal ${goal.rounds}/${goal.max_rounds}`
+                                            : "goal paused"
+                                    }
+                                    wrapMode="none"
+                                    flexShrink={0}
+                                />
                             </>
                         ) : null}
                     </>

@@ -39,6 +39,23 @@ def get_background_task_manager() -> BackgroundTaskManager:
     return _manager
 
 
+def has_running(session_id: str) -> bool:
+    """Whether *session_id* still owns a non-terminal background task.
+
+    The goal loop consults this before judging or continuing: a task that is
+    still running may produce the evidence the next round needs, and its
+    completion wakes the session on its own.
+    """
+    from novakit.tasks.models import TERMINAL_STATUSES
+
+    manager = get_background_task_manager()
+    try:
+        tasks = manager.list_for_session(session_id)
+    except Exception:
+        return False
+    return any(task.status not in TERMINAL_STATUSES for task in tasks)
+
+
 async def shutdown_background_task_manager() -> None:
     """Stop active work managed by the process-wide runtime."""
     global _manager
@@ -67,6 +84,7 @@ __all__ = [
     "TaskRecord",
     "TaskStatus",
     "get_background_task_manager",
+    "has_running",
     "resolve_foreground_wait",
     "shutdown_background_task_manager",
 ]

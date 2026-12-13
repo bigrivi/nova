@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
 from collections.abc import AsyncGenerator
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 
@@ -19,6 +21,20 @@ def _active_workspace() -> str | None:
 
 
 log = logging.getLogger(__name__)
+
+
+#: Seconds an unattended (headless) turn waits for an approval before the
+#: approval is refused. Deliberately a constant, not a setting: nobody is
+#: watching to tune it, and an unanswered prompt must not hold the turn open
+#: until the 30-minute slot reaper finds it.
+UNATTENDED_APPROVAL_TIMEOUT: float = 60.0
+
+#: True while the current task belongs to a headless turn (auto-wake /
+#: scheduled / goal resume). Set by ``ChatService.chat_stream_ai_sdk`` when
+#: the turn's origin is "headless"; tool calls run in child tasks of that
+#: turn, so the value is inherited the same way ``checkpoints._pending_edits``
+#: is. Defaults to False: an attended turn waits for the user indefinitely.
+UNATTENDED: ContextVar[bool] = ContextVar("nova-unattended-approval", default=False)
 
 
 @dataclass
@@ -55,9 +71,14 @@ class ApprovalRequest:
     # never applied. The code implied a timeout that did not exist, and
     # ``timeout=0`` read as deliberate while being an accident of `or``.
     #
-    # Removing it is also the correct behaviour, not a retreat: an approval the
-    # user did not answer should wait, not expire. A timeout here would silently
-    # deny commands the user was still reading.
+    # Removing it is also the correct behaviour for an attended turn, not
+    # a retreat: an approval the user did not answer should wait, not expire.
+    # A timeout there would silently deny commands the user was still reading.
+    #
+    # An unattended turn is the exception: nobody is watching to answer, so
+    # its approvals do expire (see UNATTENDED_APPROVAL_TIMEOUT). Refusing the
+    # one tool lets the turn finish; waiting would hold the slot until the
+    # 30-minute reaper evicts it.
 
 
 class ApprovalManager:
@@ -101,6 +122,9 @@ class ApprovalManager:
         self._grants: dict[str, set[tuple[str, str, str]]] = {}
         #: workspace path -> grants loaded from disk (or written this run).
         self._persisted: dict[str, set[tuple[str, str, str]]] = {}
+        # req_id -> monotonic deadline for approvals created by an unattended
+        # turn. Attended approvals are absent here and wait indefinitely.
+        self._deadlines: dict[str, float] = {}
 
     def pre_request(
         self,
@@ -159,6 +183,10 @@ class ApprovalManager:
             dangerous=dangerous,
         )
         self._events[req_id] = asyncio.Event()
+        if UNATTENDED.get():
+            # Nobody is watching to answer, so the wait below must end on its
+            # own; without a deadline the turn parks until the slot reaper.
+            self._deadlines[req_id] = time.monotonic() + UNATTENDED_APPROVAL_TIMEOUT
         return req_id
 
     def _granted(self, rule: str, family: str, digest: str, session_id: str) -> bool:
@@ -217,6 +245,10 @@ class ApprovalManager:
         """Async generator: yields None for each heartbeat tick,
         then yields True if approved, False if rejected.
 
+        An approval created by an unattended turn (see UNATTENDED) yields
+        False past its deadline instead of waiting forever: nobody is
+        watching to answer, and the turn must finish rather than park.
+
         Args:
             req_id: The request to wait on.
             heartbeat_interval: Seconds between heartbeat ticks.
@@ -247,17 +279,34 @@ class ApprovalManager:
         )
         try:
             while True:
+                deadline = self._deadlines.get(req_id)
+                timeout: float = float(heartbeat_interval)
+                if deadline is not None:
+                    # Wake promptly on expiry instead of riding out a 15s tick.
+                    timeout = max(0.0, min(timeout, deadline - time.monotonic()))
                 waiters: set[asyncio.Task[bool]] = {verdict_task}
                 if abort_task is not None:
                     waiters.add(abort_task)
                 done, _ = await asyncio.wait(
                     waiters,
-                    timeout=heartbeat_interval,
+                    timeout=timeout,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 if abort_task is not None and abort_task in done:
                     return
                 if verdict_task not in done:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        # Unattended only: refuse this one tool, not the turn.
+                        # The abort path above ends the round with no verdict;
+                        # here there is a verdict (False), and abort_event is
+                        # deliberately left alone so the turn keeps running.
+                        self._discard(req_id)
+                        log.error(
+                            "approval %s expired with nobody watching; refusing",
+                            req_id,
+                        )
+                        yield False
+                        return
                     yield None
                     continue
                 req = self._pending.get(req_id)
@@ -281,6 +330,7 @@ class ApprovalManager:
     def _discard(self, req_id: str) -> None:
         self._pending.pop(req_id, None)
         self._events.pop(req_id, None)
+        self._deadlines.pop(req_id, None)
 
     def get_session_id_for_request(self, request_id: str) -> str | None:
         """Return the owning session_id for a pending approval request.

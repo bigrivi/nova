@@ -8,7 +8,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncGenerator, Callable
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import HTTPException
 from novakit.agent.protocol import ChatAgent
@@ -29,6 +29,10 @@ from nova.server.session_service import SessionService, normalize_workspace_dir
 from nova.server.steer_inbox import SteerInbox, SteerItem
 from nova.server.stream_buffer import StreamBuffer
 from nova.settings import Settings
+from nova.tools.approval import UNATTENDED
+
+if TYPE_CHECKING:
+    from nova.server.goal_runner import GoalRunner
 
 log = logging.getLogger(__name__)
 
@@ -78,7 +82,6 @@ def _injected_message_variant(request: ChatRequest) -> str | None:
         return "steer"
     return "subagent" if request.metadata.get("from_subagent") else None
 
-
 class ChatService:
     def __init__(
         self,
@@ -96,6 +99,9 @@ class ChatService:
         self._steer_kicks: set[str] = set()
         self._data_source = data_source
         self._on_title_updated = on_title_updated
+        from nova.server.goal_runner import GoalRunner
+
+        self._goal_runner = GoalRunner(self)
         self.session_service = SessionService(
             settings=settings,
             data_source=data_source,
@@ -169,6 +175,10 @@ class ChatService:
     def stream_buffer(self) -> StreamBuffer:
         return self._stream_buffer
 
+    @property
+    def goal_runner(self) -> GoalRunner:
+        return self._goal_runner
+
     async def _get_data_source(self) -> DataSourceProtocol:
         if self._data_source is None:
             self._data_source = await get_default_data_source()
@@ -233,7 +243,13 @@ class ChatService:
         """
         while self._steer_inbox.has_pending(session_id):
             if not await self._request_registry.try_register(session_id, _RESERVED):
-                return
+                # A steer is a user turn: it preempts a headless turn but
+                # never another user turn (which keeps the return path).
+                if not await self._request_registry.interrupt_if_headless(session_id):
+                    return
+                await self._request_registry.wait_free(session_id)
+                if not await self._request_registry.try_register(session_id, _RESERVED):
+                    return
             items = self._steer_inbox.pop_all(session_id)
             if not items:
                 await self._request_registry.mark_done(session_id)
@@ -316,20 +332,58 @@ class ChatService:
         )
 
     async def chat_stream_ai_sdk(
-        self, request: ChatRequest, *, is_sub_agent: bool = False, spawn_depth: int = 0
+        self,
+        request: ChatRequest,
+        *,
+        is_sub_agent: bool = False,
+        spawn_depth: int = 0,
+        origin: str = "user",
     ) -> AsyncGenerator[bytes, None]:
         """Yield framed AI-SDK byte chunks via AISDKStreamAdapter.
 
         The single mapping path: every surface consumes these frames, so a new
         AgentEvent type is taught here once.
+
+        Args:
+            request: The chat request driving the turn.
+            is_sub_agent: Whether this turn runs as a background sub-agent.
+            spawn_depth: Delegation depth guard for sub-agent turns.
+            origin: "user" for user and steer turns, "headless" for turns
+                nobody is watching (auto-wake, scheduled, goal resume). A
+                headless turn marks its approvals unattended so they expire
+                instead of parking the slot forever.
         """
+        # Set by value, not by token: an async generator can be closed from a
+        # different context than the one that created it (a client disconnect
+        # finalizes it elsewhere), and resetting a token there raises
+        # "created in a different Context".
+        previous = UNATTENDED.get()
+        UNATTENDED.set(origin == "headless")
+        try:
+            async for chunk in self._chat_stream_turn(
+                request,
+                is_sub_agent=is_sub_agent,
+                spawn_depth=spawn_depth,
+                origin=origin,
+            ):
+                yield chunk
+        finally:
+            UNATTENDED.set(previous)
+
+    async def _chat_stream_turn(
+        self,
+        request: ChatRequest,
+        *,
+        is_sub_agent: bool = False,
+        spawn_depth: int = 0,
+        origin: str = "user",
+    ) -> AsyncGenerator[bytes, None]:
+        """Drive one turn; split out so the UNATTENDED scope above stays flat."""
         adapter = AISDKStreamAdapter(
             wake_variant=_injected_message_variant(request),
             wake_text=request.message,
             wake_count=int(request.metadata.get("steer_count") or 0),
-            wake_ids=[
-                str(item) for item in request.metadata.get("steer_ids") or []
-            ],
+            wake_ids=[str(item) for item in request.metadata.get("steer_ids") or []],
         )
         resolved_session_id = request.session_id
         fallback_sequence = 0
@@ -348,10 +402,13 @@ class ChatService:
             # sub-agent path so the default path keeps the old call shape.
             if is_sub_agent:
                 stream = self._agent_event_stream(
-                    request, is_sub_agent=is_sub_agent, spawn_depth=spawn_depth
+                    request,
+                    is_sub_agent=is_sub_agent,
+                    spawn_depth=spawn_depth,
+                    origin=origin,
                 )
             else:
-                stream = self._agent_event_stream(request)
+                stream = self._agent_event_stream(request, origin=origin)
             async for event, data in stream:
                 if event == AgentEvent.SESSION and data and not resolved_session_id:
                     resolved_session_id = (
@@ -395,6 +452,8 @@ class ChatService:
             # otherwise wait for the next user message; the kick starts its
             # turn now that the slot is free.
             self._schedule_steer_kick(resolved_session_id)
+            if not is_sub_agent and origin in ("user", "headless"):
+                self._goal_runner.on_turn_end(resolved_session_id, origin)
 
     async def _agent_event_stream(
         self,
@@ -402,6 +461,7 @@ class ChatService:
         *,
         is_sub_agent: bool = False,
         spawn_depth: int = 0,
+        origin: str = "user",
     ) -> AsyncGenerator[AgentEventFrame, None]:
         agent: ChatAgent = await build_agent(
             agent_key=request.agent_key,
@@ -412,13 +472,14 @@ class ChatService:
             session_id=request.session_id,
             reasoning_effort=request.reasoning_effort,
             permission_mode=request.permission_mode,
+            max_turns=request.max_turns,
             is_sub_agent=is_sub_agent,
             depth=spawn_depth,
             poll_inbox=self._steer_inbox.drain,
         )
         register_key = request.session_id
         if register_key:
-            await self._request_registry.register(register_key, agent)
+            await self._request_registry.register(register_key, agent, origin=origin)
         attachment_dicts = [att.model_dump() for att in request.attachments]
         workspace_dir = normalize_workspace_dir(request.workspace_dir)
         project_id = request.project_id
@@ -443,7 +504,9 @@ class ChatService:
             ):
                 if event == AgentEvent.SESSION and data and not register_key:
                     register_key = data
-                    await self._request_registry.register(register_key, agent)
+                    await self._request_registry.register(
+                        register_key, agent, origin=origin
+                    )
                 if register_key and not early_interrupt_checked:
                     # The turn's start has reset the agent's abort event by now,
                     # so a cancel that arrived while the Agent was still being

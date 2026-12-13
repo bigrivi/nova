@@ -11,9 +11,11 @@ from novakit.llm import Message as LLMMessage
 from novakit.llm.images import bound_images
 
 from nova.agent.context import MessagingContext
+from nova.hooks.runner import take_stop_note
 from nova.learning.nudges import build_nudge_reminder, should_nudge
 from nova.prompt import session_cache
 from nova.prompt.project_instructions import discover_project_instructions
+from nova.prompt.threat_patterns import has_threats
 from nova.session.manager import SessionContext
 
 log = logging.getLogger(__name__)
@@ -130,12 +132,63 @@ class AgentMessaging:
             ):
                 notes.append(build_nudge_reminder())
 
+        # A Stop hook speaks at turn end but means the *next* turn, so its
+        # note waits in a per-session slot. Consumed once here: taking pops
+        # it, and a trailing user turn is context, never a new round, so a
+        # hook cannot keep the conversation going by itself. The text is a
+        # script's output, so it gets the same screening as any other
+        # untrusted content before it becomes context.
+        stop_note = take_stop_note(session.id if session else "")
+        if stop_note:
+            if has_threats(stop_note):
+                log.warning("Stop hook note flagged as potential injection; omitted")
+            else:
+                notes.append("## Stop Hook\n\n" + stop_note)
+
         messages = [
             LLMMessage(role="system", content=system_content),
             *self.convert_to_llm_messages(loaded_messages),
         ]
         for note in notes:
             messages.append(LLMMessage(role="user", content=note))
+        await self._maybe_insert_goal_reminder(messages)
         # Every provider reads this one list, so the image budget belongs here
         # rather than in four separate request builders.
         return bound_images(messages)
+
+    async def _maybe_insert_goal_reminder(self, messages: list) -> None:
+        """Insert the active goal reminder after the first message.
+
+        The prompt cache pins the leading system message, so the reminder
+        goes at index 1 instead of the tail, where it would move the cache
+        point every round. A lookup failure only warns; the turn runs on.
+        """
+        try:
+            session = self.ctx.session.get_current_session()
+        except Exception:
+            return
+        session_id = session.id if session else ""
+        if not session_id:
+            return
+        try:
+            from nova.db import get_default_data_source
+            from nova.goal.service import GoalService
+
+            repository = await get_default_data_source()
+            goal = await GoalService(repository).get(session_id)
+        except Exception:
+            log.warning("goal reminder lookup failed", exc_info=True)
+            return
+        if goal is None or goal.status != "active":
+            return
+        marker = goal.objective.strip()
+        if marker:
+            for message in messages:
+                if marker in str(getattr(message, "content", "") or ""):
+                    return
+        from nova.goal.prompts import build_reminder_text
+
+        messages.insert(
+            min(1, len(messages)),
+            LLMMessage(role="user", content=build_reminder_text(goal.objective)),
+        )

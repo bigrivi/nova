@@ -40,7 +40,9 @@ async def start_headless_turn(
         log.info("Auto-wake dropped: parent session %s no longer exists", parent_id)
         return True
 
-    if registry is not None and not await registry.try_register(parent_id, _RESERVED):
+    if registry is not None and not await registry.try_register(
+        parent_id, _RESERVED, origin="headless"
+    ):
         return False
 
     agent_key = session.get("agent_key") or "main"
@@ -55,7 +57,7 @@ async def start_headless_turn(
     # re-delegate and loop; the existing depth ceiling refuses the spawn.
     SPAWN_DEPTH.set(MAX_SPAWN_DEPTH)
     try:
-        async for _ in chat_service.chat_stream_ai_sdk(request):
+        async for _ in chat_service.chat_stream_ai_sdk(request, origin="headless"):
             pass
     except Exception:
         log.exception("Auto-wake turn failed for parent %s", parent_id)

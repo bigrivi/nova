@@ -59,7 +59,7 @@ async def reset_state():
 
 
 def _stub_event_stream(script, on_event=None):
-    async def _fake(request):
+    async def _fake(request, **kwargs):
         for event, data in script:
             if on_event is not None:
                 on_event(event, data)
@@ -410,7 +410,7 @@ async def test_stream_stays_open_while_awaiting_approval(monkeypatch, tmp_path):
     def on_event(event, data):
         seen.append((event, data))
 
-    async def _blocking(request):
+    async def _blocking(request, **kwargs):
         for event, data in APPROVAL_SCRIPT:
             on_event(event, data)
             yield event, data

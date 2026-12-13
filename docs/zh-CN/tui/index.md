@@ -155,6 +155,8 @@ nova rewind <session> --to <checkpoint>          # 把文件和对话一起回�
 `nova run` 使用 `dontAsk` 权限模式：本该等待批准的工具会被直接拒绝，所以无人值守的
 运行永远不会卡住。退出码：`0` 完成，`1` 出错或被取消，`2` 该回合需要人（提问或审批），
 `130` 被打断。加 `--workspace <目录>` 可以让工具指向当前目录以外的地方。
+加 `--max-turns <轮数>` 给单次请求的 agent 循环封顶（对应 `AgentConfig.max_iterations`，
+默认 100）：撞到上限的回合按出错结束（退出码 `1`）。
 
 ## Diff、MCP 与记忆
 

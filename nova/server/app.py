@@ -30,6 +30,7 @@ from nova.server.routers import (
     config,
     events,
     git,
+    goal,
     memory,
     permissions,
     projects,
@@ -131,6 +132,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             from nova.scheduler.service import SchedulerService
 
             repository = await get_default_data_source()
+            # A goal left active by an earlier process would show as running
+            # while nothing drives it; pause those before serving any request.
+            try:
+                from nova.goal.service import GoalService
+
+                await GoalService(repository).pause_stale_boots()
+            except Exception:
+                log.exception("Goal stale-boot sweep failed; continuing")
             scheduler = SchedulerService(
                 repository,
                 tick_interval=60.0,
@@ -189,6 +198,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         permissions,
         git,
         tts,
+        goal,
     ):
         app.include_router(module.router)
 

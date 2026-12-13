@@ -267,7 +267,7 @@ class _FakeChatService:
     async def _get_data_source(self) -> _FakeDataSource:
         return self._source
 
-    async def chat_stream_ai_sdk(self, request: Any):  # type: ignore[no-untyped-def]
+    async def chat_stream_ai_sdk(self, request: Any, **kwargs: Any):  # type: ignore[no-untyped-def]
         self.seen_requests.append(request)
         await self.request_registry.mark_done(request.session_id)
         return

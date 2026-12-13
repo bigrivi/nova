@@ -138,6 +138,7 @@ class ToolsetBuilder:
         await self._register_plugin_tools()
         self._register_behaviors()
         self._register_plugin_hooks()
+        self._register_script_hooks()
         self._register_tool_policies()
         self._register_code_mode()
 
@@ -506,6 +507,38 @@ class ToolsetBuilder:
             )
             self._registry.set_behavior(
                 tool.name, PluginHookBehavior(tool.name, before, after, inner)
+            )
+
+    def _register_script_hooks(self) -> None:
+        """Wrap every tool with the user's PreToolUse/PostToolUse scripts.
+
+        The second implementation at the plugin-hook layer: plugin hooks wrap
+        first, script hooks outside them, the policy stays outermost so a
+        configured deny still wins. A no-op when hooks are disabled or name
+        no tool-call commands, so the default config registers nothing.
+        """
+        from nova.hooks.behavior import ScriptHookBehavior
+        from nova.settings import get_settings
+
+        try:
+            hooks = get_settings().hooks
+        except Exception:
+            log.warning("Script hooks unavailable; skipping", exc_info=True)
+            return
+        if not hooks.enabled:
+            return
+        if not hooks.events.get("PreToolUse") and not hooks.events.get(
+            "PostToolUse"
+        ):
+            return
+        for tool in list(self._registry.list_tools()):
+            inner = (
+                self._registry.behavior_for(tool.name)
+                if self._registry.has_behavior(tool.name)
+                else None
+            )
+            self._registry.set_behavior(
+                tool.name, ScriptHookBehavior(tool.name, inner)
             )
 
     def _register_behaviors(self) -> None:

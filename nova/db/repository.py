@@ -159,6 +159,13 @@ class PlanStore(Protocol):
     ) -> bool: ...
 
 
+class GoalStore(Protocol):
+    async def get_goal(self, root_session_id: str) -> dict[str, Any] | None: ...
+    async def save_goal(self, record: dict[str, Any]) -> None: ...
+    async def delete_goal(self, root_session_id: str) -> bool: ...
+    async def list_active_goals(self) -> list[dict[str, Any]]: ...
+
+
 @runtime_checkable
 class NovaRepository(
     SessionStore,
@@ -168,6 +175,7 @@ class NovaRepository(
     MemoryStore,
     ScheduleStore,
     PlanStore,
+    GoalStore,
     Protocol,
 ):
     async def connect(self) -> None: ...
@@ -179,6 +187,7 @@ DataSourceProtocol = NovaRepository
 __all__ = [
     "AgentStore",
     "DataSourceProtocol",
+    "GoalStore",
     "MemoryStore",
     "MessageStore",
     "NovaRepository",

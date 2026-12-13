@@ -212,6 +212,36 @@ class OrchestrationProfiles:
     extends: dict[str, str] = field(default_factory=dict)
 
 
+#: Seconds a script hook may run before it is abandoned. The call proceeds
+#: without it: one slow script must not stall a turn.
+DEFAULT_HOOK_TIMEOUT = 30.0
+
+#: Lifecycle events a script hook may subscribe to. Tool calls use
+#: PreToolUse/PostToolUse; anything else is ignored with a warning.
+HOOK_EVENTS = ("PreToolUse", "PostToolUse", "Stop", "SessionStart")
+
+
+@dataclass(frozen=True)
+class HookCommand:
+    """One script hook: a command line plus its own timeout."""
+
+    command: str
+    timeout: float = DEFAULT_HOOK_TIMEOUT
+
+
+@dataclass(frozen=True)
+class HooksSettings:
+    """Script hooks, overridable via config.json ``hooks`` block.
+
+    Off by default. A hook is an arbitrary command Nova executes, so merely
+    enabling the block trusts every command named in it; that trust must be
+    explicit rather than something a pasted config turns on by accident.
+    """
+
+    enabled: bool = False
+    events: dict[str, tuple[HookCommand, ...]] = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class CompactionSettings:
     """Context compaction thresholds, overridable via config.json ``compaction`` block."""
@@ -780,6 +810,56 @@ def _parse_summary_keep_tokens(raw: dict[str, Any], default_window: int) -> int:
     return CompactionSettings.summary_keep_tokens
 
 
+def _parse_hooks_config(raw: object) -> HooksSettings:
+    if raw is None:
+        return HooksSettings()
+    if not isinstance(raw, dict):
+        raise ValueError("Invalid Nova config: 'hooks' must be an object")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("Invalid Nova config: 'hooks.enabled' must be a boolean")
+    raw_events = raw.get("events", {})
+    if raw_events is None:
+        raw_events = {}
+    if not isinstance(raw_events, dict):
+        raise ValueError("Invalid Nova config: 'hooks.events' must be an object")
+    events: dict[str, tuple[HookCommand, ...]] = {}
+    for name, entries in raw_events.items():
+        if name not in HOOK_EVENTS:
+            logging.getLogger(__name__).warning(
+                "Ignoring unknown hooks event %r; known events are %s",
+                name,
+                ", ".join(HOOK_EVENTS),
+            )
+            continue
+        if not isinstance(entries, list):
+            raise ValueError(
+                f"Invalid Nova config: 'hooks.events.{name}' must be a list"
+            )
+        commands: list[HookCommand] = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ValueError(
+                    f"Invalid Nova config: 'hooks.events.{name}' entries "
+                    "must be objects"
+                )
+            command = str(entry.get("command", "")).strip()
+            if not command:
+                raise ValueError(
+                    f"Invalid Nova config: 'hooks.events.{name}' entries "
+                    "need a 'command'"
+                )
+            try:
+                timeout = float(entry.get("timeout", DEFAULT_HOOK_TIMEOUT))
+            except (TypeError, ValueError):
+                timeout = DEFAULT_HOOK_TIMEOUT
+            if timeout <= 0:
+                timeout = DEFAULT_HOOK_TIMEOUT
+            commands.append(HookCommand(command=command, timeout=timeout))
+        events[name] = tuple(commands)
+    return HooksSettings(enabled=enabled, events=events)
+
+
 def _parse_orchestration_profiles(raw: object) -> OrchestrationProfiles:
     if not isinstance(raw, dict):
         return OrchestrationProfiles()
@@ -945,6 +1025,9 @@ class Settings:
         default_factory=OrchestrationProfiles
     )
 
+    # Script hooks: user commands intercepting tool calls and lifecycle events.
+    hooks: HooksSettings = field(default_factory=HooksSettings)
+
     # Runtime config file path.
     config_path: Path | None = None
 
@@ -1019,6 +1102,7 @@ class Settings:
         orchestration_profiles = _parse_orchestration_profiles(
             config_payload.get("orchestration_profiles")
         )
+        hooks = _parse_hooks_config(config_payload.get("hooks"))
         raw_frontend_dist = os.getenv("NOVA_FRONTEND_DIST", "").strip()
         frontend_dist_path = Path(raw_frontend_dist) if raw_frontend_dist else None
         return cls(
@@ -1047,6 +1131,7 @@ class Settings:
             auth_password=auth_password,
             fs_roots=fs_roots,
             orchestration_profiles=orchestration_profiles,
+            hooks=hooks,
         )
 
     def ensure_directories(self) -> None:

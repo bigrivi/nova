@@ -239,9 +239,7 @@ async def test_idle_steer_kicks_turn_with_steer_message(monkeypatch, tmp_path) -
     _install_build(monkeypatch, [agent])
     seen = _spy_turns(service)
 
-    position, _item_id = await service.steer(
-        SESSION_ID, SteerItem(message="go deeper")
-    )
+    position, _item_id = await service.steer(SESSION_ID, SteerItem(message="go deeper"))
     assert position == 1
     await _wait_until(lambda: not service._steer_kicks and agent.calls)
 
@@ -372,7 +370,7 @@ def _route_app(monkeypatch, tmp_path, name: str, sessions: dict | None = None):
     service.session_service._data_source = fake_source
     calls: list = []
 
-    async def _stub(request):
+    async def _stub(request, **kwargs):
         calls.append(request)
         yield AgentEvent.SESSION, request.session_id
         yield AgentEvent.TURN_START, None

@@ -182,7 +182,9 @@ nova rewind <session> --to <checkpoint>          # roll the files and chat back
 approval is refused instead, so an unattended run never hangs. Exit codes are
 `0` completed, `1` error or cancellation, `2` the turn needs a human (a question
 or an approval), and `130` interrupted. Add `--workspace <dir>` to point the
-tools at a directory other than the current one.
+tools at a directory other than the current one. Add `--max-turns <n>` to cap
+one request's agent loop (maps to `AgentConfig.max_iterations`, default 100):
+a run that hits the cap ends as an error (exit `1`).
 
 ## Diff, MCP and Memory
 

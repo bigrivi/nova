@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 from novakit.session.models import Message
 
 from nova.db.in_memory.agent import InMemoryAgentMixin
+from nova.db.in_memory.goal import InMemoryGoalMixin
 from nova.db.in_memory.memory import InMemoryMemoryMixin
 from nova.db.in_memory.message import InMemoryMessageMixin
 from nova.db.in_memory.plan import InMemoryPlanMixin
@@ -27,6 +28,7 @@ class InMemoryRepository(
     InMemoryMessageMixin,
     InMemorySessionMixin,
     InMemoryPlanMixin,
+    InMemoryGoalMixin,
     NovaRepository,
 ):
     def __init__(self) -> None:
@@ -51,6 +53,7 @@ class InMemoryRepository(
         }
         self._agent_parents: set[tuple[str, str]] = set()
         self._plans: dict[str, dict[str, Any]] = {}
+        self._goals: dict[str, dict[str, Any]] = {}
         self._memories: dict[str, dict[str, Any]] = {}
         self._connected = False
 

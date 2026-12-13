@@ -8,7 +8,7 @@ OpenAI 兼容服务，**openai-response** 用于 OpenAI Responses API。
 
 配置文件在 `~/.nova/config.json`。
 
-## 预设
+## 预设 {#presets}
 
 连接一个提供方不该需要你事先知道它的 base URL。表单里列了 216 个提供方，base URL、
 wire 类型、key 环境变量都已填好，只剩 API key 和模型名要你填。

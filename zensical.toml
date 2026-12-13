@@ -34,6 +34,8 @@ nav = [
         { "Providers & Models" = "configuration/providers.md" },
         { "Settings" = "configuration/settings.md" },
         { "Orchestration Profiles" = "configuration/profiles.md" },
+        { "Goal Mode" = "configuration/goal.md" },
+        { "Script Hooks" = "configuration/hooks.md" },
     ] },
     { "Tools" = [
         { "Overview" = "tools/index.md" },
@@ -71,6 +73,8 @@ nav = [
             { "模型提供方" = "zh-CN/configuration/providers.md" },
             { "设置" = "zh-CN/configuration/settings.md" },
             { "编排档位" = "zh-CN/configuration/profiles.md" },
+            { "目标模式" = "zh-CN/configuration/goal.md" },
+            { "脚本 Hooks" = "zh-CN/configuration/hooks.md" },
         ] },
         { "工具" = [
             { "总览" = "zh-CN/tools/index.md" },

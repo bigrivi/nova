@@ -191,6 +191,13 @@ export const COMMANDS: CommandSpec[] = [
         aliases: [],
     },
     {
+        id: "goal",
+        label: "Goal",
+        description: "Keep working toward an objective across turns",
+        usage: "/goal <objective> | pause | resume | clear",
+        aliases: [],
+    },
+    {
         id: "install-skill",
         label: "Install Skill",
         description: "Install or update a skill from ClawHub",

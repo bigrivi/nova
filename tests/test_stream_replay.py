@@ -49,7 +49,7 @@ SCRIPT = [
 
 
 def _stub_event_stream(script):
-    async def _fake(request):
+    async def _fake(request, **kwargs):
         for event, data in script:
             yield event, data
 
@@ -215,7 +215,7 @@ async def test_detach_continues_to_completion_gapless(monkeypatch, tmp_path):
         + [(AgentEvent.DONE, {"reason": "", "content": "x"})]
     )
 
-    async def slow_stream(request):
+    async def slow_stream(request, **kwargs):
         for event, data in script:
             if event == AgentEvent.TEXT_DELTA:
                 await asyncio.sleep(0.05)
@@ -281,7 +281,7 @@ def test_endpoint_idle_stream_emits_ping_heartbeat(monkeypatch, tmp_path):
 
     monkeypatch.setattr(stream_module, "STREAM_HEARTBEAT_INTERVAL_SECONDS", 0.2)
 
-    async def slow_start(request):
+    async def slow_start(request, **kwargs):
         await asyncio.sleep(0.6)
         for event, data in [
             (AgentEvent.SESSION, "sess-H"),
@@ -319,7 +319,7 @@ def test_live_stream_holds_until_turn_end_despite_stall(monkeypatch, tmp_path):
     # connection is held open, rather than a premature close.
     monkeypatch.setattr(stream_module, "STREAM_HEARTBEAT_INTERVAL_SECONDS", 0.05)
 
-    async def stalling_stream(request):
+    async def stalling_stream(request, **kwargs):
         yield AgentEvent.SESSION, "sess-STALL"
         yield AgentEvent.TURN_START, None
         # A long silence with no events, well past the old park window.
@@ -462,7 +462,7 @@ def test_endpoint_resume_tails_live_stream(monkeypatch, tmp_path):
         + [(AgentEvent.DONE, {"reason": "", "content": "x"})]
     )
 
-    async def slow_stream(request):
+    async def slow_stream(request, **kwargs):
         for event, data in script:
             if event == AgentEvent.TEXT_DELTA:
                 await asyncio.sleep(0.05)

@@ -468,6 +468,7 @@ async def build_agent(
     session_id: str | None = None,
     reasoning_effort: str | None = None,
     permission_mode: str | None = None,
+    max_turns: int | None = None,
     poll_inbox: PollInbox | None = None,
 ) -> Agent:
     settings = get_settings()
@@ -595,15 +596,23 @@ async def build_agent(
     # part of the registry cache key below, so each mode keeps its own tools.
     permission_mode = permission_mode or load_permission_mode(permissions_path())
 
+    agent_config = AgentConfig(
+        model=resolved_model,
+        provider=resolved_provider,
+        reasoning_effort=resolved_effort,
+        shell_review=review.enabled,
+        permission_mode=permission_mode,
+        shell_read_only=shell_read_only,
+    )
+    # A per-turn iteration cap from the caller; None keeps the built-in
+    # default. The registry cache below holds only toolsets, never this
+    # config, so the cap needs no cache-key entry: every build_agent call
+    # creates a fresh Agent around its own config.
+    if max_turns is not None:
+        agent_config.max_iterations = max_turns
+
     agent = Agent.create(
-        config=AgentConfig(
-            model=resolved_model,
-            provider=resolved_provider,
-            reasoning_effort=resolved_effort,
-            shell_review=review.enabled,
-            permission_mode=permission_mode,
-            shell_read_only=shell_read_only,
-        ),
+        config=agent_config,
         llm_provider=llm,
         review_llm=review_llm,
         review_model=review_model,
@@ -650,4 +659,27 @@ async def build_agent(
         await agent.register_all_tools()
         _registry_cache[reg_key] = agent.tool_registry
 
+    if is_new_session and not is_sub_agent:
+        await _run_session_start_hooks(session_id or "")
+
     return agent
+
+
+async def _run_session_start_hooks(session_id: str) -> None:
+    """Fire SessionStart scripts for a new session, logging what they add.
+
+    The context is logged rather than injected: the prompt is already built
+    by now, and there is no channel from here into it. A hook that fails or
+    times out only costs its own output, never the session.
+    """
+    from nova.hooks.runner import run_session_start_hooks
+
+    try:
+        context = await run_session_start_hooks(
+            get_settings().hooks, session_id=session_id
+        )
+    except Exception:
+        log.warning("SessionStart hooks failed", exc_info=True)
+        return
+    if context:
+        log.info("SessionStart hooks context: %s", context[:2000])

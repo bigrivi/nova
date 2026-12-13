@@ -125,6 +125,10 @@ class AgentBackground:
         Called once per request, after the agent loop ends, so a request that
         ran several tool rounds is reviewed once instead of once per round.
         """
+        from nova.tools import checkpoints
+
+        edits = checkpoints.take_pending_edits()
+        await self._run_stop_hooks(messages_before)
         if self.ctx.learning_loop is None:
             return
         log.info("learning: reviewing request tool_calls=%d", tool_call_count)
@@ -134,10 +138,41 @@ class AgentBackground:
             session_id = getattr(_sess, "id", "") or ""
             user_id = getattr(_sess, "user_id", "") or self.ctx.agent_key
             await self._schedule_learning_loop(
-                tool_call_count, msgs[messages_before:], session_id, user_id
+                tool_call_count, msgs[messages_before:], session_id, user_id, edits
             )
         except Exception as e:
             log.warning("learning loop scheduling failed: %s", e)
+
+    async def _run_stop_hooks(self, messages_before: int) -> None:
+        """Run Stop scripts for the finished turn, storing any context.
+
+        The note waits in a per-session slot for the next turn to consume
+        once; it never continues this one, so a chatty hook cannot loop.
+        Hooks stay silent when disabled, which is also what keeps this free
+        while nobody configures them.
+        """
+        from nova.hooks.runner import run_stop_hooks, store_stop_note
+        from nova.settings import get_settings
+
+        try:
+            hooks = get_settings().hooks
+            if not hooks.enabled:
+                return
+            msgs = await self.ctx.session.get_messages()
+            _sess = self.ctx.session.get_current_session()
+            session_id = getattr(_sess, "id", "") or ""
+            if not session_id:
+                return
+            tail: list[dict[str, object]] = [
+                {"role": m.role, "content": m.content} for m in msgs[messages_before:]
+            ]
+            context = await run_stop_hooks(
+                hooks, session_id=session_id, messages_tail=tail
+            )
+        except Exception:
+            log.warning("Stop hooks failed", exc_info=True)
+            return
+        store_stop_note(session_id, context)
 
     async def _schedule_learning_loop(
         self,
@@ -145,18 +180,33 @@ class AgentBackground:
         msgs: list,
         session_id: str,
         user_id: str,
+        edits: list[tuple[str, str | None, str]],
     ) -> None:
+        """Build the turn context and hand it to the learning loop.
+
+        Args:
+            tool_call_count: Tool calls made during the finished request.
+            msgs: Session messages appended by the finished request.
+            session_id: Owning session identifier.
+            user_id: User the model update is attributed to.
+            edits: Buffered `(path, old_text, new_text)` writes, oldest
+                first; drained by the caller so they reach exactly one turn.
+        """
         loop = self.ctx.learning_loop
         if loop is None:
             return
         try:
-            from nova.learning.skill_extractor import TurnContext
+            from nova.learning.skill_extractor import EditSignal, TurnContext
 
             ctx = TurnContext(
                 session_id=session_id,
                 messages=[{"role": m.role, "content": m.content} for m in msgs],
                 tool_call_count=tool_call_count,
                 user_id=user_id,
+                edits=[
+                    EditSignal(path=path, old_text=old, new_text=new)
+                    for path, old, new in edits
+                ],
             )
             task = asyncio.create_task(loop.on_turn_completed(ctx))
             self.ctx.background_tasks.add(task)
