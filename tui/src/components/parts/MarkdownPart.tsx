@@ -1,4 +1,5 @@
 import { SyntaxStyle, getTreeSitterClient } from "@opentui/core";
+import { useRenderer } from "@opentui/react";
 import { useMemo } from "react";
 import { useTheme } from "../../context/theme.tsx";
 import type { Theme } from "../../themes/index.ts";
@@ -61,7 +62,11 @@ export function MarkdownPart({
     streaming: boolean;
 }) {
     const theme = useTheme();
-    const syntaxStyle = useMemo(() => SyntaxStyle.fromStyles(buildSyntaxStyles(theme)), [theme]);
+    const renderer = useRenderer();
+    const syntaxStyle = useMemo(
+        () => SyntaxStyle.fromStyles(buildSyntaxStyles(theme), renderer.nativeScene),
+        [theme, renderer],
+    );
     const treeSitterClient = useMemo(() => getTreeSitterClient(), []);
     return (
         <markdown

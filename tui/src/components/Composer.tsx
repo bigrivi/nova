@@ -9,6 +9,7 @@ import {
     type TextareaRenderable,
 } from "@opentui/core";
 import { useEffect, useRef, useState } from "react";
+import { useRenderer } from "@opentui/react";
 import {
     displayPath,
     resolvePastedFiles,
@@ -82,6 +83,7 @@ export function Composer({
     placeholder?: string;
 }) {
     const theme = useTheme();
+    const renderer = useRenderer();
     const isStreaming = useChatStore((state) => state.isStreaming);
     const activeAgentKey = useChatStore((state) => state.agentKey);
     const askActive = useAskUserStore((state) => state.active) !== null;
@@ -129,7 +131,7 @@ export function Composer({
     // construction, and the id is what an extmark paints with.
     useEffect(() => {
         try {
-            const style = SyntaxStyle.create();
+            const style = SyntaxStyle.create(renderer.nativeScene);
             mentionStyleId.current = style.registerStyle("nova.mention", {
                 fg: theme.feedback.running,
             });
@@ -137,7 +139,7 @@ export function Composer({
         } catch {
             // Without a renderer the style cannot be created; mentions still work.
         }
-    }, [theme.feedback.running]);
+    }, [theme.feedback.running, renderer]);
 
     function applyAgentCatalog(agents: NovaAgentRecord[]): void {
         // The active agent decides whose children may be delegated to;

@@ -11,8 +11,8 @@
         "test": "bun test --concurrency=1"
     },
     "dependencies": {
-        "@opentui/core": "0.4.5",
-        "@opentui/react": "0.4.5",
+        "@opentui/core": "0.9.17",
+        "@opentui/react": "0.9.17",
         "react": "^19.2.8",
         "tree-sitter-wasms": "0.1.13",
         "web-tree-sitter": "0.25.10",

@@ -138,9 +138,17 @@ export function SearchableList<T extends SearchableItem>({
     useEffect(() => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         let attempts = 0;
+        // The offset this run started from. A delayed retry that finds a
+        // different one means someone (wheel, keys) scrolled since: the
+        // offset is theirs now, so the retry stays out instead of snapping
+        // the list back to the cursor.
+        const seenTop = scrollRef.current?.scrollTop ?? 0;
+        let immediate = true;
         const reveal = () => {
             const box = scrollRef.current;
             if (!box) return;
+            if (!immediate && box.scrollTop !== seenTop) return;
+            immediate = false;
             // A short list has nothing to scroll, so this is not a pending layout.
             if (
                 rows.length > box.height &&

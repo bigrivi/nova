@@ -28,7 +28,13 @@ async function exitApp(): Promise<void> {
     }
     exiting = true;
     try {
-        renderer?.destroy();
+        if (renderer && !renderer.isDestroyed) {
+            renderer.destroy();
+            await Promise.race([
+                renderer.closed,
+                new Promise((resolve) => setTimeout(resolve, 1000)),
+            ]);
+        }
     } catch {
         // ignore renderer shutdown errors
     }

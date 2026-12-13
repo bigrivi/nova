@@ -1,5 +1,5 @@
 import { SyntaxStyle, getTreeSitterClient } from "@opentui/core";
-import { useTerminalDimensions } from "@opentui/react";
+import { useRenderer, useTerminalDimensions } from "@opentui/react";
 import { useMemo } from "react";
 import { useTheme } from "../../../context/theme.tsx";
 import { buildSyntaxStyles } from "../../parts/MarkdownPart.tsx";
@@ -20,7 +20,11 @@ export function DiffView({
 }) {
     const theme = useTheme();
     const dims = useTerminalDimensions();
-    const syntaxStyle = useMemo(() => SyntaxStyle.fromStyles(buildSyntaxStyles(theme)), [theme]);
+    const renderer = useRenderer();
+    const syntaxStyle = useMemo(
+        () => SyntaxStyle.fromStyles(buildSyntaxStyles(theme), renderer.nativeScene),
+        [theme, renderer],
+    );
     const treeSitterClient = useMemo(() => getTreeSitterClient(), []);
     const view = dims.width > SPLIT_VIEW_MIN_COLS ? "split" : "unified";
 
