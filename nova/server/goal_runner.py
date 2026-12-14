@@ -281,13 +281,17 @@ class GoalRunner:
                 repository = await self._repository()
                 service = self._service(repository)
                 goal = await service.get(session_id)
-                if goal is not None and goal.status == "active":
-                    await service.settle(
+                if (
+                    goal is not None
+                    and goal.status == "active"
+                    and await service.settle(
                         session_id,
                         goal,
                         "paused",
                         "The goal stopped after an error",
                     )
+                ):
+                    await self._notify_goal_changed(session_id)
             except Exception:
                 log.exception("goal error-path settle failed for %s", session_id)
         finally:
@@ -309,6 +313,23 @@ class GoalRunner:
         if goal is None or goal.status != "active":
             self.disarm(session_id)
 
+    async def _notify_goal_changed(self, session_id: str) -> None:
+        """Push the fresh goal state to SSE clients, when anyone listens.
+
+        The callback lives on the chat service so the runner stays usable
+        with the bare namespaces tests and embedded hosts build; a failing
+        push only warns and never breaks the loop.
+        """
+        callback = getattr(self._chat_service, "_on_goal_changed", None)
+        if callback is None:
+            return
+        try:
+            repository = await self._repository()
+            goal = await self._service(repository).get(session_id)
+            callback(session_id, goal.to_dict() if goal is not None else None)
+        except Exception:
+            log.warning("goal change push failed for %s", session_id, exc_info=True)
+
     async def _drive(self, session_id: str) -> None:
         from nova.goal.service import get_boot_id
         from nova.tasks.manager import has_running
@@ -320,22 +341,24 @@ class GoalRunner:
             if goal is None or goal.status != "active":
                 return
             if goal.boot != get_boot_id():
-                await service.settle(
+                if await service.settle(
                     session_id,
                     goal,
                     "paused",
                     "The server restarted while the goal was active",
-                )
+                ):
+                    await self._notify_goal_changed(session_id)
                 return
             if has_running(session_id):
                 return
             if goal.rounds >= goal.max_rounds:
-                await service.settle(
+                if await service.settle(
                     session_id,
                     goal,
                     "paused",
                     f"Reached the limit of {goal.max_rounds} rounds",
-                )
+                ):
+                    await self._notify_goal_changed(session_id)
                 return
             try:
                 verdict = await self._judge(session_id, goal)
@@ -356,30 +379,34 @@ class GoalRunner:
             ):
                 return
             if verdict.verdict == "done":
-                await service.settle(session_id, latest, "complete", verdict.reason)
+                if await service.settle(session_id, latest, "complete", verdict.reason):
+                    await self._notify_goal_changed(session_id)
                 return
             if verdict.verdict in ("paused", "blocked"):
-                await service.settle(session_id, latest, "paused", verdict.reason)
+                if await service.settle(session_id, latest, "paused", verdict.reason):
+                    await self._notify_goal_changed(session_id)
                 return
             if verdict.verdict != "continue":
-                await service.settle(
+                if await service.settle(
                     session_id,
                     latest,
                     "paused",
                     "reviewer gave no usable verdict",
-                )
+                ):
+                    await self._notify_goal_changed(session_id)
                 return
             stalled = same_reason(latest.reason, verdict.reason) or not (
                 await self._used_tools(session_id, latest)
             )
             stalls = latest.stalls + 1 if stalled else 0
             if stalls >= _STALL_LIMIT:
-                await service.settle(
+                if await service.settle(
                     session_id,
                     latest,
                     "paused",
                     f"Not making progress: {verdict.reason}",
-                )
+                ):
+                    await self._notify_goal_changed(session_id)
                 return
             advanced = await service.advance(
                 session_id,
@@ -390,6 +417,7 @@ class GoalRunner:
             )
             if advanced is None:
                 return
+            await self._notify_goal_changed(session_id)
             feedback = verdict.reason
             if verdict.next_step:
                 feedback += f"\nNext step: {verdict.next_step}"
@@ -399,12 +427,13 @@ class GoalRunner:
                 {"source": "goal", "goal_id": advanced.id},
             )
             if not started:
-                await service.settle(
+                if await service.settle(
                     advanced.root_session_id,
                     advanced,
                     "paused",
                     "Paused while you were typing",
-                )
+                ):
+                    await self._notify_goal_changed(advanced.root_session_id)
                 return
 
     async def _used_tools(self, session_id: str, goal: Goal) -> bool:
@@ -508,5 +537,8 @@ class GoalRunner:
             session_id,
             text,
             dict(metadata),
-            permission_mode="dontAsk",
+            # Not dontAsk: the tools must actually ask, so a watched goal
+            # turn pops the approval dialog and only a truly unwatched one
+            # is refused by the heartbeat countdown.
+            permission_mode=None,
         )

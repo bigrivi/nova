@@ -1,7 +1,8 @@
 /** Per-session goal snapshot for the status bar badge.
 
-    Written on session switch (one read, no polling) and refreshed after each
-    `/goal` command; a fetch failure stores null so a stale badge never lingers.
+    Written on session switch (one read, no polling), refreshed after each
+    `/goal` command, and kept live by `goal` frames from /api/events; a fetch
+    failure stores null so a stale badge never lingers.
 */
 import { create } from "zustand";
 import type { Goal } from "../lib/goal.ts";

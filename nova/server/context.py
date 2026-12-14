@@ -121,6 +121,7 @@ def build_context(settings: Settings) -> AppContext:
         request_registry=request_registry,
         stream_buffer=stream_buffer,
         on_title_updated=session_event_bus.publish_title,
+        on_goal_changed=session_event_bus.publish_goal,
     )
     context = AppContext(
         settings=settings,

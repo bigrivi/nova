@@ -51,7 +51,10 @@ def client(
         )
     )
     app = FastAPI()
-    app.state.context = SimpleNamespace(chat_service=chat_service)
+    app.state.context = SimpleNamespace(
+        chat_service=chat_service,
+        session_event_bus=SimpleNamespace(publish_goal=Mock()),
+    )
     app.include_router(router)
     return TestClient(app, raise_server_exceptions=False)
 

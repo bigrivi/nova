@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 
@@ -35,6 +35,17 @@ UNATTENDED_APPROVAL_TIMEOUT: float = 60.0
 #: turn, so the value is inherited the same way ``checkpoints._pending_edits``
 #: is. Defaults to False: an attended turn waits for the user indefinitely.
 UNATTENDED: ContextVar[bool] = ContextVar("nova-unattended-approval", default=False)
+
+#: Decides whether *session_id* currently has a client following its turn.
+#: Injected once by the server at startup (see ``ChatService``); None means
+#: no watcher, and every wait falls back to the old rule of counting the
+#: whole wait as unwatched. Tests patch this to script watched/unwatched.
+APPROVAL_WATCHER: Callable[[str], bool] | None = None
+
+#: How long a headless approval may wait while a client follows the turn.
+#: A terminal left open with nobody in front of it must still not hold the
+#: turn forever, so a watched prompt expires too -- only much later.
+WATCHED_APPROVAL_TIMEOUT: float = 180.0
 
 
 @dataclass
@@ -75,10 +86,13 @@ class ApprovalRequest:
     # a retreat: an approval the user did not answer should wait, not expire.
     # A timeout there would silently deny commands the user was still reading.
     #
-    # An unattended turn is the exception: nobody is watching to answer, so
-    # its approvals do expire (see UNATTENDED_APPROVAL_TIMEOUT). Refusing the
-    # one tool lets the turn finish; waiting would hold the slot until the
-    # 30-minute reaper evicts it.
+    # An unattended turn is the exception: nobody may be watching to
+    # answer, so its approvals expire instead of parking the slot until the
+    # 30-minute reaper evicts it. "Nobody watching" is judged per heartbeat
+    # in `wait_with_heartbeat` via APPROVAL_WATCHER, not stamped at creation:
+    # a goal turn that starts unwatched can still be answered once the user
+    # opens the terminal. Refusing the one tool lets the turn finish; waiting
+    # would hold the slot until the reaper evicts it.
 
 
 class ApprovalManager:
@@ -122,9 +136,15 @@ class ApprovalManager:
         self._grants: dict[str, set[tuple[str, str, str]]] = {}
         #: workspace path -> grants loaded from disk (or written this run).
         self._persisted: dict[str, set[tuple[str, str, str]]] = {}
-        # req_id -> monotonic deadline for approvals created by an unattended
-        # turn. Attended approvals are absent here and wait indefinitely.
+        #: req_id -> monotonic start of the current unwatched stretch for an
+        #: approval created by an unattended turn. Absent while the turn is
+        #: watched (or attended, which never expires): reappearing means the
+        #: client looked away again, and the countdown restarts from zero.
         self._deadlines: dict[str, float] = {}
+        #: req_id -> whether the turn was unattended when the request was
+        #: made. Read here, not in `wait_with_heartbeat`: the wait may run in
+        #: another task where the UNATTENDED ContextVar no longer applies.
+        self._unattended: dict[str, bool] = {}
 
     def pre_request(
         self,
@@ -183,10 +203,9 @@ class ApprovalManager:
             dangerous=dangerous,
         )
         self._events[req_id] = asyncio.Event()
-        if UNATTENDED.get():
-            # Nobody is watching to answer, so the wait below must end on its
-            # own; without a deadline the turn parks until the slot reaper.
-            self._deadlines[req_id] = time.monotonic() + UNATTENDED_APPROVAL_TIMEOUT
+        # Stamped here, in the turn's task: `wait_with_heartbeat` may run in
+        # another task where the UNATTENDED ContextVar no longer applies.
+        self._unattended[req_id] = UNATTENDED.get()
         return req_id
 
     def _granted(self, rule: str, family: str, digest: str, session_id: str) -> bool:
@@ -246,8 +265,13 @@ class ApprovalManager:
         then yields True if approved, False if rejected.
 
         An approval created by an unattended turn (see UNATTENDED) yields
-        False past its deadline instead of waiting forever: nobody is
-        watching to answer, and the turn must finish rather than park.
+        False instead of waiting forever, but only while nobody watches the
+        turn: each tick asks APPROVAL_WATCHER whether a client currently
+        follows the session. A watched stretch clears the unwatched
+        countdown; an unwatched stretch counts towards
+        UNATTENDED_APPROVAL_TIMEOUT; a watched wait still ends at
+        WATCHED_APPROVAL_TIMEOUT so an open-but-abandoned terminal cannot
+        hold the turn forever.
 
         Args:
             req_id: The request to wait on.
@@ -268,6 +292,10 @@ class ApprovalManager:
         if event is None:
             yield False
             return
+        unattended = self._unattended.get(req_id, False)
+        pending = self._pending.get(req_id)
+        session_id = pending.session_id if pending is not None else ""
+        started = time.monotonic()
         # One waiter each, awaited repeatedly: `event.wait()` completes once and
         # stays complete, so the loop re-checks the same finished task. Creating
         # a fresh task per tick would leak one per heartbeat.
@@ -279,11 +307,26 @@ class ApprovalManager:
         )
         try:
             while True:
-                deadline = self._deadlines.get(req_id)
+                now = time.monotonic()
                 timeout: float = float(heartbeat_interval)
-                if deadline is not None:
-                    # Wake promptly on expiry instead of riding out a 15s tick.
-                    timeout = max(0.0, min(timeout, deadline - time.monotonic()))
+                if unattended:
+                    if _is_watched(session_id):
+                        # Someone is looking: drop the unwatched stretch so a
+                        # later look-away starts its countdown from zero.
+                        self._deadlines.pop(req_id, None)
+                        # Wake promptly on the watched cap, not a tick later.
+                        timeout = max(
+                            0.0, min(timeout, WATCHED_APPROVAL_TIMEOUT - (now - started))
+                        )
+                    else:
+                        unwatched_since = self._deadlines.setdefault(req_id, now)
+                        timeout = max(
+                            0.0,
+                            min(
+                                timeout,
+                                UNATTENDED_APPROVAL_TIMEOUT - (now - unwatched_since),
+                            ),
+                        )
                 waiters: set[asyncio.Task[bool]] = {verdict_task}
                 if abort_task is not None:
                     waiters.add(abort_task)
@@ -295,7 +338,7 @@ class ApprovalManager:
                 if abort_task is not None and abort_task in done:
                     return
                 if verdict_task not in done:
-                    if deadline is not None and time.monotonic() >= deadline:
+                    if unattended and self._expired(req_id, session_id, started):
                         # Unattended only: refuse this one tool, not the turn.
                         # The abort path above ends the round with no verdict;
                         # here there is a verdict (False), and abort_event is
@@ -327,10 +370,36 @@ class ApprovalManager:
             # verdict, and the abort case, where the prompt is no longer sayable.
             self._discard(req_id)
 
+    def _expired(self, req_id: str, session_id: str, started: float) -> bool:
+        """Whether an unattended approval has run out of waiting time.
+
+        Re-checked after each tick because the watcher may have flipped while
+        the wait slept. A watched tick both clears the unwatched stretch and
+        measures the whole wait against the watched cap.
+
+        Args:
+            req_id: The request being waited on.
+            session_id: Its owning session, for the watcher.
+            started: Monotonic start of the wait.
+
+        Returns:
+            True when the approval must now be refused.
+        """
+        now = time.monotonic()
+        if _is_watched(session_id):
+            self._deadlines.pop(req_id, None)
+            return now - started >= WATCHED_APPROVAL_TIMEOUT
+        unwatched_since = self._deadlines.get(req_id)
+        if unwatched_since is None:
+            self._deadlines[req_id] = now
+            return False
+        return now - unwatched_since >= UNATTENDED_APPROVAL_TIMEOUT
+
     def _discard(self, req_id: str) -> None:
         self._pending.pop(req_id, None)
         self._events.pop(req_id, None)
         self._deadlines.pop(req_id, None)
+        self._unattended.pop(req_id, None)
 
     def get_session_id_for_request(self, request_id: str) -> str | None:
         """Return the owning session_id for a pending approval request.
@@ -446,6 +515,29 @@ class ApprovalManager:
 
 
 _manager: ApprovalManager | None = None
+
+
+def _is_watched(session_id: str) -> bool:
+    """Whether a client currently follows *session_id*'s turn.
+
+    The APPROVAL_WATCHER is injected by the server; without one every wait
+    counts as unwatched, which is the old behaviour for unattended batches.
+    A watcher that raises answers False: a broken signal must fail towards
+    refusing, not towards holding the turn open.
+
+    Args:
+        session_id: The session owning the approval request.
+
+    Returns:
+        True when someone is watching and the wait should not count down.
+    """
+    if not session_id or APPROVAL_WATCHER is None:
+        return False
+    try:
+        return bool(APPROVAL_WATCHER(session_id))
+    except Exception:
+        log.debug("approval watcher failed for %s", session_id, exc_info=True)
+        return False
 
 
 def _settle(task: asyncio.Task[bool] | None) -> None:

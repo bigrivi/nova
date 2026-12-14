@@ -437,6 +437,37 @@ class RequestRegistry:
         """
         self._stream_buffer = buffer
 
+    def is_watched(self, session_id: str) -> bool:
+        """Whether a live client currently follows this session's turn.
+
+        True only for an ACTIVE slot whose origin is "headless": the turn runs
+        without an HTTP request of its own, so the only way someone watches
+        it is a client tailing it (the TUI reattaches to the slot, which puts
+        the state back to ACTIVE -- exactly the signal the approval wait
+        needs). A user turn's slot is ACTIVE too, but nobody asks this about
+        user sessions: attended approvals wait forever either way.
+
+        DETACHED (client gone, stream parked) and missing slots answer False:
+        nothing is watching, so an approval must count down. DONE answers
+        False for the same reason -- the turn is over.
+
+        Deliberately unlocked like ``note_activity``: the approval wait polls
+        this every heartbeat, and a read that is one tick stale only moves the
+        countdown by one tick.
+
+        Args:
+            session_id: The session whose turn may be watched.
+
+        Returns:
+            True when the session holds an ACTIVE headless slot.
+        """
+        slot = self._slots.get(session_id)
+        return (
+            slot is not None
+            and slot.state == ACTIVE
+            and slot.origin == "headless"
+        )
+
     # ── TTL eviction + reaper ──
 
     def _enforce_cap_locked(self) -> list[str]:

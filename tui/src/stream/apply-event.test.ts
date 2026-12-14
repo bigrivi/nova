@@ -140,10 +140,13 @@ describe("applyStreamEvent", () => {
         expect(calls).toEqual(["session:s2", "own:s2"]);
     });
 
-    test("does not re-set the same session", () => {
+    test("does not re-set or re-mark the same session", () => {
         const { effects, calls } = makeEffects();
         run({ type: "data-nova-session", data: { sessionId: "s1" } }, effects);
-        expect(calls).toEqual(["own:s1"]);
+        // Replaying the session we already tail arms nothing: the token is
+        // only for a turn this client starts (see runTurn), and a stale one
+        // would swallow the next round's `state: active`.
+        expect(calls).toEqual([]);
     });
 
     test("inserts a wake message", () => {

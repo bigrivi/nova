@@ -185,8 +185,10 @@ export function applyStreamEvent(
             const next = String(event.data?.sessionId ?? "");
             if (next && next !== ctx.getSessionId()) {
                 ctx.setSessionId(next);
-            }
-            if (next) {
+                // A replayed session frame for the session we already tail
+                // must not re-arm the own-active token: no new turn started,
+                // so the token could only swallow the *next* round's active
+                // while this tail is still draining (see runTurn).
                 ctx.markOwnActive(next);
             }
             return;

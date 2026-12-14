@@ -29,6 +29,7 @@ from nova.server.session_service import SessionService, normalize_workspace_dir
 from nova.server.steer_inbox import SteerInbox, SteerItem
 from nova.server.stream_buffer import StreamBuffer
 from nova.settings import Settings
+from nova.tools import approval as approval_module
 from nova.tools.approval import UNATTENDED
 
 if TYPE_CHECKING:
@@ -90,6 +91,9 @@ class ChatService:
         request_registry: RequestRegistry | None = None,
         stream_buffer: StreamBuffer | None = None,
         on_title_updated: Callable[[str, str], None] | None = None,
+        on_goal_changed: (
+            Callable[[str, dict[str, object] | None], None] | None
+        ) = None,
     ) -> None:
         self._settings = settings
         self._request_registry = request_registry or RequestRegistry()
@@ -99,9 +103,15 @@ class ChatService:
         self._steer_kicks: set[str] = set()
         self._data_source = data_source
         self._on_title_updated = on_title_updated
+        self._on_goal_changed = on_goal_changed
         from nova.server.goal_runner import GoalRunner
 
         self._goal_runner = GoalRunner(self)
+        # The approval wait asks this per heartbeat whether a headless turn
+        # is watched. Bound as a getter over the current registry (not the
+        # instance) so tests that swap the registry keep working; the
+        # approval manager is a process singleton, so one injection covers it.
+        approval_module.APPROVAL_WATCHER = self._approval_is_watched
         self.session_service = SessionService(
             settings=settings,
             data_source=data_source,
@@ -166,6 +176,24 @@ class ChatService:
     @property
     def request_registry(self) -> RequestRegistry:
         return self._request_registry
+
+    def _approval_is_watched(self, session_id: str) -> bool:
+        """Whether *session_id*'s headless turn has a client following it.
+
+        Args:
+            session_id: The session owning the approval request.
+
+        Returns:
+            True when the registry holds an ACTIVE headless slot for it.
+        """
+        check = getattr(self._request_registry, "is_watched", None)
+        if check is None:
+            return False
+        try:
+            return bool(check(session_id))
+        except Exception:
+            log.debug("approval watch check failed for %s", session_id)
+            return False
 
     @property
     def steer_inbox(self) -> SteerInbox:

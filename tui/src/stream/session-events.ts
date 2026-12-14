@@ -1,7 +1,9 @@
 /** Session-state SSE: tail server-initiated turns (background-task wakes)
  *  for every open tab, and keep tab titles in sync. */
 import { sessionEventsUrl } from "../api/nova-api.ts";
-import { sliceForSession } from "../stores/chat-store.ts";
+import { getGoal, type Goal } from "../lib/goal.ts";
+import { getChatState, sliceForSession } from "../stores/chat-store.ts";
+import { useGoalStore } from "../stores/goal-store.ts";
 import { tabForSession, useTabStore } from "../stores/tab-store.ts";
 import {
     consumeOwnActive,
@@ -17,6 +19,7 @@ type SessionFrame = {
     title?: unknown;
     state?: unknown;
     active?: unknown;
+    goal?: unknown;
 };
 
 function tail(sessionId: string, parkWhenBusy: boolean): void {
@@ -24,10 +27,15 @@ function tail(sessionId: string, parkWhenBusy: boolean): void {
     if (!tab) {
         return;
     }
-    if (consumeOwnActive(sessionId)) {
+    const own = consumeOwnActive(sessionId);
+    if (own) {
         return;
     }
     if (sliceForSession(sessionId).isStreaming) {
+        // Not our active, yet a stream is still draining: the server already
+        // started the next turn (goal rounds land back to back). Park it
+        // rather than dropping it — the previous version consumed the token
+        // first and silenced exactly this case.
         if (parkWhenBusy) {
             parkTail(sessionId);
         }
@@ -36,7 +44,25 @@ function tail(sessionId: string, parkWhenBusy: boolean): void {
     void resumeChatStream(sessionId);
 }
 
-function handleFrame(frame: SessionFrame): void {
+/** Re-read the open session's goal: goal frames missed while the event stream
+ * was down are never replayed, so the badge would otherwise go stale. */
+function refreshOpenGoal(): void {
+    const sessionId = getChatState().sessionId;
+    if (!sessionId) {
+        return;
+    }
+    void getGoal(sessionId).then(
+        ({ goal }) => useGoalStore.getState().setGoal(sessionId, goal),
+        () => {
+            // A failed refresh keeps the last badge; the next frame or
+            // session switch corrects it.
+        },
+    );
+}
+
+/** Apply one decoded SSE frame; exported for tests. Lenient by design:
+ * a malformed frame is ignored, never thrown. */
+export function handleFrame(frame: SessionFrame): void {
     if (frame.type === "snapshot") {
         // Connect/reconnect snapshot: recover a wake turn that went active
         // while the event stream was down. Already-streaming turns are
@@ -47,6 +73,7 @@ function handleFrame(frame: SessionFrame): void {
                 tail(sessionId, false);
             }
         }
+        refreshOpenGoal();
         return;
     }
     if (frame.type === "title") {
@@ -55,6 +82,21 @@ function handleFrame(frame: SessionFrame): void {
         const title = typeof frame.title === "string" ? frame.title : "";
         if (sessionId && title) {
             useTabStore.getState().setTitle(sessionId, title);
+        }
+        return;
+    }
+    if (frame.type === "goal") {
+        const sessionId =
+            typeof frame.session_id === "string" ? frame.session_id : "";
+        if (!sessionId) {
+            return;
+        }
+        if (frame.goal === null) {
+            useGoalStore.getState().setGoal(sessionId, null);
+            return;
+        }
+        if (typeof frame.goal === "object" && !Array.isArray(frame.goal)) {
+            useGoalStore.getState().setGoal(sessionId, frame.goal as Goal);
         }
         return;
     }

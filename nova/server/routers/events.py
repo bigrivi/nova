@@ -4,9 +4,10 @@ One SSE connection per client: on connect it emits a ``snapshot`` frame with the
 currently-active session ids plus the retained background tasks, then streams
 ``state`` frames (active/idle) as the RequestRegistry reports transitions
 through the SessionEventBus, plus ``title`` frames when a background job
-regenerates a session title and ``task`` frames when a background task is
-created or changes status. A periodic ping keeps the connection alive through
-idle proxies.
+regenerates a session title, ``task`` frames when a background task is
+created or changes status, and ``goal`` frames when a session goal is set,
+advances a round, settles, or is cleared (``goal`` is null then). A periodic
+ping keeps the connection alive through idle proxies.
 """
 
 from __future__ import annotations

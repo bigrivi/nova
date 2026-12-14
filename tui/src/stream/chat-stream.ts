@@ -464,7 +464,12 @@ async function runTurn(options: TurnOptions): Promise<void> {
     // A steer delivery splits the live assistant message; later frames must
     // land in the continuation segment, not the finished one.
     let currentAssistantId = assistantId;
-    if (sessionId) {
+    // A tail attaches to a turn that is already active, so the server emits
+    // no new `state: active` for the attach itself. Arming the own-active
+    // token here would let it outlive the turn and swallow the *next* round's
+    // active while this tail is still draining — back-to-back goal rounds hit
+    // exactly that, and the missed round (with its approval) is never tailed.
+    if (sessionId && !resuming) {
         expectOwnActive.add(sessionId);
     }
 

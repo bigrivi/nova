@@ -57,6 +57,15 @@ class SessionEventBus:
         """
         self._broadcast({"type": "task", "task": task})
 
+    def publish_goal(self, session_id: str, goal: dict[str, object] | None) -> None:
+        """Broadcast a session goal state change.
+
+        A ``goal`` frame means the goal itself changed (set, advanced a
+        round, settled, cleared); a ``state`` frame only means a turn started
+        or finished. Clients render round progress from these frames.
+        """
+        self._broadcast({"type": "goal", "session_id": session_id, "goal": goal})
+
     def _broadcast(self, frame: dict) -> None:
         for queue in self._subscribers:
             try:

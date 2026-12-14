@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from nova.goal.service import MAX_OBJECTIVE, Goal
-from nova.server.deps import get_chat_service
+from nova.server.deps import get_chat_service, get_session_event_bus
 
 log = logging.getLogger(__name__)
 
@@ -101,6 +101,7 @@ async def write_goal(
                 status_code=400, detail="max_rounds must be a positive integer."
             )
         goal = await service.set_objective(session_id, body.objective, body.max_rounds)
+        get_session_event_bus(request).publish_goal(session_id, goal.to_dict())
         task = asyncio.create_task(_kickoff(chat_service, session_id))
         task.add_done_callback(_log_kickoff_failure)
         return _payload(goal)
@@ -111,7 +112,11 @@ async def write_goal(
             raise HTTPException(status_code=409, detail="No active goal to pause.")
         await service.pause(session_id, "Paused by the user")
         _runner(chat_service).disarm(session_id)
-        return _payload(await service.get(session_id))
+        fresh = await service.get(session_id)
+        get_session_event_bus(request).publish_goal(
+            session_id, fresh.to_dict() if fresh is not None else None
+        )
+        return _payload(fresh)
 
     if body.action == "resume":
         current = await service.get(session_id)
@@ -121,13 +126,18 @@ async def write_goal(
         runner = _runner(chat_service)
         task = asyncio.create_task(_resume_quietly(runner, session_id))
         task.add_done_callback(_log_kickoff_failure)
-        return _payload(await service.get(session_id))
+        fresh = await service.get(session_id)
+        get_session_event_bus(request).publish_goal(
+            session_id, fresh.to_dict() if fresh is not None else None
+        )
+        return _payload(fresh)
 
     current = await service.get(session_id)
     if current is None:
         raise HTTPException(status_code=409, detail="No goal is set.")
     await service.clear(session_id)
     _runner(chat_service).disarm(session_id)
+    get_session_event_bus(request).publish_goal(session_id, None)
     return {"goal": None}
 
 
