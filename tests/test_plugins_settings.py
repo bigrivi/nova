@@ -174,6 +174,91 @@ def register(ctx: PluginContext) -> None:
 
 
 @pytest.mark.asyncio
+async def test_project_disabled_plugins_skip(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = _plugin_env
+    _write_plugin(home, "demo")
+    workspace = tmp_path / "workspace"
+    (workspace / ".nova").mkdir(parents=True)
+    (workspace / ".nova" / "plugins.json").write_text(
+        json.dumps({"disabled_plugins": ["demo"]}), encoding="utf-8"
+    )
+    monkeypatch.chdir(workspace)
+    await plugin_manager.ensure_plugins_loaded()
+    assert "demo" not in plugin_manager.get_shared().status()
+
+
+@pytest.mark.asyncio
+async def test_project_empty_overrides_user_disabled(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = _plugin_env
+    _write_plugin(home, "demo")
+    _write_config(home, {"providers": {}, "disabled_plugins": ["demo"]})
+    workspace = tmp_path / "workspace"
+    (workspace / ".nova").mkdir(parents=True)
+    (workspace / ".nova" / "plugins.json").write_text(
+        json.dumps({"disabled_plugins": []}), encoding="utf-8"
+    )
+    monkeypatch.chdir(workspace)
+    await plugin_manager.ensure_plugins_loaded()
+    assert "demo" in plugin_manager.get_shared().status()
+
+
+@pytest.mark.asyncio
+async def test_missing_project_file_falls_back_to_user(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = _plugin_env
+    _write_plugin(home, "demo")
+    _write_config(home, {"providers": {}, "disabled_plugins": ["demo"]})
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(parents=True)
+    monkeypatch.chdir(workspace)
+    await plugin_manager.ensure_plugins_loaded()
+    assert "demo" not in plugin_manager.get_shared().status()
+
+
+@pytest.mark.asyncio
+async def test_broken_project_file_falls_back_to_user(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = _plugin_env
+    _write_plugin(home, "demo")
+    _write_config(home, {"providers": {}, "disabled_plugins": ["demo"]})
+    workspace = tmp_path / "workspace"
+    (workspace / ".nova").mkdir(parents=True)
+    (workspace / ".nova" / "plugins.json").write_text("{broken", encoding="utf-8")
+    monkeypatch.chdir(workspace)
+    await plugin_manager.ensure_plugins_loaded()
+    assert "demo" not in plugin_manager.get_shared().status()
+
+
+@pytest.mark.asyncio
+async def test_marker_follows_project_disabled(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = _plugin_env
+    _write_plugin(home, "demo")
+    workspace = tmp_path / "workspace"
+    (workspace / ".nova").mkdir(parents=True)
+    project_file = workspace / ".nova" / "plugins.json"
+    project_file.write_text(json.dumps({"disabled_plugins": []}), encoding="utf-8")
+    monkeypatch.chdir(workspace)
+    await plugin_manager.ensure_plugins_loaded()
+    plain = plugin_manager.get_plugin_marker()
+    assert "disabled:demo" not in plain
+
+    project_file.write_text(
+        json.dumps({"disabled_plugins": ["demo"]}), encoding="utf-8"
+    )
+    await plugin_manager.reload_plugins()
+    assert "disabled:demo" in plugin_manager.get_plugin_marker()
+    assert "demo" not in plugin_manager.get_shared().status()
+
+
+@pytest.mark.asyncio
 async def test_marker_changes_with_disabled(_plugin_env: Path) -> None:
     home = _plugin_env
     _write_plugin(home, "demo")

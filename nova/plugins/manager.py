@@ -84,18 +84,45 @@ def _plugin_options(
     return options
 
 
-def _disabled_plugins(settings: Settings) -> set[str]:
+def _project_disabled_plugins() -> set[str] | None:
+    """Project-level ``.nova/plugins.json`` override, or None when absent."""
     try:
-        if settings.config_path is None or not settings.config_path.is_file():
-            return set()
-        payload = _load_config_payload(settings.config_path)
-        raw = payload.get("disabled_plugins")
+        path = Path.cwd() / ".nova" / "plugins.json"
+        if not path.is_file():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            return None
+        if "disabled_plugins" not in payload:
+            return None
+        raw = payload["disabled_plugins"]
         if not isinstance(raw, list):
-            return set()
+            return None
         return {item for item in raw if isinstance(item, str) and item}
     except Exception:
+        log.warning("Ignoring invalid .nova/plugins.json while reading disabled_plugins")
+        return None
+
+
+def _disabled_plugins(settings: Settings) -> frozenset[str]:
+    try:
+        if settings.config_path is None or not settings.config_path.is_file():
+            user: set[str] = set()
+        else:
+            payload = _load_config_payload(settings.config_path)
+            raw = payload.get("disabled_plugins")
+            user = (
+                {item for item in raw if isinstance(item, str) and item}
+                if isinstance(raw, list)
+                else set()
+            )
+    except Exception:
         log.warning("Ignoring invalid config.json while reading disabled_plugins")
-        return set()
+        user = set()
+    project = _project_disabled_plugins()
+    if project is not None:
+        return frozenset(project)
+    return frozenset(user)
 
 
 def _major(text: str) -> int | None:

@@ -330,25 +330,41 @@ async def reload_plugins(
     return EXIT_OK
 
 
+def _project_plugins_path() -> Path:
+    """Workspace-level plugin state file for ``--scope project``."""
+    return Path.cwd() / ".nova" / "plugins.json"
+
+
 async def _set_plugin_disabled(
     name: str,
     settings: Settings,
     disabled: bool,
+    scope: str = "user",
     *,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
-    """Add or drop ``name`` in config ``disabled_plugins`` and exit 0/1."""
+    """Add or drop ``name`` in ``disabled_plugins`` and exit 0/1."""
     out = out or sys.stdout
     err = err or sys.stderr
+    if scope not in ("user", "project"):
+        err.write(f"invalid scope {scope!r} (choose user|project)\n")
+        return EXIT_ERROR
     if not (_plugins_root(settings) / name).is_dir():
         err.write(f"no installed plugin {name!r}\n")
         return EXIT_ERROR
-    if settings.config_path is None:
-        err.write("cannot change disabled plugins: config path is unknown\n")
-        return EXIT_ERROR
+    if scope == "user":
+        if settings.config_path is None:
+            err.write("cannot change disabled plugins: config path is unknown\n")
+            return EXIT_ERROR
+        target = settings.config_path
+    else:
+        target = _project_plugins_path()
     try:
-        payload = _load_config_payload(settings.config_path)
+        if scope == "project" and not target.is_file():
+            payload: dict[str, object] = {}
+        else:
+            payload = _load_config_payload(target)
     except (OSError, ValueError) as error:
         err.write(f"cannot change disabled plugins: {error}\n")
         return EXIT_ERROR
@@ -363,18 +379,19 @@ async def _set_plugin_disabled(
         current = [item for item in current if item != name]
     payload["disabled_plugins"] = current
     try:
-        _write_json(settings.config_path, payload)
+        _write_json(target, payload)
     except OSError as error:
         err.write(f"cannot change disabled plugins: {error}\n")
         return EXIT_ERROR
     verb = "Disabled" if disabled else "Enabled"
-    out.write(f"{verb} plugin {name}\n")
+    out.write(f"{verb} plugin {name} ({scope} scope)\n")
     return EXIT_OK
 
 
 async def disable_plugin(
     name: str,
     settings: Settings,
+    scope: str = "user",
     *,
     out: TextIO | None = None,
     err: TextIO | None = None,
@@ -383,12 +400,13 @@ async def disable_plugin(
 
     Idempotent: disabling an already-disabled plugin still succeeds.
     """
-    return await _set_plugin_disabled(name, settings, True, out=out, err=err)
+    return await _set_plugin_disabled(name, settings, True, scope, out=out, err=err)
 
 
 async def enable_plugin(
     name: str,
     settings: Settings,
+    scope: str = "user",
     *,
     out: TextIO | None = None,
     err: TextIO | None = None,
@@ -397,7 +415,7 @@ async def enable_plugin(
 
     Idempotent: enabling a plugin that is not disabled still succeeds.
     """
-    return await _set_plugin_disabled(name, settings, False, out=out, err=err)
+    return await _set_plugin_disabled(name, settings, False, scope, out=out, err=err)
 
 
 def _validate_plugin_dir(path: Path) -> tuple[str, list[tuple[str, str]]]:

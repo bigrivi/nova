@@ -197,7 +197,8 @@ def register(ctx):
 - 钩子按加载顺序组成链：`tool.before` 链中任一 `deny` 即短路；
   `tool.after` 链依次改写 `content`。
 - 配置优先于清单默认：`config.json` 里的 `plugin_settings` 与
-  `disabled_plugins` 优先于插件 manifest。
+  `disabled_plugins` 优先于插件 manifest。启停优先级：`disabled_plugins`
+  （project）> `disabled_plugins`（user）> manifest `enabled`。
 
 ## 生命周期与缓存
 
@@ -207,7 +208,8 @@ seed 结果会记在 sidecar 文件 `$NOVA_HOME/plugins/.seeded/<name>.json`
 需要知道的缓存行为：
 
 - 缓存键（`registry_cache_key`）包含 `plugin_marker`，由 `plugin.toml` 与
-  `plugin.py` 的 mtime 构成，改任一文件都会使 registry 缓存失效。
+  `plugin.py` 的 mtime 加上生效后的 `disabled_plugins` 列表构成，改任一文件
+  或 enable/disable 插件都会使 registry 缓存失效。
 - `reload_plugins` 会清 registry 缓存。
 - 提示词按 session 冻结：装/改插件后需要新开会话才能生效。
 
@@ -226,8 +228,8 @@ nova plugins install <dir|zip|git-url> --force
 nova plugins remove <name>                 # 按 sidecar 回滚 seed 的内容
 nova plugins remove <name> --keep-db
 nova plugins reload                        # 校验插件可加载（运行中的 server 仍需重启）
-nova plugins disable <name>                # 写入 config.json 的 disabled_plugins
-nova plugins enable <name>                 # 从 disabled_plugins 移除
+nova plugins disable <name> [--scope user|project]  # 写入 disabled_plugins（默认 user 级）
+nova plugins enable <name> [--scope user|project]    # 从 disabled_plugins 移除
 nova plugins validate [name|path]          # 校验 manifest、导入、register 与 specs
 nova plugins new <name> [--force]          # 生成脚手架：plugin.toml / plugin.py / skills/<name>/SKILL.md / README.md
 ```
@@ -237,8 +239,15 @@ sidecar 回滚该插件 seed 的 agent 配置行与 `agents/<key>/` 目录，传
 `--keep-db` 则保留。`reload` 只校验插件能否加载，不会热替换运行中的
 server，那边改完要重启 server 才生效。
 
-`config.json` 的 `disabled_plugins`（字符串列表）会跳过对应插件，即使其
-清单里 `enabled = true`。`disable` / `enable` 修改这个列表。`validate`
+`disabled_plugins`（字符串列表）会跳过对应插件，即使其清单里
+`enabled = true`。`disable` / `enable` 修改这个列表，`--scope` 默认为
+`user`：user 级改 `~/.nova/config.json` 的 `"disabled_plugins"`，
+`--scope project` 改当前目录下的 `.nova/plugins.json`
+（`<workspace>/.nova/plugins.json`）的 `"disabled_plugins"`。合并规则：
+project 文件里只要存在 `disabled_plugins` 键（即使是空列表），就覆盖
+user 级列表；否则用 user 级列表——因此 project 可以把 user 级禁用的插件
+重新启用，只要让 project 自己的 `disabled_plugins` 列表里不含它（例如空
+列表）。`validate`
 校验 manifest 字段、`plugin.py` 可导入、`register` 可调用、agent/tool/hook
 specs 合法，输出 PASS/FAIL。`new` 生成最小插件脚手架，`--force` 覆盖已
 有目录。

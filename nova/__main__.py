@@ -210,11 +210,11 @@ def _console_exit_code(args: argparse.Namespace, settings: Settings) -> int:
         elif action == "disable":
             if not args.subject:
                 raise SystemExit("nova plugins disable needs a name")
-            coro = plugins_cli.disable_plugin(args.subject, settings)
+            coro = plugins_cli.disable_plugin(args.subject, settings, args.scope)
         elif action == "enable":
             if not args.subject:
                 raise SystemExit("nova plugins enable needs a name")
-            coro = plugins_cli.enable_plugin(args.subject, settings)
+            coro = plugins_cli.enable_plugin(args.subject, settings, args.scope)
         elif action == "validate":
             coro = plugins_cli.validate_plugins(args.subject, settings)
         elif action == "new":
@@ -428,6 +428,13 @@ def main() -> None:
         dest="plugin_dir",
         default=None,
         help="[plugins new] scaffold into this directory (default: ./<name>)",
+    )
+    parser.add_argument(
+        "--scope",
+        default="user",
+        choices=["user", "project"],
+        help="[plugins disable|enable] where to record it: "
+        "user (~/.nova/config.json, default) or project (./.nova/plugins.json)",
     )
     parser.add_argument(
         "--from",

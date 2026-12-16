@@ -193,6 +193,110 @@ async def test_new_scaffolds_plugin(
 
 
 @pytest.mark.asyncio
+async def test_project_scope_disable_enable(
+    _ext_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    settings = get_settings()
+    _write_plugin(
+        settings.home / "plugins", "demo", 'name = "demo"\nversion = "1.0"\n', GOOD_PY
+    )
+    out = io.StringIO()
+    assert await plugins_cli.disable_plugin("demo", settings, "project", out=out) == 0
+    assert "(project scope)" in out.getvalue()
+    project_file = workspace / ".nova" / "plugins.json"
+    assert json.loads(project_file.read_text(encoding="utf-8"))["disabled_plugins"] == [
+        "demo"
+    ]
+    assert "disabled_plugins" not in _config(_ext_env)
+    out = io.StringIO()
+    assert await plugins_cli.enable_plugin("demo", settings, "project", out=out) == 0
+    assert "(project scope)" in out.getvalue()
+    assert (
+        json.loads(project_file.read_text(encoding="utf-8"))["disabled_plugins"] == []
+    )
+    assert "disabled_plugins" not in _config(_ext_env)
+
+
+@pytest.mark.asyncio
+async def test_project_scope_preserves_other_keys_and_idempotent(
+    _ext_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    (workspace / ".nova").mkdir(parents=True)
+    (workspace / ".nova" / "plugins.json").write_text(
+        json.dumps({"disabled_plugins": [], "other": 1}), encoding="utf-8"
+    )
+    monkeypatch.chdir(workspace)
+    settings = get_settings()
+    _write_plugin(
+        settings.home / "plugins", "demo", 'name = "demo"\nversion = "1.0"\n', GOOD_PY
+    )
+    assert await plugins_cli.disable_plugin("demo", settings, scope="project") == 0
+    assert await plugins_cli.disable_plugin("demo", settings, scope="project") == 0
+    payload = json.loads(
+        (workspace / ".nova" / "plugins.json").read_text(encoding="utf-8")
+    )
+    assert payload["disabled_plugins"] == ["demo"]
+    assert payload["other"] == 1
+    assert (
+        await plugins_cli.disable_plugin(
+            "nope", settings, scope="project", err=io.StringIO()
+        )
+        != 0
+    )
+    assert (
+        await plugins_cli.disable_plugin(
+            "demo", settings, scope="bogus", err=io.StringIO()
+        )
+        != 0
+    )
+
+
+@pytest.mark.asyncio
+async def test_user_scope_default_unchanged(_ext_env: Path) -> None:
+    settings = get_settings()
+    _write_plugin(
+        settings.home / "plugins", "demo", 'name = "demo"\nversion = "1.0"\n', GOOD_PY
+    )
+    out = io.StringIO()
+    assert await plugins_cli.disable_plugin("demo", settings, out=out) == 0
+    assert "(user scope)" in out.getvalue()
+    assert _config(_ext_env)["disabled_plugins"] == ["demo"]
+
+
+def test_main_routes_plugins_scope(
+    _ext_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import nova.__main__ as nova_main
+    from nova.cli import console
+
+    captured: dict[str, object] = {}
+
+    async def fake_disable(
+        name: str, settings: Any, scope: str = "user", **kwargs: Any
+    ) -> int:
+        captured.update(name=name, scope=scope)
+        return console.EXIT_OK
+
+    monkeypatch.setattr(plugins_cli, "disable_plugin", fake_disable)
+    monkeypatch.setattr(
+        nova_main.os, "_exit", lambda code: (_ for _ in ()).throw(SystemExit(code))
+    )
+    monkeypatch.setattr(
+        nova_main.sys,
+        "argv",
+        ["nova", "plugins", "disable", "demo", "--scope", "project"],
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        nova_main.main()
+    assert exit_info.value.code == console.EXIT_OK
+    assert captured == {"name": "demo", "scope": "project"}
+
+
+@pytest.mark.asyncio
 async def test_new_existing_needs_force(
     _ext_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

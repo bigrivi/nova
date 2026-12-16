@@ -206,6 +206,8 @@ This is the current semantics -- Nova fills gaps, it never rewrites built-ins:
   for `tool.after`, each hook rewrites `content` in turn.
 - Config wins over manifest defaults: `plugin_settings` and
   `disabled_plugins` in `config.json` take precedence over the plugin manifest.
+  Precedence for enablement: `disabled_plugins` (project) >
+  `disabled_plugins` (user) > manifest `enabled`.
 
 ## Lifecycle and caching
 
@@ -216,8 +218,9 @@ what the plugin added.
 Caching behavior to know about:
 
 - The cache key (`registry_cache_key`) includes a `plugin_marker` built from
-  the mtime of `plugin.toml` and `plugin.py`, so editing either file
-  invalidates the registry cache.
+  the mtime of `plugin.toml` and `plugin.py` plus the effective
+  `disabled_plugins` list, so editing either file or enabling/disabling a
+  plugin invalidates the registry cache.
 - `reload_plugins` clears the registry cache.
 - The prompt is frozen per session: after installing or changing a plugin,
   open a new session for it to take effect.
@@ -238,8 +241,8 @@ nova plugins install <dir|zip|git-url> --force
 nova plugins remove <name>                 # roll back seeded content via the sidecar
 nova plugins remove <name> --keep-db
 nova plugins reload                        # verify plugins load (a running server still needs a restart)
-nova plugins disable <name>                # add to disabled_plugins in config.json
-nova plugins enable <name>                 # remove from disabled_plugins
+nova plugins disable <name> [--scope user|project]  # add to disabled_plugins (default: user scope)
+nova plugins enable <name> [--scope user|project]    # remove from disabled_plugins
 nova plugins validate [name|path]          # check manifest, import, register, specs
 nova plugins new <name> [--force]          # scaffold plugin.toml / plugin.py / skills/<name>/SKILL.md / README.md
 ```
@@ -250,9 +253,16 @@ plugin seeded, unless `--keep-db` is passed. `reload` checks that plugins
 load; it does not hot-swap a running server, so restart the server to pick
 up changes there.
 
-`disabled_plugins` (a string list in `config.json`) skips the named plugins
-even when their manifest says `enabled = true`. `disable` / `enable`
-edit that list. `validate` checks the manifest fields, that `plugin.py`
+`disabled_plugins` (a string list) skips the named plugins even when their
+manifest says `enabled = true`. `disable` / `enable` edit that list, with
+`--scope` defaulting to `user`: user scope edits `"disabled_plugins"` in
+`~/.nova/config.json`, while `--scope project` edits `"disabled_plugins"` in
+`.nova/plugins.json` under the current directory (`<workspace>/.nova/plugins.json`).
+When the project file contains the `disabled_plugins` key (even an empty
+list), it overrides the user-level list; otherwise the user-level list
+applies -- so a project can re-enable a user-disabled plugin by keeping its
+own `disabled_plugins` list without that plugin (for example an empty list).
+`validate` checks the manifest fields, that `plugin.py`
 imports, that `register` is callable, and that agent/tool/hook specs are
 legal, printing PASS/FAIL. `new` generates a minimal plugin scaffold;
 `--force` overwrites an existing directory.
