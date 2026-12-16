@@ -1,4 +1,4 @@
-"""Goal reminder: inserted once, after the first message, for active goals."""
+"""Goal reminder: always inserted at index 1 for active goals."""
 
 from __future__ import annotations
 
@@ -72,9 +72,10 @@ async def test_reminder_inserted_once_after_first_message(
     assert "ship the release" in messages[1].content
 
 
-async def test_reminder_skipped_when_objective_already_present(
+async def test_reminder_inserted_even_when_objective_in_history(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The first user turn carries the objective, so the old skip hid guidance."""
     repository = InMemoryRepository()
     await GoalService(repository).set_objective("s1", "ship the release")
     messaging = _messaging("s1", repository, monkeypatch)
@@ -83,7 +84,11 @@ async def test_reminder_skipped_when_objective_already_present(
         [_loaded("user", "working on ship the release today")]
     )
 
-    assert len(messages) == 2
+    assert len(messages) == 3
+    assert messages[0].role == "system"
+    assert messages[1].role == "user"
+    assert "ship the release" in messages[1].content
+    assert "<system-update>" in messages[1].content
 
 
 async def test_reminder_skipped_without_active_goal(

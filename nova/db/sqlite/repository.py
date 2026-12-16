@@ -221,7 +221,20 @@ CREATE TABLE IF NOT EXISTS session_goals (
   stalls          INTEGER NOT NULL DEFAULT 0,
   boot            TEXT NOT NULL DEFAULT '',
   last_turn_at    INTEGER NOT NULL DEFAULT 0,
-  updated_at      INTEGER NOT NULL
+  updated_at      INTEGER NOT NULL,
+  token_budget    INTEGER,
+  tokens_used     INTEGER NOT NULL DEFAULT 0,
+  parse_failures  INTEGER NOT NULL DEFAULT 0,
+  transport_failures INTEGER NOT NULL DEFAULT 0,
+  gates TEXT NOT NULL DEFAULT '[]',
+  contract TEXT NOT NULL DEFAULT '{}',
+  waiting_on_pid INTEGER,
+  waiting_on_session TEXT NOT NULL DEFAULT '',
+  waiting_until INTEGER NOT NULL DEFAULT 0,
+  waiting_reason TEXT NOT NULL DEFAULT '',
+  waiting_since INTEGER NOT NULL DEFAULT 0,
+  blocker_checks INTEGER NOT NULL DEFAULT 0,
+  next_blocker_check_at INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -387,6 +400,21 @@ class SqliteRepository(
             "scheduler_leases": {
                 "owner": "TEXT NOT NULL",
                 "expires_at": "INTEGER NOT NULL",
+            },
+            "session_goals": {
+                "token_budget": "INTEGER",
+                "tokens_used": "INTEGER NOT NULL DEFAULT 0",
+                "parse_failures": "INTEGER NOT NULL DEFAULT 0",
+                "transport_failures": "INTEGER NOT NULL DEFAULT 0",
+                "gates": "TEXT NOT NULL DEFAULT '[]'",
+                "contract": "TEXT NOT NULL DEFAULT '{}'",
+                "waiting_on_pid": "INTEGER",
+                "waiting_on_session": "TEXT NOT NULL DEFAULT ''",
+                "waiting_until": "INTEGER NOT NULL DEFAULT 0",
+                "waiting_reason": "TEXT NOT NULL DEFAULT ''",
+                "waiting_since": "INTEGER NOT NULL DEFAULT 0",
+                "blocker_checks": "INTEGER NOT NULL DEFAULT 0",
+                "next_blocker_check_at": "INTEGER NOT NULL DEFAULT 0",
             },
         }
         for table, columns_map in required_columns.items():

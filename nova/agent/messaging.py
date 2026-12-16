@@ -161,7 +161,9 @@ class AgentMessaging:
 
         The prompt cache pins the leading system message, so the reminder
         goes at index 1 instead of the tail, where it would move the cache
-        point every round. A lookup failure only warns; the turn runs on.
+        point every round. The reminder is rebuilt every turn (never stored),
+        so a goal whose text matches the user message still gets its
+        reviewer guidance. A lookup failure only warns; the turn runs on.
         """
         try:
             session = self.ctx.session.get_current_session()
@@ -181,14 +183,12 @@ class AgentMessaging:
             return
         if goal is None or goal.status != "active":
             return
-        marker = goal.objective.strip()
-        if marker:
-            for message in messages:
-                if marker in str(getattr(message, "content", "") or ""):
-                    return
         from nova.goal.prompts import build_reminder_text
 
         messages.insert(
             min(1, len(messages)),
-            LLMMessage(role="user", content=build_reminder_text(goal.objective)),
+            LLMMessage(
+                role="user",
+                content=build_reminder_text(goal.objective, goal.contract),
+            ),
         )

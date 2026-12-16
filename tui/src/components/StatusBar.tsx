@@ -234,7 +234,13 @@ export function StatusBar() {
                                     content={
                                         goal.status === "active"
                                             ? `goal ${goal.rounds}/${goal.max_rounds}`
-                                            : "goal paused"
+                                            : goal.status === "paused"
+                                              ? "goal paused"
+                                              : goal.status === "blocked"
+                                                ? "goal blocked"
+                                                : goal.status === "usage_limited"
+                                                  ? "goal usage limited"
+                                                  : "goal budget"
                                     }
                                     wrapMode="none"
                                     flexShrink={0}

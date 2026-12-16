@@ -6,14 +6,18 @@
     verbatim instead of collapsing into "failed".
 */
 import { jsonInit, request } from "../api/client.ts";
-import { streamChat } from "../api/nova-api.ts";
-import { useChatStore } from "../stores/chat-store.ts";
+import { isTabStreaming, useChatStore } from "../stores/chat-store.ts";
 import { useGoalStore } from "../stores/goal-store.ts";
-import { usePermissionStore } from "../stores/permission-store.ts";
 import { useTabStore } from "../stores/tab-store.ts";
-import { WORKSPACE_DIR } from "../workspace.ts";
+import { submitGoalTurn } from "../stream/chat-stream.ts";
 
-export type GoalStatus = "active" | "paused" | "complete";
+export type GoalStatus =
+    | "active"
+    | "paused"
+    | "complete"
+    | "blocked"
+    | "usage_limited"
+    | "budget_limited";
 
 export type Goal = {
     id: string;
@@ -24,6 +28,32 @@ export type Goal = {
     max_rounds: number;
     stalls: number;
     updated_at: number;
+    token_budget: number | null;
+    tokens_used: number;
+    parse_failures: number;
+    transport_failures: number;
+    waiting_on_pid?: number | null;
+    waiting_on_session?: string;
+    waiting_until?: number;
+    waiting_reason?: string;
+    waiting_since?: number;
+    blocker_checks?: number;
+    next_blocker_check_at?: number;
+    contract?: {
+        outcome: string;
+        verification: string;
+        constraints: string;
+        boundaries: string;
+        stop_when: string;
+    };
+    gates?: {
+        command: string;
+        timeout_seconds: number;
+        max_retries: number;
+        attempts: number;
+        last_exit_code: number | null;
+        last_output_tail: string;
+    }[];
 };
 
 export type GoalResponse = {
@@ -55,15 +85,6 @@ async function postGoalAction(
     );
 }
 
-/** Set (or replace) the session's goal. */
-export async function setGoal(
-    sessionId: string,
-    objective: string,
-    maxRounds?: number | null,
-): Promise<GoalResponse> {
-    return postGoalAction(sessionId, "set", objective, maxRounds ?? null);
-}
-
 /** Pause an active goal; throws the backend's 409 when there is none. */
 export async function pauseGoal(sessionId: string): Promise<GoalResponse> {
     return postGoalAction(sessionId, "pause", null, null);
@@ -85,40 +106,10 @@ export function formatGoal(goal: Goal): string {
     return goal.reason ? `${head} — ${goal.reason}` : head;
 }
 
-/** Create a session for a draft tab the way a first turn does.
- *
- *  A normal turn POSTs to /api/chat/stream with no session id and learns the
- *  new id from the first `data-nova-session` frame; the goal command reuses
- *  that exchange (the objective travels as the opening message) instead of
- *  inventing its own creation endpoint. Throws when the backend refuses or
- *  never names a session, so the caller adopts nothing.
- */
-async function createDraftSession(objective: string): Promise<string> {
-    const { provider, model, agentKey, reasoningEffort } =
-        useChatStore.getState();
-    let sessionId: string | null = null;
-    await streamChat({
-        message: objective,
-        workspaceDir: WORKSPACE_DIR,
-        provider: provider || undefined,
-        model: model || undefined,
-        agentKey,
-        reasoningEffort: reasoningEffort || undefined,
-        permissionMode: usePermissionStore.getState().mode,
-        onEvent: (event) => {
-            if (sessionId || event.type !== "data-nova-session") return;
-            const id = event.data?.sessionId;
-            if (typeof id === "string" && id) sessionId = id;
-        },
-    });
-    if (!sessionId) throw new Error("The server did not return a session.");
-    return sessionId;
-}
-
 /** Run `/goal ...` against the open session; throws when the backend refuses. */
 export async function goalOpenSession(rawArgs: string | undefined): Promise<string> {
     const args = (rawArgs ?? "").trim();
-    let sessionId: string | null = useChatStore.getState().sessionId;
+    const sessionId: string | null = useChatStore.getState().sessionId;
 
     if (!sessionId) {
         if (!args) return "No goal yet: set one first with /goal <objective>";
@@ -129,13 +120,9 @@ export async function goalOpenSession(rawArgs: string | undefined): Promise<stri
             return "Nothing to resume: set a goal first with /goal <objective>";
         if (lowered === "clear")
             return "Nothing to clear: set a goal first with /goal <objective>";
-        // A `set` on a draft tab first creates the session (same exchange as
-        // a first turn), then adopts it exactly like the stream's setSessionId
-        // effect: chat slice first, tab store second.
-        sessionId = await createDraftSession(args);
-        const tabId = useTabStore.getState().activeId;
-        useChatStore.getState().setSessionId(sessionId, tabId);
-        if (tabId) useTabStore.getState().adopt(tabId, sessionId);
+        // A `set` is an ordinary turn tagged as a goal; the session id arrives
+        // on the first stream frame exactly like a first message does.
+        return submitGoal(args);
     }
 
     if (!args) {
@@ -155,7 +142,16 @@ export async function goalOpenSession(rawArgs: string | undefined): Promise<stri
         return goal ? formatGoal(goal) : `Goal ${verb === "pause" ? "paused" : "active"}`;
     }
 
-    const { goal } = await setGoal(sessionId, args);
-    useGoalStore.getState().setGoal(sessionId, goal);
-    return goal ? formatGoal(goal) : "Goal active";
+    return submitGoal(args);
+}
+
+/** Fire a goal turn without waiting: the toast must show while it streams. */
+function submitGoal(objective: string): string {
+    const tabId = useTabStore.getState().activeId;
+    if (isTabStreaming(tabId)) {
+        return "Still working: wait for this turn to finish, then /goal again";
+    }
+    // runTurn catches its own errors into the stream state, so no toast here.
+    void submitGoalTurn(objective);
+    return "Goal submitted";
 }

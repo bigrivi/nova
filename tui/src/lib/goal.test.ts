@@ -6,12 +6,13 @@ import {
     goalOpenSession,
     pauseGoal,
     resumeGoal,
-    setGoal,
     type Goal,
 } from "./goal.ts";
 import { useChatStore } from "../stores/chat-store.ts";
 import { useGoalStore } from "../stores/goal-store.ts";
 import { useTabStore } from "../stores/tab-store.ts";
+import { setStreamTransportForTest } from "../stream/chat-stream.ts";
+import type { StreamChatOptions } from "../api/nova-api.ts";
 
 type Call = { url: string; init?: RequestInit };
 
@@ -31,16 +32,6 @@ function mockFetch(handler: (call: Call) => Response): void {
         calls.push(call);
         return Promise.resolve(handler(call));
     }) as typeof fetch;
-}
-
-function sseResponse(frames: unknown[]): Response {
-    const body = frames
-        .map((frame) => `data: ${JSON.stringify(frame)}\n\n`)
-        .join("");
-    return new Response(body, {
-        status: 200,
-        headers: { "Content-Type": "text/event-stream" },
-    });
 }
 
 /** Calls that hit the session-creation or goal endpoints. Mounted components
@@ -73,6 +64,14 @@ function flush(): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, 10));
 }
 
+async function waitFor(ready: () => boolean, label: string): Promise<void> {
+    const deadline = Date.now() + 2000;
+    while (!ready()) {
+        if (Date.now() > deadline) throw new Error(`timed out: ${label}`);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+}
+
 function goalFixture(overrides: Partial<Goal> = {}): Goal {
     return {
         id: "g-7f3",
@@ -83,6 +82,10 @@ function goalFixture(overrides: Partial<Goal> = {}): Goal {
         max_rounds: 50,
         stalls: 0,
         updated_at: 1720000000000,
+        token_budget: null,
+        tokens_used: 0,
+        parse_failures: 0,
+        transport_failures: 0,
         ...overrides,
     };
 }
@@ -95,6 +98,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    setStreamTransportForTest(null);
     globalThis.fetch = originalFetch;
     calls = [];
     useTabStore.getState().reset();
@@ -110,21 +114,6 @@ describe("goal API", () => {
         expect(await getGoal("s1")).toEqual({ goal });
         expect(calls[0]?.url).toEndWith("/api/sessions/s1/goal");
         expect(calls[0]?.init?.method ?? "GET").toBe("GET");
-    });
-
-    test("setGoal posts the set action with objective and max rounds", async () => {
-        const goal = goalFixture();
-        mockFetch(() => jsonResponse({ goal }));
-
-        await setGoal("s1", "Ship it", 20);
-
-        expect(calls[0]?.url).toEndWith("/api/sessions/s1/goal");
-        expect(calls[0]?.init?.method).toBe("POST");
-        expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
-            action: "set",
-            objective: "Ship it",
-            max_rounds: 20,
-        });
     });
 
     test("pause, resume and clear post their own actions", async () => {
@@ -206,69 +195,64 @@ describe("goalOpenSession on a draft tab", () => {
         expect(relevantCalls()).toHaveLength(0);
     });
 
-    test("an objective creates a session, adopts it, then sets the goal", async () => {
-        const goal = goalFixture({ rounds: 0 });
-        mockFetch((call) => {
-            if (call.url.endsWith("/api/chat/stream")) {
-                return sseResponse([
-                    {
-                        type: "data-nova-session",
-                        data: { sessionId: "s-new" },
-                    },
-                ]);
-            }
-            if (call.url.endsWith("/api/sessions/s-new/goal")) {
-                return jsonResponse({ goal });
-            }
-            // Stray reads from components other test files left mounted.
-            return jsonResponse({});
+    test("an objective submits a goal-tagged chat turn", async () => {
+        // Stub the transport, not fetch: earlier test files stub the
+        // nova-api module process-wide, so a real streamChat may never
+        // reach fetch in the full suite. runTurn still needs its ancillary
+        // fetches answered (resolveProject, session stats).
+        mockFetch(() => jsonResponse({}, 500));
+        const turns: StreamChatOptions[] = [];
+        setStreamTransportForTest(async (options) => {
+            turns.push(options);
+            options.onEvent({
+                type: "data-nova-session",
+                data: { sessionId: "s-new" },
+            });
         });
         const tabId = openDraftTab();
 
         expect(await goalOpenSession("Migrate to the new API")).toBe(
-            "Goal active · 0/50",
+            "Goal submitted",
         );
 
-        expect(postedBodies("/api/chat/stream")).toHaveLength(1);
-        const creation = postedBodies("/api/chat/stream")[0] as Record<
-            string,
-            unknown
-        >;
-        expect(creation["message"]).toBe("Migrate to the new API");
-        expect(postedBodies("/api/sessions/s-new/goal")).toEqual([
-            {
-                action: "set",
-                objective: "Migrate to the new API",
-                max_rounds: null,
-            },
-        ]);
+        await waitFor(() => turns.length === 1, "goal turn posted");
+        expect(turns[0]?.message).toBe("Migrate to the new API");
+        expect(turns[0]?.metadata).toEqual({ goal: true });
+        // The old set endpoint is never touched.
+        expect(postedBodies("/goal")).toHaveLength(0);
+
+        await waitFor(
+            () => useChatStore.getState().sessionId === "s-new",
+            "goal session adopted",
+        );
+        // The session arrives on the first stream frame, like a first turn.
         expect(useChatStore.getState().sessionId).toBe("s-new");
         expect(
             useTabStore.getState().tabs.find((tab) => tab.id === tabId)
                 ?.sessionId,
         ).toBe("s-new");
-        expect(useGoalStore.getState().byId["s-new"]).toEqual(goal);
         await flush();
     });
 
-    test("a failed session creation throws without touching goal state", async () => {
-        mockFetch((call) => {
-            if (call.url.endsWith("/api/chat/stream")) {
-                return jsonResponse({ detail: "backend down" }, 500);
-            }
-            // Stray reads from components other test files left mounted.
-            return jsonResponse({});
+    test("a failed goal turn lands in the stream state, not as a throw", async () => {
+        mockFetch(() => jsonResponse({}, 500));
+        const turns: StreamChatOptions[] = [];
+        setStreamTransportForTest(async (options) => {
+            turns.push(options);
+            throw new Error("backend down");
         });
         const tabId = openDraftTab();
 
-        await expect(goalOpenSession("Migrate to the new API")).rejects.toThrow(
-            "backend down",
+        expect(await goalOpenSession("Migrate to the new API")).toBe(
+            "Goal submitted",
         );
 
-        expect(
-            postedBodies("/api/sessions/s-new/goal"),
-        ).toHaveLength(0);
-        expect(relevantCalls()).toHaveLength(1);
+        await waitFor(() => turns.length === 1, "goal turn posted");
+        await waitFor(
+            () => !useChatStore.getState().isStreaming,
+            "goal turn settled",
+        );
+        expect(postedBodies("/goal")).toHaveLength(0);
         expect(useGoalStore.getState().byId).toEqual({});
         expect(useChatStore.getState().sessionId).toBeNull();
         expect(
@@ -277,9 +261,28 @@ describe("goalOpenSession on a draft tab", () => {
         ).toBeNull();
         await flush();
     });
+
+    test("a goal while streaming waits instead of starting a second turn", async () => {
+        mockFetch(() => jsonResponse({}));
+        openDraftTab();
+        useChatStore.setState({ isStreaming: true });
+
+        expect(await goalOpenSession("Migrate to the new API")).toBe(
+            "Still working: wait for this turn to finish, then /goal again",
+        );
+        expect(postedBodies("/api/chat/stream")).toHaveLength(0);
+        expect(relevantCalls()).toHaveLength(0);
+    });
 });
 
 describe("goalOpenSession with an open session", () => {
+    function openSessionTab(sessionId: string): string {
+        const tab = useTabStore.getState().create({ sessionId });
+        useChatStore.getState().activate(tab.id, null);
+        useTabStore.getState().select(tab.id);
+        return tab.id;
+    }
+
     test("no args without a goal shows usage", async () => {
         mockFetch(() => jsonResponse({ goal: null }));
         useChatStore.setState({ sessionId: "s1" });
@@ -300,19 +303,41 @@ describe("goalOpenSession with an open session", () => {
         expect(useGoalStore.getState().byId["s1"]).toEqual(goal);
     });
 
-    test("an objective sets the goal and refreshes the badge", async () => {
-        const goal = goalFixture({ rounds: 0 });
-        mockFetch(() => jsonResponse({ goal }));
-        useChatStore.setState({ sessionId: "s1" });
+    test("an objective submits a goal-tagged turn on the open session", async () => {
+        mockFetch(() => jsonResponse({}, 500));
+        const turns: StreamChatOptions[] = [];
+        setStreamTransportForTest(async (options) => {
+            turns.push(options);
+        });
+        openSessionTab("s1");
 
         expect(await goalOpenSession("Migrate to the new API")).toBe(
-            "Goal active · 0/50",
+            "Goal submitted",
         );
-        expect(JSON.parse(String(calls[0]?.init?.body))).toMatchObject({
-            action: "set",
-            objective: "Migrate to the new API",
-        });
-        expect(useGoalStore.getState().byId["s1"]).toEqual(goal);
+
+        await waitFor(() => turns.length === 1, "goal turn posted");
+        expect(turns[0]?.message).toBe("Migrate to the new API");
+        expect(turns[0]?.sessionId).toBe("s1");
+        expect(turns[0]?.metadata).toEqual({ goal: true });
+        expect(postedBodies("/goal")).toHaveLength(0);
+
+        await waitFor(
+            () => !useChatStore.getState().isStreaming,
+            "goal turn settled",
+        );
+        await flush();
+    });
+
+    test("a goal while streaming waits instead of starting a second turn", async () => {
+        mockFetch(() => jsonResponse({}));
+        openSessionTab("s1");
+        useChatStore.setState({ isStreaming: true });
+
+        expect(await goalOpenSession("Migrate to the new API")).toBe(
+            "Still working: wait for this turn to finish, then /goal again",
+        );
+        expect(postedBodies("/api/chat/stream")).toHaveLength(0);
+        expect(postedBodies("/goal")).toHaveLength(0);
     });
 
     test("clear reports back and empties the badge", async () => {

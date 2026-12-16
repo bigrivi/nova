@@ -25,6 +25,19 @@ _GOAL_KEYS = {
     "max_rounds",
     "stalls",
     "updated_at",
+    "token_budget",
+    "tokens_used",
+    "parse_failures",
+    "transport_failures",
+    "gates",
+    "contract",
+    "waiting_on_pid",
+    "waiting_on_session",
+    "waiting_until",
+    "waiting_reason",
+    "waiting_since",
+    "blocker_checks",
+    "next_blocker_check_at",
 }
 
 
@@ -188,7 +201,6 @@ def goal_client(
     publish_goal = Mock()
     chat_service = SimpleNamespace(
         goal_runner=SimpleNamespace(
-            start_kickoff=AsyncMock(return_value=True),
             start_resume=AsyncMock(return_value=True),
             disarm=Mock(),
             arm=Mock(),

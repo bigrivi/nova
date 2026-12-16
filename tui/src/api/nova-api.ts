@@ -42,6 +42,8 @@ export type StreamChatOptions = {
     reasoningEffort?: string | null;
     /** Per-turn override of the permissions mode; unset uses the config file. */
     permissionMode?: string | null;
+    /** Extra turn tags the server reads (e.g. `{ goal: true }`). */
+    metadata?: Record<string, unknown> | null;
     attachments?: NovaAttachmentData[];
     /** Replay buffered frames after this sequence, then live-tail the turn. */
     resumeFromSequence?: number | null;
@@ -410,6 +412,7 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
             agent_key: options.agentKey || undefined,
             reasoning_effort: options.reasoningEffort || undefined,
             permission_mode: options.permissionMode || undefined,
+            metadata: options.metadata || undefined,
             attachments: options.attachments || [],
             resume_from_seq: options.resumeFromSequence ?? undefined,
         }),

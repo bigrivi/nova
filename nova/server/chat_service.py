@@ -83,6 +83,7 @@ def _injected_message_variant(request: ChatRequest) -> str | None:
         return "steer"
     return "subagent" if request.metadata.get("from_subagent") else None
 
+
 class ChatService:
     def __init__(
         self,
@@ -337,6 +338,8 @@ class ChatService:
             if kind == "text-delta":
                 streamed.append(str(part.get("delta") or ""))
                 continue
+            if status is not None:
+                continue
             if kind == "finish":
                 status = "completed"
             elif kind == "abort":
@@ -349,8 +352,11 @@ class ChatService:
                 data = part.get("data")
                 if isinstance(data, dict):
                     message = str(data.get("message") or "")
-            if status is not None:
-                break
+            # No early break on the terminal part: closing the generator here
+            # would throw GeneratorExit into _chat_stream_turn before its
+            # post-loop bookkeeping (mark_done, goal judge kickoff) runs.
+            # The stream ends right after the terminal frame, so draining the
+            # remaining parts costs nothing.
         if status is None:
             raise RuntimeError("Chat finished without a terminal event.")
         return ChatResponse(
@@ -398,6 +404,47 @@ class ChatService:
         finally:
             UNATTENDED.set(previous)
 
+    async def _apply_goal_request(self, session_id: str, objective: str) -> None:
+        """Store a ``/goal`` chat message as the session's active goal.
+
+        Runs synchronously inside the turn so it lands before ``on_turn_end``.
+        An invalid objective only warns; the user turn still runs.
+
+        Args:
+            session_id: Session the goal belongs to.
+            objective: The raw user message carrying the goal.
+        """
+        try:
+            data_source = await self._get_data_source()
+            from nova.goal.contract import parse_contract_lines
+            from nova.goal.service import GoalService
+
+            cap = self._settings.goals.max_token_budget
+            headline, contract = parse_contract_lines(objective)
+            goal = await GoalService(data_source).set_objective(
+                session_id,
+                headline,
+                token_budget=cap if cap > 0 else None,
+                contract=contract,
+            )
+        except ValueError:
+            log.warning("goal chat objective rejected for %s", session_id)
+            return
+        except Exception:
+            log.warning("goal chat store failed for %s", session_id, exc_info=True)
+            return
+        try:
+            self._goal_runner.arm(session_id)
+        except Exception:
+            log.warning("goal chat arm failed for %s", session_id, exc_info=True)
+        callback = self._on_goal_changed
+        if callback is None:
+            return
+        try:
+            callback(session_id, goal.to_dict())
+        except Exception:
+            log.warning("goal chat push failed for %s", session_id, exc_info=True)
+
     async def _chat_stream_turn(
         self,
         request: ChatRequest,
@@ -415,6 +462,8 @@ class ChatService:
         )
         resolved_session_id = request.session_id
         fallback_sequence = 0
+        goal_requested = bool(request.metadata.get("goal"))
+        goal_applied = False
         # A new user turn answers (or abandons) the previous question batch.
         if resolved_session_id:
             get_pending_prompt_registry().clear_ask(resolved_session_id)
@@ -425,6 +474,9 @@ class ChatService:
         if resolved_session_id:
             self._stream_buffer.begin_turn(resolved_session_id)
             turn_armed = True
+        if goal_requested and resolved_session_id and not goal_applied:
+            await self._apply_goal_request(resolved_session_id, request.message)
+            goal_applied = True
         try:
             # One-arg stubs replace this in tests; only forward kwargs on the
             # sub-agent path so the default path keeps the old call shape.
@@ -445,6 +497,14 @@ class ChatService:
                     if resolved_session_id and not turn_armed:
                         self._stream_buffer.begin_turn(resolved_session_id)
                         turn_armed = True
+                if (
+                    goal_requested
+                    and not goal_applied
+                    and resolved_session_id
+                    and event == AgentEvent.SESSION
+                ):
+                    await self._apply_goal_request(resolved_session_id, request.message)
+                    goal_applied = True
                 for chunk in adapter.feed(event, data):
                     if resolved_session_id:
                         questions = _pending_questions(chunk)

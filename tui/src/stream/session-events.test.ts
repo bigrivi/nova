@@ -17,6 +17,10 @@ function goalFixture(overrides: Partial<Goal> = {}): Goal {
         max_rounds: 50,
         stalls: 0,
         updated_at: 1720000000000,
+        token_budget: null,
+        tokens_used: 0,
+        parse_failures: 0,
+        transport_failures: 0,
         ...overrides,
     };
 }

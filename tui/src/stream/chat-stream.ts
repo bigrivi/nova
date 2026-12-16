@@ -59,6 +59,8 @@ export type ChatRunOptions = {
     attachments?: NovaAttachmentData[];
     /** Target tab; defaults to the active tab. */
     tabId?: string;
+    /** Tag the turn as a goal submission instead of a plain message. */
+    goal?: boolean;
 };
 
 /** The TUI keeps one working directory for its lifetime, so resolve it once. */
@@ -331,6 +333,17 @@ export async function runChatStream(options: ChatRunOptions): Promise<void> {
     });
 }
 
+/** Submit an objective as a goal-tagged turn.
+ *
+ *  lib/goal calls this instead of runChatStream by name: component tests stub
+ *  the runChatStream export process wide via mock.module, so this goes
+ *  straight to runTurn (which no stub can name) with the same arguments
+ *  runChatStream would have passed.
+ */
+export function submitGoalTurn(message: string): Promise<void> {
+    return runTurn({ message, tabId: ensureActiveTab(), goal: true });
+}
+
 /** Queue a message behind the running turn; it sends when the turn ends. */
 export function enqueueChatStream(options: ChatRunOptions): string {
     const tabId = options.tabId ?? ensureActiveTab();
@@ -399,6 +412,8 @@ type TurnOptions = {
     tabId: string;
     message: string;
     displayText?: string;
+    /** Tag the turn as a goal submission instead of a plain message. */
+    goal?: boolean;
     /** Set when tailing an existing turn instead of starting a new one. */
     resumeSessionId?: string;
     /** Sequence cursor; null/undefined starts a fresh turn. */
@@ -690,6 +705,7 @@ async function runTurn(options: TurnOptions): Promise<void> {
                 agentKey: slice.agentKey,
                 reasoningEffort: slice.reasoningEffort,
                 permissionMode: usePermissionStore.getState().mode,
+                metadata: options.goal ? { goal: true } : undefined,
                 resumeFromSequence: options.resumeFromSequence ?? null,
                 signal: controller.signal,
                 onSequence,

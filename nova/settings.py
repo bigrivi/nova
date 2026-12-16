@@ -162,6 +162,22 @@ class ApprovalReviewSettings:
 
 
 @dataclass(frozen=True)
+class GoalSettings:
+    """Goal loop tuning, overridable via config.json ``goals`` block.
+
+    The judge only has to return one verdict, and spending the agent's own
+    model budget on that is the wrong end of the trade: point the reviewer at
+    something smaller the same way ``approval_review`` does. An empty
+    ``judge_provider``/``judge_model`` falls back to the session's own route,
+    and a ``max_token_budget`` of 0 leaves the budget unlimited.
+    """
+
+    judge_provider: str = ""
+    judge_model: str = ""
+    max_token_budget: int = 0
+
+
+@dataclass(frozen=True)
 class CodeModeSettings:
     """Code Mode execution, overridable via config.json ``code_mode`` block.
 
@@ -701,6 +717,36 @@ def _parse_approval_review_config(raw: object) -> ApprovalReviewSettings:
     )
 
 
+def _parse_goals_config(raw: object) -> GoalSettings:
+    if raw is None:
+        return GoalSettings()
+    if not isinstance(raw, dict):
+        raise ValueError("Invalid Nova config: 'goals' must be an object")
+    judge_provider = raw.get("judge_provider", "")
+    judge_model = raw.get("judge_model", "")
+    if not isinstance(judge_provider, str):
+        raise ValueError(
+            "Invalid Nova config: 'goals.judge_provider' must be a string"
+        )
+    if not isinstance(judge_model, str):
+        raise ValueError("Invalid Nova config: 'goals.judge_model' must be a string")
+    max_token_budget = raw.get("max_token_budget", 0)
+    if (
+        isinstance(max_token_budget, bool)
+        or not isinstance(max_token_budget, int)
+        or max_token_budget < 0
+    ):
+        raise ValueError(
+            "Invalid Nova config: 'goals.max_token_budget' must be a "
+            "non-negative integer"
+        )
+    return GoalSettings(
+        judge_provider=judge_provider.strip(),
+        judge_model=judge_model.strip(),
+        max_token_budget=max_token_budget,
+    )
+
+
 def _parse_code_mode_config(raw: object) -> CodeModeSettings:
     if raw is None:
         return CodeModeSettings()
@@ -1011,6 +1057,9 @@ class Settings:
         default_factory=ApprovalReviewSettings
     )
 
+    # Goal loop tuning: judge model override and token budget ceiling.
+    goals: GoalSettings = field(default_factory=GoalSettings)
+
     # Closed learning loop. Off unless configured.
     learning: LearningSettings = field(default_factory=LearningSettings)
 
@@ -1076,6 +1125,7 @@ class Settings:
         approval_review = _parse_approval_review_config(
             config_payload.get("approval_review")
         )
+        goals = _parse_goals_config(config_payload.get("goals"))
         code_mode = _parse_code_mode_config(config_payload.get("code_mode"))
         learning = _parse_learning_config(config_payload.get("learning"))
         terminal = _parse_terminal_config(config_payload.get("terminal"))
@@ -1124,6 +1174,7 @@ class Settings:
             tts=tts,
             web_search=web_search,
             approval_review=approval_review,
+            goals=goals,
             code_mode=code_mode,
             learning=learning,
             terminal=terminal,

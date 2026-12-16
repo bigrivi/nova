@@ -885,3 +885,58 @@ def test_the_config_write_is_atomic(tmp_path) -> None:
 
     assert json.loads(path.read_text(encoding="utf-8")) == {"providers": {}}
     assert list(tmp_path.iterdir()) == [path], "the temporary file must be gone"
+
+
+def test_goals_defaults_to_unlimited_and_session_route(monkeypatch, tmp_path):
+    from nova.settings import GoalSettings, _parse_goals_config
+
+    assert _parse_goals_config(None) == GoalSettings()
+
+    home = tmp_path / "nova-goals-default"
+    _write_config(home, {"providers": {}})
+    monkeypatch.setenv("NOVA_HOME", str(home))
+    settings = Settings.load_config()
+
+    assert settings.goals.judge_provider == ""
+    assert settings.goals.judge_model == ""
+    assert settings.goals.max_token_budget == 0
+
+
+def test_goals_parses_judge_override_and_ceiling(monkeypatch, tmp_path):
+    home = tmp_path / "nova-goals-set"
+    _write_config(
+        home,
+        {
+            "providers": {},
+            "goals": {
+                "judge_provider": "cheap",
+                "judge_model": "tiny",
+                "max_token_budget": 500,
+            },
+        },
+    )
+    monkeypatch.setenv("NOVA_HOME", str(home))
+    settings = Settings.load_config()
+
+    assert settings.goals.judge_provider == "cheap"
+    assert settings.goals.judge_model == "tiny"
+    assert settings.goals.max_token_budget == 500
+
+
+@pytest.mark.parametrize(
+    "payload",
+    ["goals", [], 5, {"judge_provider": 5}, {"judge_model": ["x"]}],
+)
+def test_goals_rejects_malformed_blocks(payload):
+    from nova.settings import _parse_goals_config
+
+    with pytest.raises(ValueError, match="goals"):
+        _parse_goals_config(payload)
+
+
+@pytest.mark.parametrize("budget", [-1, True, False, "500", 1.5])
+def test_goals_rejects_bad_budgets(budget):
+    from nova.settings import _parse_goals_config
+
+    with pytest.raises(ValueError, match="max_token_budget"):
+        _parse_goals_config({"max_token_budget": budget})
