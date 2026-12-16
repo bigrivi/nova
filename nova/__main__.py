@@ -207,9 +207,26 @@ def _console_exit_code(args: argparse.Namespace, settings: Settings) -> int:
             coro = plugins_cli.remove_plugin(args.subject, settings, args.keep_db)
         elif action == "reload":
             coro = plugins_cli.reload_plugins(settings, args.json_output)
+        elif action == "disable":
+            if not args.subject:
+                raise SystemExit("nova plugins disable needs a name")
+            coro = plugins_cli.disable_plugin(args.subject, settings)
+        elif action == "enable":
+            if not args.subject:
+                raise SystemExit("nova plugins enable needs a name")
+            coro = plugins_cli.enable_plugin(args.subject, settings)
+        elif action == "validate":
+            coro = plugins_cli.validate_plugins(args.subject, settings)
+        elif action == "new":
+            if not args.subject:
+                raise SystemExit("nova plugins new needs a name")
+            coro = plugins_cli.new_plugin(
+                args.subject, settings, args.plugin_dir, args.force
+            )
         else:
             raise SystemExit(
-                f"nova plugins: unknown action {action!r} (list|install|remove|reload)"
+                "nova plugins: unknown action "
+                f"{action!r} (list|install|remove|reload|disable|enable|validate|new)"
             )
     elif args.mode == "profiles":
         from nova.cli import profiles as profiles_cli
@@ -318,19 +335,19 @@ def main() -> None:
             "gateway",
         ],
         default=_default_mode(),
-        help="Run mode: tui (terminal client; the default when there is a terminal, otherwise serve), serve (HTTP backend), web (backend + browser UI), desktop (GUI window), run (one non-interactive turn), sessions (list sessions), delete (delete a session), plugins (manage plugins: list|install|remove|reload), profiles (switch orchestration profiles: list|use), websearch-stats (summarise web_search backend usage), gateway (messaging gateway for Telegram/Feishu/QQ)",
+        help="Run mode: tui (terminal client; the default when there is a terminal, otherwise serve), serve (HTTP backend), web (backend + browser UI), desktop (GUI window), run (one non-interactive turn), sessions (list sessions), delete (delete a session), plugins (manage plugins: list|install|remove|reload|disable|enable|validate|new), profiles (switch orchestration profiles: list|use), websearch-stats (summarise web_search backend usage), gateway (messaging gateway for Telegram/Feishu/QQ)",
     )
     parser.add_argument(
         "target",
         nargs="?",
         default=None,
-        help="[run] the prompt to send, [delete] the session id, [agent-import] the Markdown file, [plugins] the action (list|install|remove|reload), [profiles] the action (list|use)",
+        help="[run] the prompt to send, [delete] the session id, [agent-import] the Markdown file, [plugins] the action (list|install|remove|reload|disable|enable|validate|new), [profiles] the action (list|use)",
     )
     parser.add_argument(
         "subject",
         nargs="?",
         default=None,
-        help="[plugins] install source path or URL, or remove name; [profiles] profile name for use",
+        help="[plugins] install source path or URL, remove/disable/enable/new name, or validate name-or-path (omit to check all); [profiles] profile name for use",
     )
     parser.add_argument(
         "--json",
@@ -397,13 +414,20 @@ def main() -> None:
         "--force",
         action="store_true",
         help="[rewind] overwrite files that changed after the agent wrote them; "
-        "[plugins] replace the installed plugin of the same name",
+        "[plugins] replace the installed plugin of the same name, or the "
+        "scaffold directory for plugins new",
     )
     parser.add_argument(
         "--keep-db",
         dest="keep_db",
         action="store_true",
         help="[plugins] keep the seeded agent rows when removing a plugin",
+    )
+    parser.add_argument(
+        "--dir",
+        dest="plugin_dir",
+        default=None,
+        help="[plugins new] scaffold into this directory (default: ./<name>)",
     )
     parser.add_argument(
         "--from",

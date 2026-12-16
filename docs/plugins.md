@@ -19,6 +19,7 @@ $NOVA_HOME/plugins/my-plugin/
   agents.json          # optional, your own format for agent data
   orchestration.md     # optional, prompt markdown to register
   skills/              # optional, skill directories
+  README.md            # optional, included by `plugins new` scaffolding
 ```
 
 The reference example is the `oh-my-nova-slim` plugin package, which ships
@@ -32,10 +33,31 @@ name = "my-plugin"
 version = "0.1.0"
 enabled = true
 requires_nova = ">=0.1.0"
+sensitive = ["api_key"]
+
+[settings]
+timeout = 30
 ```
 
 `enabled = false` skips the plugin. A plugin whose `requires_nova` does not
-match the running Nova is skipped.
+match the running Nova is skipped. `[settings]` holds plain default
+key-values; top-level `sensitive` lists the keys treated as secrets.
+
+## Plugin settings
+
+Inside `register(ctx)`, read `ctx.options` (a dict):
+
+```python
+timeout = ctx.options.get("timeout", 30)
+```
+
+Resolution order, from lowest to highest precedence:
+
+1. Manifest `[settings]` defaults.
+2. `config.json`'s `plugin_settings.<plugin>` (non-sensitive keys only).
+3. Sensitive keys come only from `~/.nova/.plugin-secrets.json`
+   (`{plugin: {key: value}}`, mode 0600). A sensitive key set in
+   `config.json` is ignored.
 
 ## register(ctx)
 
@@ -169,6 +191,22 @@ def register(ctx):
   `session_id` is always empty, because argument normalization runs before
   a turn binds its session.
 
+## Conflicts and order
+
+This is the current semantics -- Nova fills gaps, it never rewrites built-ins:
+
+- Plugins load sorted by their directory name under `$NOVA_HOME/plugins/`.
+- Tools are namespace-isolated as `plugin__<plugin>__<tool>`. A plugin
+  cannot override a built-in or MCP tool: a colliding full name is skipped.
+- Agents with the same key are fill-in-only: the first plugin to load seeds
+  it, and existing DB rows are left untouched.
+- Same-named skills follow the existing SkillService dedup rule (the main
+  directory wins).
+- Hooks form a chain in load order: for `tool.before`, any `deny` short-circuits;
+  for `tool.after`, each hook rewrites `content` in turn.
+- Config wins over manifest defaults: `plugin_settings` and
+  `disabled_plugins` in `config.json` take precedence over the plugin manifest.
+
 ## Lifecycle and caching
 
 Seeding results are recorded in a sidecar file,
@@ -200,6 +238,10 @@ nova plugins install <dir|zip|git-url> --force
 nova plugins remove <name>                 # roll back seeded content via the sidecar
 nova plugins remove <name> --keep-db
 nova plugins reload                        # verify plugins load (a running server still needs a restart)
+nova plugins disable <name>                # add to disabled_plugins in config.json
+nova plugins enable <name>                 # remove from disabled_plugins
+nova plugins validate [name|path]          # check manifest, import, register, specs
+nova plugins new <name> [--force]          # scaffold plugin.toml / plugin.py / skills/<name>/SKILL.md / README.md
 ```
 
 `install` copies the given directory into `$NOVA_HOME/plugins/<name>/`.
@@ -207,6 +249,13 @@ nova plugins reload                        # verify plugins load (a running serv
 plugin seeded, unless `--keep-db` is passed. `reload` checks that plugins
 load; it does not hot-swap a running server, so restart the server to pick
 up changes there.
+
+`disabled_plugins` (a string list in `config.json`) skips the named plugins
+even when their manifest says `enabled = true`. `disable` / `enable`
+edit that list. `validate` checks the manifest fields, that `plugin.py`
+imports, that `register` is callable, and that agent/tool/hook specs are
+legal, printing PASS/FAIL. `new` generates a minimal plugin scaffold;
+`--force` overwrites an existing directory.
 
 ## Uninstall and the sidecar
 

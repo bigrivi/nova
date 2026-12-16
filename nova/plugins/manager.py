@@ -23,9 +23,79 @@ from nova.plugins.context import (
     PromptSection,
     ToolSpec,
 )
-from nova.settings import get_settings
+from nova.settings import Settings, _load_config_payload, get_settings
 
 log = logging.getLogger(__name__)
+
+
+def _sensitive_keys(manifest: dict[str, object]) -> list[str]:
+    """Top-level ``sensitive = [...]`` wins; ``[settings] sensitive`` is fallback."""
+    raw: object = manifest.get("sensitive")
+    if not isinstance(raw, list):
+        section = manifest.get("settings")
+        if isinstance(section, dict):
+            raw = section.get("sensitive")
+    if not isinstance(raw, list):
+        return []
+    return [k for k in raw if isinstance(k, str) and k]
+
+
+def _plugin_options(
+    manifest: dict[str, object], settings: Settings, plugin_name: str
+) -> dict[str, object]:
+    """Merge manifest defaults -> config plugin_settings -> secrets file.
+
+    Only keys listed in ``sensitive`` are read from ``.plugin-secrets.json``;
+    sensitive keys in ``config.json`` are ignored so secrets stay out of it.
+    All file/parse failures fall back to empty.
+    """
+    options: dict[str, object] = {}
+    section = manifest.get("settings")
+    if isinstance(section, dict):
+        for key, value in section.items():
+            if key == "sensitive":
+                continue
+            options[key] = value
+    sensitive = _sensitive_keys(manifest)
+    try:
+        if settings.config_path is not None and settings.config_path.is_file():
+            payload = _load_config_payload(settings.config_path)
+            plugin_settings = payload.get("plugin_settings")
+            if isinstance(plugin_settings, dict):
+                entry = plugin_settings.get(plugin_name)
+                if isinstance(entry, dict):
+                    for key, value in entry.items():
+                        if key in sensitive:
+                            continue
+                        options[key] = value
+    except Exception:
+        log.warning("Plugin '%s': ignoring invalid config.json", plugin_name)
+    try:
+        secrets_path = settings.home / ".plugin-secrets.json"
+        raw = json.loads(secrets_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            entry = raw.get(plugin_name)
+            if isinstance(entry, dict):
+                for key in sensitive:
+                    if key in entry:
+                        options[key] = entry[key]
+    except Exception:
+        pass
+    return options
+
+
+def _disabled_plugins(settings: Settings) -> set[str]:
+    try:
+        if settings.config_path is None or not settings.config_path.is_file():
+            return set()
+        payload = _load_config_payload(settings.config_path)
+        raw = payload.get("disabled_plugins")
+        if not isinstance(raw, list):
+            return set()
+        return {item for item in raw if isinstance(item, str) and item}
+    except Exception:
+        log.warning("Ignoring invalid config.json while reading disabled_plugins")
+        return set()
 
 
 def _major(text: str) -> int | None:
@@ -100,7 +170,9 @@ class PluginManager:
         _runtime._registry_cache.clear()
 
     async def _scan(self) -> None:
-        home = get_settings().home
+        settings = get_settings()
+        home = settings.home
+        disabled = _disabled_plugins(settings)
         root = home / "plugins"
         contexts: dict[str, PluginContext] = {}
         markers: list[str] = []
@@ -114,6 +186,9 @@ class PluginManager:
                 if manifest is None:
                     continue
                 name = str(manifest.get("name") or entry.name)
+                if name in disabled:
+                    log.info("Skipping disabled plugin '%s'", name)
+                    continue
                 if not _manifest_allows(manifest):
                     continue
                 module_path = entry / "plugin.py"
@@ -127,7 +202,7 @@ class PluginManager:
                 if not callable(register):
                     log.warning("Skipping plugin '%s': register(ctx) is missing", name)
                     continue
-                ctx = PluginContext()
+                ctx = PluginContext(options=_plugin_options(manifest, settings, name))
                 try:
                     register(ctx)
                 except Exception:
@@ -147,6 +222,8 @@ class PluginManager:
                     mtime_py = 0
                 markers.append(f"{name}@{version}:{mtime_toml}:{mtime_py}")
         self._marker = ",".join(sorted(markers))
+        if disabled:
+            self._marker += "|disabled:" + ",".join(sorted(disabled))
         self._skill_dirs = []
         self._sections = []
         self._tool_specs = []
@@ -250,6 +327,7 @@ class PluginManager:
             "sections": len(ctx.sections),
             "tools": [t.name for t in ctx.tools],
             "hooks": [f"{h.event}:{h.match}" for h in ctx.hooks],
+            "options_keys": sorted(str(k) for k in ctx.options),
         }
         # Sidecar for `nova plugins remove`: which DB rows this plugin seeded,
         # so removal can clean them up without re-running the plugin.

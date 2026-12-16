@@ -74,7 +74,8 @@ class HookSpec:
 class PluginContext:
     """Collects what a plugin declares. Registration only stores data, no IO."""
 
-    def __init__(self) -> None:
+    def __init__(self, options: dict[str, object] | None = None) -> None:
+        self.options: dict[str, object] = dict(options or {})
         self.agents: list[AgentSpec] = []
         self.skills: list[SkillSpec] = []
         self.sections: list[PromptSection] = []

@@ -19,6 +19,7 @@ $NOVA_HOME/plugins/my-plugin/
   agents.json          # 可选，agent 数据（格式由插件自定）
   orchestration.md     # 可选，要注册的提示词 markdown
   skills/              # 可选，技能目录
+  README.md            # 可选，`plugins new` 脚手架会生成
 ```
 
 参考示例是 `oh-my-nova-slim` 插件包：`plugin.toml` + `plugin.py` +
@@ -32,10 +33,31 @@ name = "my-plugin"
 version = "0.1.0"
 enabled = true
 requires_nova = ">=0.1.0"
+sensitive = ["api_key"]
+
+[settings]
+timeout = 30
 ```
 
 `enabled = false` 会跳过该插件。`requires_nova` 与当前 Nova 版本不匹配的
-插件也会被跳过。
+插件也会被跳过。`[settings]` 放普通的默认键值对，顶层 `sensitive` 列出
+视为密钥的键。
+
+## 插件配置 {#plugin-settings}
+
+在 `register(ctx)` 里读 `ctx.options`（dict）：
+
+```python
+timeout = ctx.options.get("timeout", 30)
+```
+
+覆盖顺序（从低到高）：
+
+1. 清单 `[settings]` 默认值。
+2. `config.json` 的 `plugin_settings.<plugin>`（只收非敏感键）。
+3. 敏感键只来自 `~/.nova/.plugin-secrets.json`
+   （`{plugin: {key: value}}`，0600 权限）。`config.json` 里同名的敏感键
+   会被忽略。
 
 ## register(ctx)
 
@@ -163,6 +185,20 @@ def register(ctx):
 - `HookContext(tool_name, args, session_id, plugin_name)`：v1 里
   `session_id` 恒为空，因为参数规范化跑在 turn 绑定 session 之前。
 
+## 冲突与顺序 {#conflicts-and-order}
+
+这是**当前语义**——Nova 只补缺，不改写内置：
+
+- 插件按 `$NOVA_HOME/plugins/` 下的目录名排序加载。
+- 工具按 `plugin__<plugin>__<tool>` 命名空间隔离。插件无法覆盖内置或
+  MCP 工具：全名冲突的声明会被跳过。
+- 同 key 的 agent 只补缺不覆盖：先加载的先 seed，已存在的 DB 行不动。
+- 同名 skill 按现有 SkillService 去重规则处理（主目录优先）。
+- 钩子按加载顺序组成链：`tool.before` 链中任一 `deny` 即短路；
+  `tool.after` 链依次改写 `content`。
+- 配置优先于清单默认：`config.json` 里的 `plugin_settings` 与
+  `disabled_plugins` 优先于插件 manifest。
+
 ## 生命周期与缓存
 
 seed 结果会记在 sidecar 文件 `$NOVA_HOME/plugins/.seeded/<name>.json`
@@ -190,12 +226,22 @@ nova plugins install <dir|zip|git-url> --force
 nova plugins remove <name>                 # 按 sidecar 回滚 seed 的内容
 nova plugins remove <name> --keep-db
 nova plugins reload                        # 校验插件可加载（运行中的 server 仍需重启）
+nova plugins disable <name>                # 写入 config.json 的 disabled_plugins
+nova plugins enable <name>                 # 从 disabled_plugins 移除
+nova plugins validate [name|path]          # 校验 manifest、导入、register 与 specs
+nova plugins new <name> [--force]          # 生成脚手架：plugin.toml / plugin.py / skills/<name>/SKILL.md / README.md
 ```
 
 `install` 把给定目录复制到 `$NOVA_HOME/plugins/<name>/`。`remove` 按
 sidecar 回滚该插件 seed 的 agent 配置行与 `agents/<key>/` 目录，传入
 `--keep-db` 则保留。`reload` 只校验插件能否加载，不会热替换运行中的
 server，那边改完要重启 server 才生效。
+
+`config.json` 的 `disabled_plugins`（字符串列表）会跳过对应插件，即使其
+清单里 `enabled = true`。`disable` / `enable` 修改这个列表。`validate`
+校验 manifest 字段、`plugin.py` 可导入、`register` 可调用、agent/tool/hook
+specs 合法，输出 PASS/FAIL。`new` 生成最小插件脚手架，`--force` 覆盖已
+有目录。
 
 ## 卸载与 sidecar
 

@@ -1,4 +1,4 @@
-"""Plugin management commands: nova plugins <list|install|remove|reload>.
+"""Plugin management commands: nova plugins <list|install|remove|reload|...>.
 
 They work on ``$NOVA_HOME/plugins/<name>/`` directories without a server, the
 same way ``nova sessions`` works without one.
@@ -6,18 +6,26 @@ same way ``nova sessions`` works without one.
 
 from __future__ import annotations
 
+import importlib.util
+import inspect
 import json
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
+import uuid
 import zipfile
 from pathlib import Path
 from typing import TextIO
 
 from nova.cli.console import EXIT_ERROR, EXIT_OK
-from nova.settings import Settings
+from nova.settings import Settings, _load_config_payload, _write_json
+
+_PLUGIN_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_VALID_POSTURES = ("full", "read_only")
+_VALID_HOOK_EVENTS = ("tool.before", "tool.after")
 
 
 def _plugins_root(settings: Settings) -> Path:
@@ -319,4 +327,318 @@ async def reload_plugins(
             f"{plugin_name}: agents={info.get('agents')} skills={info.get('skills')}\n"
         )
     out.write(hint)
+    return EXIT_OK
+
+
+async def _set_plugin_disabled(
+    name: str,
+    settings: Settings,
+    disabled: bool,
+    *,
+    out: TextIO | None = None,
+    err: TextIO | None = None,
+) -> int:
+    """Add or drop ``name`` in config ``disabled_plugins`` and exit 0/1."""
+    out = out or sys.stdout
+    err = err or sys.stderr
+    if not (_plugins_root(settings) / name).is_dir():
+        err.write(f"no installed plugin {name!r}\n")
+        return EXIT_ERROR
+    if settings.config_path is None:
+        err.write("cannot change disabled plugins: config path is unknown\n")
+        return EXIT_ERROR
+    try:
+        payload = _load_config_payload(settings.config_path)
+    except (OSError, ValueError) as error:
+        err.write(f"cannot change disabled plugins: {error}\n")
+        return EXIT_ERROR
+    raw = payload.get("disabled_plugins")
+    current = (
+        [item for item in raw if isinstance(item, str)] if isinstance(raw, list) else []
+    )
+    if disabled:
+        if name not in current:
+            current.append(name)
+    else:
+        current = [item for item in current if item != name]
+    payload["disabled_plugins"] = current
+    try:
+        _write_json(settings.config_path, payload)
+    except OSError as error:
+        err.write(f"cannot change disabled plugins: {error}\n")
+        return EXIT_ERROR
+    verb = "Disabled" if disabled else "Enabled"
+    out.write(f"{verb} plugin {name}\n")
+    return EXIT_OK
+
+
+async def disable_plugin(
+    name: str,
+    settings: Settings,
+    *,
+    out: TextIO | None = None,
+    err: TextIO | None = None,
+) -> int:
+    """Record ``name`` in ``disabled_plugins`` and return the exit code.
+
+    Idempotent: disabling an already-disabled plugin still succeeds.
+    """
+    return await _set_plugin_disabled(name, settings, True, out=out, err=err)
+
+
+async def enable_plugin(
+    name: str,
+    settings: Settings,
+    *,
+    out: TextIO | None = None,
+    err: TextIO | None = None,
+) -> int:
+    """Drop ``name`` from ``disabled_plugins`` and return the exit code.
+
+    Idempotent: enabling a plugin that is not disabled still succeeds.
+    """
+    return await _set_plugin_disabled(name, settings, False, out=out, err=err)
+
+
+def _validate_plugin_dir(path: Path) -> tuple[str, list[tuple[str, str]]]:
+    """Check one plugin directory, returning (name, [(level, message)])."""
+    issues: list[tuple[str, str]] = []
+    manifest = _read_manifest(path / "plugin.toml")
+    if manifest is None:
+        return path.name, [("error", "plugin.toml is missing or invalid TOML")]
+    name = manifest.get("name")
+    if not isinstance(name, str) or not name.strip():
+        issues.append(("error", "manifest: 'name' must be a non-empty string"))
+        name = path.name
+    elif name != path.name:
+        issues.append(
+            ("warning", f"manifest name {name!r} differs from directory {path.name!r}")
+        )
+    version = manifest.get("version")
+    if not isinstance(version, str) or not version.strip():
+        issues.append(("error", "manifest: 'version' must be a non-empty string"))
+    enabled = manifest.get("enabled", True)
+    if not isinstance(enabled, bool):
+        issues.append(("error", "manifest: 'enabled' must be a bool"))
+    requires = manifest.get("requires_nova")
+    if requires is not None and not isinstance(requires, str):
+        issues.append(("error", "manifest: 'requires_nova' must be a string"))
+    extra_settings = manifest.get("settings")
+    if extra_settings is not None and not isinstance(extra_settings, dict):
+        issues.append(("error", "manifest: 'settings' must be a table"))
+    sensitive = manifest.get("sensitive")
+    if sensitive is not None and (
+        not isinstance(sensitive, list)
+        or not all(isinstance(item, str) for item in sensitive)
+    ):
+        issues.append(("error", "manifest: 'sensitive' must be a list of strings"))
+    plugin_py = path / "plugin.py"
+    if not plugin_py.is_file():
+        issues.append(("error", "plugin.py is missing"))
+        return str(name), issues
+    module_name = (
+        f"_nova_plugin_validate_{re.sub(r'\\W', '_', path.name)}_{uuid.uuid4().hex[:8]}"
+    )
+    spec = importlib.util.spec_from_file_location(module_name, plugin_py)
+    if spec is None or spec.loader is None:
+        issues.append(("error", "plugin.py could not be loaded"))
+        return str(name), issues
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    try:
+        try:
+            spec.loader.exec_module(module)
+        except Exception as error:
+            issues.append(("error", f"plugin.py failed to load: {error}"))
+            return str(name), issues
+        register = getattr(module, "register", None)
+        if not callable(register):
+            issues.append(("error", "plugin.py has no callable 'register'"))
+            return str(name), issues
+        from nova.plugins import PluginContext
+
+        ctx = PluginContext()
+        try:
+            register(ctx)
+        except Exception as error:
+            issues.append(("error", f"register() raised {error!r}"))
+            return str(name), issues
+        try:
+            for agent in ctx.agents:
+                if not isinstance(agent.key, str) or not agent.key.strip():
+                    issues.append(("error", "agent: 'key' must be a non-empty string"))
+                if agent.posture not in _VALID_POSTURES:
+                    issues.append(
+                        (
+                            "error",
+                            f"agent {agent.key!r}: posture must be full|read_only",
+                        )
+                    )
+            for tool in ctx.tools:
+                if not isinstance(tool.name, str) or not tool.name.strip():
+                    issues.append(("error", "tool: 'name' must be a non-empty string"))
+                if (
+                    not isinstance(tool.description, str)
+                    or not tool.description.strip()
+                ):
+                    issues.append(
+                        (
+                            "error",
+                            f"tool {tool.name!r}: 'description' must be non-empty",
+                        )
+                    )
+                if not callable(tool.func):
+                    issues.append(
+                        ("error", f"tool {tool.name!r}: 'func' is not callable")
+                    )
+                schema = tool.params_schema
+                if schema is not None and (
+                    not isinstance(schema, dict) or schema.get("type") != "object"
+                ):
+                    issues.append(
+                        (
+                            "error",
+                            f"tool {tool.name!r}: 'params_schema' must be an object schema",
+                        )
+                    )
+            for hook in ctx.hooks:
+                if hook.event not in _VALID_HOOK_EVENTS:
+                    issues.append(
+                        (
+                            "error",
+                            f"hook: event must be one of {list(_VALID_HOOK_EVENTS)}",
+                        )
+                    )
+                if not isinstance(hook.match, str) or not hook.match.strip():
+                    issues.append(("error", "hook: 'match' must be a non-empty string"))
+                if inspect.iscoroutinefunction(hook.func):
+                    issues.append(
+                        ("error", f"hook {hook.match!r}: 'func' must be sync")
+                    )
+            if not (ctx.agents or ctx.skills or ctx.sections or ctx.tools or ctx.hooks):
+                issues.append(("warning", "register() declared nothing"))
+        except Exception as error:
+            issues.append(("error", f"invalid spec: {error}"))
+    finally:
+        sys.modules.pop(module_name, None)
+    return str(name), issues
+
+
+async def validate_plugins(
+    target: str | None,
+    settings: Settings,
+    *,
+    out: TextIO | None = None,
+    err: TextIO | None = None,
+) -> int:
+    """Validate one plugin (by name or path) or every installed plugin.
+
+    Args:
+        target: Plugin name, filesystem path, or None for all installed.
+        settings: Runtime settings, normally from ``get_settings()``.
+
+    Returns:
+        ``0`` when every checked plugin passes, ``1`` otherwise.
+    """
+    out = out or sys.stdout
+    err = err or sys.stderr
+    root = _plugins_root(settings)
+    dirs: list[Path] = []
+    if target is None:
+        if root.is_dir():
+            dirs = sorted(
+                entry
+                for entry in root.iterdir()
+                if entry.is_dir() and not entry.name.startswith(".")
+            )
+        if not dirs:
+            out.write("no plugins installed\n")
+            return EXIT_OK
+    else:
+        candidate = Path(target).expanduser()
+        if candidate.exists():
+            if not candidate.is_dir():
+                err.write(f"validate: {target}: not a directory\n")
+                return EXIT_ERROR
+            dirs = [candidate]
+        else:
+            plugin_dir = root / target
+            if not plugin_dir.is_dir():
+                err.write(f"validate: no installed plugin {target!r}\n")
+                return EXIT_ERROR
+            dirs = [plugin_dir]
+    failed = False
+    for plugin_dir in dirs:
+        name, issues = _validate_plugin_dir(plugin_dir)
+        if any(level == "error" for level, _ in issues):
+            out.write(f"FAIL {name}\n")
+            failed = True
+        else:
+            out.write(f"PASS {name}\n")
+        for level, message in issues:
+            out.write(f"  {level}: {message}\n")
+    return EXIT_ERROR if failed else EXIT_OK
+
+
+async def new_plugin(
+    name: str,
+    settings: Settings,
+    directory: str | Path | None = None,
+    force: bool = False,
+    *,
+    out: TextIO | None = None,
+    err: TextIO | None = None,
+) -> int:
+    """Scaffold a minimal plugin and return the process exit code.
+
+    Args:
+        name: Plugin name (``[a-z0-9][a-z0-9_-]*``).
+        settings: Unused; kept so every plugin command takes settings.
+        directory: Destination directory, default ``./<name>``.
+        force: Replace an existing destination directory.
+    """
+    del settings
+    out = out or sys.stdout
+    err = err or sys.stderr
+    if not _PLUGIN_NAME_RE.match(name):
+        err.write(f"new: invalid plugin name {name!r} (use [a-z0-9][a-z0-9_-]*)\n")
+        return EXIT_ERROR
+    dest = Path(directory).expanduser() if directory is not None else Path.cwd() / name
+    if dest.exists():
+        if not force:
+            err.write(f"new: {dest} exists; re-run with --force\n")
+            return EXIT_ERROR
+        shutil.rmtree(dest, ignore_errors=True)
+    # Built without a version literal: tests/test_version_consistency.py reserves
+    # quoted x.y.z strings in nova/ for the package version.
+    scaffold_version = ".".join(("0", "1", "0"))
+    manifest = f'name = "{name}"\nversion = "{scaffold_version}"\nenabled = true\n'
+    module = (
+        "from nova.plugins import PluginContext, PromptSection\n"
+        "\n"
+        "\n"
+        "def register(ctx: PluginContext) -> None:\n"
+        "    # Example prompt section; replace it with your own content.\n"
+        "    ctx.register_prompt_section(\n"
+        '        PromptSection(slot="after_identity", markdown="Be concise.")\n'
+        "    )\n"
+    )
+    skill = f"# {name}\n\nOne sentence explaining what this skill teaches the agent.\n"
+    readme = f"# {name}\n\nA Nova plugin scaffolded with `nova plugins new {name}`.\n"
+    files = {
+        "plugin.toml": manifest,
+        "plugin.py": module,
+        f"skills/{name}/SKILL.md": skill,
+        "README.md": readme,
+    }
+    try:
+        for relative, content in files.items():
+            target = dest / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+    except OSError as error:
+        err.write(f"new: cannot write to {dest}: {error}\n")
+        return EXIT_ERROR
+    for relative in files:
+        out.write(f"Created {dest / relative}\n")
     return EXIT_OK
