@@ -189,6 +189,132 @@ async def test_remove_missing_returns_nonzero(_plugin_env: Path) -> None:
     assert code != 0
 
 
+TOOL_PLUGIN_PY = """\
+from nova.plugins import PluginContext, ToolSpec
+
+
+def _run() -> str:
+    return "ok"
+
+
+def register(ctx: PluginContext) -> None:
+    ctx.register_tool(ToolSpec(
+        name="helper-tool", description="Helps in tests", func=_run,
+    ))
+"""
+
+TOOL_PLUGIN_PY_V2 = """\
+from nova.plugins import HookSpec, PluginContext, ToolSpec
+
+
+def _run() -> str:
+    return "ok"
+
+
+def _hook(hctx: object) -> None:
+    return None
+
+
+def register(ctx: PluginContext) -> None:
+    ctx.register_tool(ToolSpec(
+        name="helper-tool", description="Helps in tests", func=_run,
+    ))
+    ctx.register_tool(ToolSpec(
+        name="second-tool",
+        description="Added in v2",
+        func=_run,
+        requires_approval=True,
+    ))
+    ctx.register_hook(HookSpec(
+        event="tool.before", match="helper-*", func=_hook,
+    ))
+"""
+
+PROMPT_ONLY_PY = """\
+from nova.plugins import PluginContext, PromptSection
+
+
+def register(ctx: PluginContext) -> None:
+    ctx.register_prompt_section(
+        PromptSection(slot="after_identity", markdown="Be concise.")
+    )
+"""
+
+
+def _write_source_with(base: Path, name: str, module: str) -> Path:
+    src = base / f"{name}-src"
+    src.mkdir(parents=True, exist_ok=True)
+    (src / "plugin.toml").write_text(MANIFEST.replace("NAME", name), encoding="utf-8")
+    (src / "plugin.py").write_text(module, encoding="utf-8")
+    return src
+
+
+@pytest.mark.asyncio
+async def test_install_tool_plugin_needs_consent(_plugin_env: Path) -> None:
+    settings = get_settings()
+    src = _write_source_with(_plugin_env, "tooled", TOOL_PLUGIN_PY)
+    out, err = io.StringIO(), io.StringIO()
+    code = await plugins_cli.install_plugin(str(src), settings, False, out=out, err=err)
+    assert code != 0
+    assert not (settings.home / "plugins" / "tooled").exists()
+    assert "helper-tool" in out.getvalue()
+    assert "--consent" in err.getvalue()
+    out, err = io.StringIO(), io.StringIO()
+    assert (
+        await plugins_cli.install_plugin(
+            str(src), settings, False, True, out=out, err=err
+        )
+        == 0
+    )
+    assert (settings.home / "plugins" / "tooled" / "plugin.py").is_file()
+
+
+@pytest.mark.asyncio
+async def test_install_update_reports_added_capabilities(
+    _plugin_env: Path,
+) -> None:
+    settings = get_settings()
+    src = _write_source_with(_plugin_env, "tooled", TOOL_PLUGIN_PY)
+    assert (
+        await plugins_cli.install_plugin(
+            str(src),
+            settings,
+            False,
+            True,
+            out=io.StringIO(),
+            err=io.StringIO(),
+        )
+        == 0
+    )
+    (src / "plugin.py").write_text(TOOL_PLUGIN_PY_V2, encoding="utf-8")
+    out, err = io.StringIO(), io.StringIO()
+    assert (
+        await plugins_cli.install_plugin(
+            str(src), settings, True, True, out=out, err=err
+        )
+        == 0
+    )
+    report = out.getvalue()
+    assert "second-tool" in report
+    assert "tool.before:helper-*" in report
+    assert "新增" in report
+
+
+@pytest.mark.asyncio
+async def test_install_prompt_only_needs_no_consent(
+    _plugin_env: Path,
+) -> None:
+    settings = get_settings()
+    src = _write_source_with(_plugin_env, "quiet", PROMPT_ONLY_PY)
+    assert (
+        await plugins_cli.install_plugin(
+            str(src), settings, False, out=io.StringIO(), err=io.StringIO()
+        )
+        == 0
+    )
+    assert (settings.home / "plugins" / "quiet" / "plugin.py").is_file()
+
+
 @pytest.mark.asyncio
 async def test_reload_loads_installed_plugin(_plugin_env: Path) -> None:
     from nova.config.service import ConfigService

@@ -165,6 +165,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if scheduler is not None:
                 await scheduler.stop()
             await shutdown_background_task_manager()
+            try:
+                from nova.plugins.manager import shutdown_plugins
+
+                await shutdown_plugins()
+            except Exception:
+                log.warning("plugin shutdown cleanups failed", exc_info=True)
             context.session_event_bus.close_all()
             await context.request_registry.stop_reaper()
 

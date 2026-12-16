@@ -200,7 +200,9 @@ def _console_exit_code(args: argparse.Namespace, settings: Settings) -> int:
         elif action == "install":
             if not args.subject:
                 raise SystemExit("nova plugins install needs a path or URL")
-            coro = plugins_cli.install_plugin(args.subject, settings, args.force)
+            coro = plugins_cli.install_plugin(
+                args.subject, settings, args.force, consent=args.consent
+            )
         elif action == "remove":
             if not args.subject:
                 raise SystemExit("nova plugins remove needs a name")
@@ -422,6 +424,12 @@ def main() -> None:
         dest="keep_db",
         action="store_true",
         help="[plugins] keep the seeded agent rows when removing a plugin",
+    )
+    parser.add_argument(
+        "--consent",
+        action="store_true",
+        help="[plugins install] confirm the printed capability diff "
+        "(required when the plugin adds tools, hooks, or tool permissions)",
     )
     parser.add_argument(
         "--dir",

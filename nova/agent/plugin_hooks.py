@@ -47,12 +47,15 @@ class PluginHookBehavior(DefaultToolBehavior):
         self._deny_reason: str | None = None
         self._last_args: dict = {}
 
-    def _hook_context(self, plugin_name: str, args: dict) -> HookContext:
+    def _hook_context(
+        self, plugin_name: str, args: dict, content: str = ""
+    ) -> HookContext:
         return HookContext(
             tool_name=self._tool_name,
             args=dict(args),
             session_id="",
             plugin_name=plugin_name,
+            content=content,
         )
 
     def normalize_input(self, args: dict) -> dict:
@@ -92,7 +95,9 @@ class PluginHookBehavior(DefaultToolBehavior):
         content, images = self._inner.postprocess(raw_content)
         for plugin_name, spec in self._after:
             try:
-                outcome = spec.func(self._hook_context(plugin_name, self._last_args))
+                outcome = spec.func(
+                    self._hook_context(plugin_name, self._last_args, content)
+                )
             except Exception:
                 log.warning(
                     "Plugin '%s': after-hook for '%s' raised; ignoring",

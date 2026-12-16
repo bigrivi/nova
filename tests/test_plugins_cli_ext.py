@@ -296,6 +296,37 @@ def test_main_routes_plugins_scope(
     assert captured == {"name": "demo", "scope": "project"}
 
 
+def test_main_routes_plugins_install_consent(
+    _ext_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import nova.__main__ as nova_main
+    from nova.cli import console
+
+    captured: dict[str, object] = {}
+
+    async def fake_install(
+        source: str, settings: Any, force: bool = False, **kwargs: Any
+    ) -> int:
+        captured.update(source=source, force=force, **kwargs)
+        return console.EXIT_OK
+
+    src = tmp_path / "src"
+    src.mkdir()
+    monkeypatch.setattr(plugins_cli, "install_plugin", fake_install)
+    monkeypatch.setattr(
+        nova_main.os, "_exit", lambda code: (_ for _ in ()).throw(SystemExit(code))
+    )
+    monkeypatch.setattr(
+        nova_main.sys,
+        "argv",
+        ["nova", "plugins", "install", str(src), "--consent"],
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        nova_main.main()
+    assert exit_info.value.code == console.EXIT_OK
+    assert captured == {"source": str(src), "force": False, "consent": True}
+
+
 @pytest.mark.asyncio
 async def test_new_existing_needs_force(
     _ext_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

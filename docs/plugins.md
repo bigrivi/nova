@@ -2,7 +2,8 @@
 
 Plugins bundle agents, skills, prompt sections, and tools into one installable
 package. A plugin is a directory under `$NOVA_HOME/plugins/<name>/` containing
-a `plugin.toml` manifest and a `plugin.py` file with a `register(ctx)` function.
+a `plugin.toml` manifest and either a `plugin.py` file with a `register(ctx)`
+function or, with no code at all, a directory bundle (see below).
 Nova discovers plugins at startup (`nova/plugins/manager.py`), loads each one
 with importlib, and seeds what it registers into your Nova home. If one plugin
 fails to load, it is skipped with a warning and everything else continues.
@@ -58,6 +59,30 @@ Resolution order, from lowest to highest precedence:
 3. Sensitive keys come only from `~/.nova/.plugin-secrets.json`
    (`{plugin: {key: value}}`, mode 0600). A sensitive key set in
    `config.json` is ignored.
+
+## Directory bundle (no code)
+
+A plugin directory with **no `plugin.py`** can still load declaratively from
+its files (when `plugin.py` exists it wins and bundle files are ignored):
+
+```text
+$NOVA_HOME/plugins/<name>/
+  plugin.toml
+  skills/<skill>/SKILL.md    # one skill per subdirectory
+  agents/<agent>.md          # one agent per Markdown file (frontmatter + body)
+  hooks.json                 # declarative tool hooks
+  mcp.json                   # MCP server configs
+```
+
+- `agents/<stem>.md`: the key is the file stem; frontmatter gives
+  name/description/posture; the body becomes `IDENTITY.md`; `parents` comes
+  from the frontmatter (default `["main"]`).
+- `hooks.json`: a JSON array (or `{"hooks": [...]}`) of
+  `{"event":"tool.before","match":"shell","deny":"reason"}` or
+  `{"event":"tool.after","match":"read","content_replace":[["old","new"]]}`;
+  invalid entries are skipped with a warning.
+- `mcp.json`: `{ "<server>": { ...config... } }`, same shape as `mcp_servers`
+  in config.json; merged with config, settings win on a name clash.
 
 ## register(ctx)
 
@@ -224,6 +249,10 @@ Caching behavior to know about:
 - `reload_plugins` clears the registry cache.
 - The prompt is frozen per session: after installing or changing a plugin,
   open a new session for it to take effect.
+- `ctx.on_shutdown(fn)` registers a cleanup callback (sync or async). Old
+  callbacks run before `reload_plugins` rescans, and `shutdown_plugins()` runs
+  them when the server shuts down. A failing callback logs a warning without
+  stopping the others.
 
 ## Security model
 
@@ -238,6 +267,7 @@ guarantees and their limits.
 nova plugins list                          # show installed plugins
 nova plugins install <dir|zip|git-url>     # copy a directory into $NOVA_HOME/plugins/<name>/
 nova plugins install <dir|zip|git-url> --force
+nova plugins install <dir|zip|git-url> --consent   # required when adding tools/hooks or permissions
 nova plugins remove <name>                 # roll back seeded content via the sidecar
 nova plugins remove <name> --keep-db
 nova plugins reload                        # verify plugins load (a running server still needs a restart)
@@ -248,6 +278,10 @@ nova plugins new <name> [--force]          # scaffold plugin.toml / plugin.py / 
 ```
 
 `install` copies the given directory into `$NOVA_HOME/plugins/<name>/`.
+Before copying it prints the plugin's declared capabilities (agents, skills,
+tools, hooks, permission flags); when an install or update would add a tool or
+hook (or a permission flag), `--consent` is required -- without it the install
+is refused with a reminder and the installed copy is left untouched.
 `remove` rolls back the agent lines and `agents/<key>/` directories the
 plugin seeded, unless `--keep-db` is passed. `reload` checks that plugins
 load; it does not hot-swap a running server, so restart the server to pick

@@ -57,6 +57,7 @@ class HookContext:
     args: dict
     session_id: str
     plugin_name: str
+    content: str = ""
 
 
 @dataclass
@@ -81,6 +82,7 @@ class PluginContext:
         self.sections: list[PromptSection] = []
         self.tools: list[ToolSpec] = []
         self.hooks: list[HookSpec] = []
+        self.cleanups: list[Callable[..., object]] = []
 
     def register_agent(self, spec: AgentSpec) -> None:
         self.agents.append(spec)
@@ -96,3 +98,6 @@ class PluginContext:
 
     def register_hook(self, spec: HookSpec) -> None:
         self.hooks.append(spec)
+
+    def on_shutdown(self, callback: Callable[..., object]) -> None:
+        self.cleanups.append(callback)

@@ -59,6 +59,29 @@ timeout = ctx.options.get("timeout", 30)
    （`{plugin: {key: value}}`，0600 权限）。`config.json` 里同名的敏感键
    会被忽略。
 
+## 目录 bundle（免代码） {#bundle}
+
+**没有 `plugin.py`** 的插件目录也可以按目录结构声明式加载（存在 `plugin.py`
+时以代码为准，bundle 文件被忽略）：
+
+```text
+$NOVA_HOME/plugins/<name>/
+  plugin.toml
+  skills/<skill>/SKILL.md    # 每个子目录一个 skill
+  agents/<agent>.md          # 每个 Markdown 文件一个 agent（frontmatter + body）
+  hooks.json                 # 声明式 tool hooks
+  mcp.json                   # MCP server 配置
+```
+
+- `agents/<stem>.md`：key 取文件名 stem；frontmatter 给 name/description/posture；
+  body 作为 `IDENTITY.md`；`parents` 取 frontmatter（默认 `["main"]`）。
+- `hooks.json`：JSON 数组（或 `{"hooks": [...]}`），元素为
+  `{"event":"tool.before","match":"shell","deny":"reason"}` 或
+  `{"event":"tool.after","match":"read","content_replace":[["old","new"]]}`；
+  非法元素会被跳过并告警。
+- `mcp.json`：`{ "<server>": { ...config... } }`，形状同 config.json 的
+  `mcp_servers`；与 config 合并，同名时 settings 优先。
+
 ## register(ctx)
 
 `plugin.py` 必须定义 `register(ctx)`。上下文对象（`PluginContext`，
@@ -212,6 +235,9 @@ seed 结果会记在 sidecar 文件 `$NOVA_HOME/plugins/.seeded/<name>.json`
   或 enable/disable 插件都会使 registry 缓存失效。
 - `reload_plugins` 会清 registry 缓存。
 - 提示词按 session 冻结：装/改插件后需要新开会话才能生效。
+- `ctx.on_shutdown(fn)` 可注册清理回调（同步或 async）。`reload_plugins`
+  重扫前会先跑旧回调；server 关闭时调用 `shutdown_plugins()` 跑所有回调。
+  单个回调失败只记 warning，不影响其它回调。
 
 ## 安全模型
 
@@ -225,6 +251,7 @@ seed 结果会记在 sidecar 文件 `$NOVA_HOME/plugins/.seeded/<name>.json`
 nova plugins list                          # 列出已安装插件
 nova plugins install <dir|zip|git-url>     # 把目录复制进 $NOVA_HOME/plugins/<name>/
 nova plugins install <dir|zip|git-url> --force
+nova plugins install <dir|zip|git-url> --consent   # 新增 tool/hook 或权限时需要
 nova plugins remove <name>                 # 按 sidecar 回滚 seed 的内容
 nova plugins remove <name> --keep-db
 nova plugins reload                        # 校验插件可加载（运行中的 server 仍需重启）
@@ -234,7 +261,10 @@ nova plugins validate [name|path]          # 校验 manifest、导入、register
 nova plugins new <name> [--force]          # 生成脚手架：plugin.toml / plugin.py / skills/<name>/SKILL.md / README.md
 ```
 
-`install` 把给定目录复制到 `$NOVA_HOME/plugins/<name>/`。`remove` 按
+`install` 把给定目录复制到 `$NOVA_HOME/plugins/<name>/`。复制前会打印插件声明的
+能力（agents、skills、tools、hooks 与权限标志）；若安装/更新会新增 tool 或 hook
+（或权限标志），必须带 `--consent`，否则拒绝安装并提示，已安装的副本保持不变。
+`remove` 按
 sidecar 回滚该插件 seed 的 agent 配置行与 `agents/<key>/` 目录，传入
 `--keep-db` 则保留。`reload` 只校验插件能否加载，不会热替换运行中的
 server，那边改完要重启 server 才生效。

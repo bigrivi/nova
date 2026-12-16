@@ -17,6 +17,20 @@ from nova.settings import get_settings
 log = logging.getLogger(__name__)
 
 
+def _effective_server_configs() -> dict[str, dict]:
+    """Config ``mcp_servers`` plus bundle plugin servers; settings wins."""
+    from nova.plugins.manager import PluginManager, merge_mcp_servers
+
+    settings = get_settings()
+    try:
+        plugin_servers = PluginManager.get_shared().plugin_mcp_servers()
+    except Exception:
+        return dict(settings.mcp_servers)
+    if not plugin_servers:
+        return dict(settings.mcp_servers)
+    return merge_mcp_servers(dict(settings.mcp_servers), plugin_servers)
+
+
 def effective_mcp_codemode(
     server_config: Mapping[str, Any] | None, code_mode_enabled: bool
 ) -> bool:
@@ -170,8 +184,8 @@ class MCPManager:
         async with self._lock:
             if self._initialized:
                 return
-            settings = get_settings()
-            if not settings.mcp_servers:
+            server_configs = _effective_server_configs()
+            if not server_configs:
                 self._initialized = True
                 return
 
@@ -228,9 +242,9 @@ class MCPManager:
                     log.exception("Failed to connect MCP server '%s'", server_name)
                     return None, message
 
-            names = list(settings.mcp_servers)
+            names = list(server_configs)
             results = await asyncio.gather(
-                *[_init_one(name, cfg) for name, cfg in settings.mcp_servers.items()]
+                *[_init_one(name, cfg) for name, cfg in server_configs.items()]
             )
             # Paired by position rather than by filtering: a failed server has no
             # client, and dropping it here is what used to make it vanish without
@@ -320,7 +334,7 @@ class MCPManager:
             return
         settings = get_settings()
         code_mode_enabled = settings.code_mode.enabled
-        server_configs = settings.mcp_servers
+        server_configs = _effective_server_configs()
         for client in self._mcp_clients:
             entry = self._plan.get(client.name)
             if entry is None:

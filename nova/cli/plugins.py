@@ -18,7 +18,7 @@ import tomllib
 import uuid
 import zipfile
 from pathlib import Path
-from typing import TextIO
+from typing import TextIO, TypedDict
 
 from nova.cli.console import EXIT_ERROR, EXIT_OK
 from nova.settings import Settings, _load_config_payload, _write_json
@@ -165,10 +165,164 @@ async def list_plugins(
     return EXIT_OK
 
 
+class _ToolCap(TypedDict):
+    """One tool's install-relevant surface: name plus permission flags."""
+
+    name: str
+    requires_approval: bool
+    sub_agent_visible: bool
+
+
+class _Capabilities(TypedDict):
+    """Names and flags a plugin declares; no values, nothing sensitive."""
+
+    agents: list[str]
+    skills: list[str]
+    tools: list[_ToolCap]
+    hooks: list[str]
+
+
+def _tool_flags(tool: _ToolCap) -> str:
+    """Render a tool's enabled permission flags, e.g. `` (requires_approval)``."""
+    marks = [flag for flag in ("requires_approval", "sub_agent_visible") if tool[flag]]
+    return f" ({', '.join(marks)})" if marks else ""
+
+
+def _collect_capabilities(path: Path) -> _Capabilities | None:
+    """Summarise what the plugin in *path* declares, or None when unreadable.
+
+    Loads ``plugin.py`` under a unique module name and calls ``register()``
+    on a throwaway ``PluginContext``. Only names and permission flags are
+    kept, never option values, so the report stays free of sensitive data.
+    """
+    plugin_py = path / "plugin.py"
+    if not plugin_py.is_file():
+        return None
+    module_name = (
+        f"_nova_plugin_caps_{re.sub(r'\\W', '_', path.name)}_{uuid.uuid4().hex[:8]}"
+    )
+    spec = importlib.util.spec_from_file_location(module_name, plugin_py)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    try:
+        try:
+            spec.loader.exec_module(module)
+        except Exception:
+            return None
+        register = getattr(module, "register", None)
+        if not callable(register):
+            return None
+        from nova.plugins import PluginContext
+
+        ctx = PluginContext()
+        try:
+            register(ctx)
+        except Exception:
+            return None
+        return {
+            "agents": [a.key for a in ctx.agents if isinstance(a.key, str)],
+            "skills": [s.name for s in ctx.skills if isinstance(s.name, str)],
+            "tools": [
+                {
+                    "name": t.name,
+                    "requires_approval": bool(t.requires_approval),
+                    "sub_agent_visible": bool(t.sub_agent_visible),
+                }
+                for t in ctx.tools
+                if isinstance(t.name, str)
+            ],
+            "hooks": [f"{h.event}:{h.match}" for h in ctx.hooks],
+        }
+    finally:
+        sys.modules.pop(module_name, None)
+
+
+def _diff_capabilities(
+    old: _Capabilities | None, new: _Capabilities
+) -> dict[str, list[str]]:
+    """Diff old vs new capability summaries into added/removed name lists."""
+    old_tools = {t["name"]: t for t in (old["tools"] if old else [])}
+    new_tools = {t["name"]: t for t in new["tools"]}
+    old_hooks = set(old["hooks"] if old else [])
+    new_hooks = set(new["hooks"])
+    old_agents = set(old["agents"] if old else [])
+    new_agents = set(new["agents"])
+    old_skills = set(old["skills"] if old else [])
+    new_skills = set(new["skills"])
+    perm_changed = [
+        f"{name}{_tool_flags(new_tools[name])}"
+        for name in sorted(set(old_tools) & set(new_tools))
+        if (
+            new_tools[name]["requires_approval"]
+            and not old_tools[name]["requires_approval"]
+        )
+        or (
+            new_tools[name]["sub_agent_visible"]
+            and not old_tools[name]["sub_agent_visible"]
+        )
+    ]
+    return {
+        "added_agents": sorted(new_agents - old_agents),
+        "removed_agents": sorted(old_agents - new_agents),
+        "added_skills": sorted(new_skills - old_skills),
+        "removed_skills": sorted(old_skills - new_skills),
+        "added_tools": [
+            f"{tool}{_tool_flags(new_tools[tool])}"
+            for tool in sorted(set(new_tools) - set(old_tools))
+        ],
+        "removed_tools": sorted(set(old_tools) - set(new_tools)),
+        "added_hooks": sorted(new_hooks - old_hooks),
+        "removed_hooks": sorted(old_hooks - new_hooks),
+        "perm_changed": perm_changed,
+    }
+
+
+def _write_capability_report(
+    out: TextIO,
+    name: str,
+    updating: bool,
+    new: _Capabilities,
+    diff: dict[str, list[str]],
+) -> None:
+    """Print the install/update capability diff without sensitive values."""
+    if not updating:
+        out.write(f"Plugin {name} capabilities to install:\n")
+        out.write(f"  agents: {', '.join(new['agents']) or '-'}\n")
+        out.write(f"  skills: {', '.join(new['skills']) or '-'}\n")
+        out.write(
+            "  tools: "
+            f"{', '.join(t['name'] + _tool_flags(t) for t in new['tools']) or '-'}\n"
+        )
+        out.write(f"  hooks: {', '.join(new['hooks']) or '-'}\n")
+        return
+    out.write(f"Plugin {name} update changes:\n")
+    labels = (
+        ("added_agents", "新增 agents"),
+        ("removed_agents", "移除 agents"),
+        ("added_skills", "新增 skills"),
+        ("removed_skills", "移除 skills"),
+        ("added_tools", "新增 tools"),
+        ("removed_tools", "移除 tools"),
+        ("added_hooks", "新增 hooks"),
+        ("removed_hooks", "移除 hooks"),
+        ("perm_changed", "权限变化 tools"),
+    )
+    changed = False
+    for key, label in labels:
+        for item in diff[key]:
+            out.write(f"  {label}: {item}\n")
+            changed = True
+    if not changed:
+        out.write("  无变化。\n")
+
+
 async def install_plugin(
     source: str,
     settings: Settings,
     force: bool = False,
+    consent: bool = False,
     *,
     out: TextIO | None = None,
     err: TextIO | None = None,
@@ -179,12 +333,15 @@ async def install_plugin(
         source: Local directory, ``.zip`` file or git URL.
         settings: Runtime settings, normally from ``get_settings()``.
         force: Replace the installed plugin of the same name.
+        consent: Confirm the printed capability diff (required when the
+            install adds tools, hooks, or tool permission flags).
         out: Stream for the report, defaults to stdout.
         err: Stream for failures, defaults to stderr.
 
     Returns:
         ``0`` when installed, ``1`` when the source is unusable, the name is
-        taken, or the staged plugin lacks ``plugin.toml`` / ``plugin.py``.
+        taken, consent is missing for new tools/hooks, or the staged plugin
+        lacks ``plugin.toml`` / ``plugin.py``.
     """
     out = out or sys.stdout
     err = err or sys.stderr
@@ -204,10 +361,24 @@ async def install_plugin(
             err.write(f"install: {source}: plugin.toml has no name\n")
             return EXIT_ERROR
         dest = root / name
-        if dest.exists():
-            if not force:
-                err.write(f"install: {dest} exists; re-run with --force\n")
+        updating = dest.exists()
+        if updating and not force:
+            err.write(f"install: {dest} exists; re-run with --force\n")
+            return EXIT_ERROR
+        old_caps = _collect_capabilities(dest) if updating else None
+        new_caps = _collect_capabilities(staged)
+        if new_caps is not None:
+            diff = _diff_capabilities(old_caps, new_caps)
+            _write_capability_report(out, name, updating, new_caps, diff)
+            needs = bool(
+                diff["added_tools"] or diff["added_hooks"] or diff["perm_changed"]
+            )
+            if needs and not consent:
+                err.write(
+                    "review the changes above; re-run with --consent to install\n"
+                )
                 return EXIT_ERROR
+        if updating:
             shutil.rmtree(dest, ignore_errors=True)
         root.mkdir(parents=True, exist_ok=True)
         try:

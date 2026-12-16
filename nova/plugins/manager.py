@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import inspect
 import json
 import logging
 import re
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -171,7 +173,11 @@ class PluginManager:
         self._sections: list[PromptSection] = []
         self._tool_specs: list[tuple[str, ToolSpec]] = []
         self._hook_specs: list[tuple[str, HookSpec]] = []
+        self._cleanups: list[tuple[str, Callable[..., object]]] = []
         self._status: dict[str, dict[str, object]] = {}
+        self._mcp_servers: dict[str, dict] = {}
+        self._mcp_sources: dict[str, str] = {}
+        self._bundle_plugins: set[str] = set()
 
     @classmethod
     def get_shared(cls) -> PluginManager:
@@ -190,11 +196,27 @@ class PluginManager:
 
     async def reload_plugins(self) -> None:
         async with self._lock:
+            await self._run_cleanups()
             await self._scan()
             self._loaded = True
         from nova.app import runtime as _runtime
 
         _runtime._registry_cache.clear()
+
+    async def _run_cleanups(self) -> None:
+        pending = list(self._cleanups)
+        self._cleanups = []
+        for plugin_name, callback in pending:
+            try:
+                result = callback()
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:
+                log.warning(
+                    "Plugin '%s': on_shutdown cleanup raised",
+                    plugin_name,
+                    exc_info=True,
+                )
 
     async def _scan(self) -> None:
         settings = get_settings()
@@ -203,6 +225,9 @@ class PluginManager:
         root = home / "plugins"
         contexts: dict[str, PluginContext] = {}
         markers: list[str] = []
+        pending_mcp: dict[str, dict] = {}
+        pending_mcp_sources: dict[str, str] = {}
+        pending_bundle: set[str] = set()
         if root.is_dir():
             for entry in sorted(root.iterdir()):
                 if not entry.is_dir():
@@ -218,36 +243,69 @@ class PluginManager:
                     continue
                 if not _manifest_allows(manifest):
                     continue
+                from nova.plugins import bundle as bundle_loader
+
                 module_path = entry / "plugin.py"
-                if not module_path.is_file():
+                bundle = False
+                bundle_mcp: dict[str, dict] = {}
+                if module_path.is_file():
+                    module = _load_module(name, module_path)
+                    if module is None:
+                        continue
+                    register = getattr(module, "register", None)
+                    if not callable(register):
+                        log.warning(
+                            "Skipping plugin '%s': register(ctx) is missing", name
+                        )
+                        continue
+                    ctx = PluginContext(
+                        options=_plugin_options(manifest, settings, name)
+                    )
+                    try:
+                        register(ctx)
+                    except Exception:
+                        log.warning(
+                            "Skipping plugin '%s': register() raised",
+                            name,
+                            exc_info=True,
+                        )
+                        continue
+                elif bundle_loader.is_bundle_dir(entry):
+                    bundle = True
+                    ctx = PluginContext(
+                        options=_plugin_options(manifest, settings, name)
+                    )
+                    ctx, bundle_mcp = bundle_loader.load_bundle(entry, name)
+                else:
                     log.warning("Skipping plugin '%s': plugin.py is missing", name)
                     continue
-                module = _load_module(name, module_path)
-                if module is None:
-                    continue
-                register = getattr(module, "register", None)
-                if not callable(register):
-                    log.warning("Skipping plugin '%s': register(ctx) is missing", name)
-                    continue
-                ctx = PluginContext(options=_plugin_options(manifest, settings, name))
-                try:
-                    register(ctx)
-                except Exception:
-                    log.warning(
-                        "Skipping plugin '%s': register() raised", name, exc_info=True
-                    )
-                    continue
                 contexts[name] = ctx
+                for server, config in bundle_mcp.items():
+                    if server in pending_mcp:
+                        log.warning(
+                            "Plugin '%s': MCP server '%s' already provided by '%s'",
+                            name,
+                            server,
+                            pending_mcp_sources.get(server, "?"),
+                        )
+                        continue
+                    pending_mcp[server] = config
+                    pending_mcp_sources[server] = name
                 version = str(manifest.get("version") or "0")
                 try:
                     mtime_toml = int((entry / "plugin.toml").stat().st_mtime)
                 except OSError:
                     mtime_toml = 0
-                try:
-                    mtime_py = int((entry / "plugin.py").stat().st_mtime)
-                except OSError:
-                    mtime_py = 0
+                if bundle:
+                    mtime_py = bundle_loader.bundle_mtime(entry)
+                else:
+                    try:
+                        mtime_py = int((entry / "plugin.py").stat().st_mtime)
+                    except OSError:
+                        mtime_py = 0
                 markers.append(f"{name}@{version}:{mtime_toml}:{mtime_py}")
+                if bundle:
+                    pending_bundle.add(name)
         self._marker = ",".join(sorted(markers))
         if disabled:
             self._marker += "|disabled:" + ",".join(sorted(disabled))
@@ -255,9 +313,13 @@ class PluginManager:
         self._sections = []
         self._tool_specs = []
         self._hook_specs = []
+        self._cleanups = []
         self._status = {}
+        self._mcp_servers = pending_mcp
+        self._mcp_sources = pending_mcp_sources
+        self._bundle_plugins = pending_bundle
         for name, ctx in contexts.items():
-            await self._seed(name, ctx)
+            await self._seed(name, ctx, bundle=name in pending_bundle)
 
     def _read_manifest(self, entry: Path) -> dict[str, object] | None:
         path = entry / "plugin.toml"
@@ -279,7 +341,9 @@ class PluginManager:
             return None
         return manifest
 
-    async def _seed(self, plugin_name: str, ctx: PluginContext) -> None:
+    async def _seed(
+        self, plugin_name: str, ctx: PluginContext, bundle: bool = False
+    ) -> None:
         from nova.config.service import AgentCreateRequest, ConfigService
         from nova.db import get_default_data_source
 
@@ -348,6 +412,8 @@ class PluginManager:
             self._tool_specs.append((plugin_name, tool_spec))
         for hook_spec in ctx.hooks:
             self._hook_specs.append((plugin_name, hook_spec))
+        for cleanup in ctx.cleanups:
+            self._cleanups.append((plugin_name, cleanup))
         self._status[plugin_name] = {
             "agents": [a.key for a in ctx.agents],
             "skills": [s.name for s in ctx.skills],
@@ -355,6 +421,7 @@ class PluginManager:
             "tools": [t.name for t in ctx.tools],
             "hooks": [f"{h.event}:{h.match}" for h in ctx.hooks],
             "options_keys": sorted(str(k) for k in ctx.options),
+            "bundle": bundle,
         }
         # Sidecar for `nova plugins remove`: which DB rows this plugin seeded,
         # so removal can clean them up without re-running the plugin.
@@ -389,8 +456,26 @@ class PluginManager:
     def plugin_hooks(self) -> list[tuple[str, HookSpec]]:
         return list(self._hook_specs)
 
+    def plugin_mcp_servers(self) -> dict[str, dict]:
+        return dict(self._mcp_servers)
+
+    def plugin_mcp_sources(self) -> dict[str, str]:
+        return dict(self._mcp_sources)
+
+    def is_bundle_plugin(self, name: str) -> bool:
+        return name in self._bundle_plugins
+
     def status(self) -> dict[str, dict[str, object]]:
         return {name: dict(info) for name, info in self._status.items()}
+
+
+def merge_mcp_servers(
+    settings_servers: dict[str, dict], plugin_servers: dict[str, dict]
+) -> dict[str, dict]:
+    """Merge bundle MCP servers under config servers; settings wins on conflict."""
+    merged = dict(plugin_servers)
+    merged.update(settings_servers)
+    return merged
 
 
 def get_shared() -> PluginManager:
@@ -407,6 +492,10 @@ def get_plugin_marker() -> str:
 
 async def reload_plugins() -> None:
     await PluginManager.get_shared().reload_plugins()
+
+
+async def shutdown_plugins() -> None:
+    await PluginManager.get_shared()._run_cleanups()
 
 
 def _reset_for_tests() -> None:
