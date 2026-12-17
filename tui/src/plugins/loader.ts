@@ -102,7 +102,17 @@ export async function loadTuiPlugins(
     opts: LoadTuiPluginsOptions = {},
 ): Promise<LoadTuiPluginsResult> {
     const configPath = opts.configPath ?? join(novaHome(), "tui.json");
-    const tuiRoot = opts.tuiRoot ?? resolve(import.meta.dir, "..", "..");
+    // In dev the loader runs from tui/src/plugins; in the built bundle it runs
+    // from tui/dist; `nova tui` also starts with cwd = the tui package root.
+    // Try all of them when no explicit root is given so `./plugins/...` works
+    // in every launch mode.
+    const tuiRoots = opts.tuiRoot
+        ? [opts.tuiRoot]
+        : [
+              resolve(import.meta.dir, "..", ".."),
+              resolve(import.meta.dir, ".."),
+              process.cwd(),
+          ];
     const loaded: string[] = [];
     const errors: string[] = [];
 
@@ -138,7 +148,7 @@ export async function loadTuiPlugins(
         } else {
             const candidates = [
                 resolve(dirname(configPath), parsed.path),
-                resolve(tuiRoot, parsed.path),
+                ...tuiRoots.map((root) => resolve(root, parsed.path)),
             ];
             resolved = candidates.find((candidate) => existsSync(candidate));
         }
