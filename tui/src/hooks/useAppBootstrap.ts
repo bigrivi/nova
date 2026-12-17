@@ -38,12 +38,18 @@ export function useAppBootstrap(): void {
             if (!agent?.provider || !agent?.model) {
                 return;
             }
-            useChatStore.setState({
+            const chat = useChatStore.getState();
+            // Don't clobber a route already chosen for the active view (e.g. the
+            // user picked a model, or a restored session was opened, before
+            // this fetch resolved).
+            if (chat.provider || chat.model) {
+                return;
+            }
+            chat.setAgent(agent.key ?? "main", agent.name ?? "Nova");
+            chat.setRoute({
                 provider: agent.provider,
                 model: agent.model,
                 reasoningEffort: agent.reasoning_effort ?? "",
-                agentKey: agent.key ?? "main",
-                agentName: agent.name ?? "Nova",
             });
         },
     );

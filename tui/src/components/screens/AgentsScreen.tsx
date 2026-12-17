@@ -22,13 +22,11 @@ export function AgentsScreen({ deletable }: { deletable: boolean }) {
         const agent = agents.find((record) => record.key === value);
         if (!agent) return;
         if (!deletable) {
-            useChatStore.setState({
-                agentKey: agent.key,
-                agentName: agent.name,
-                ...(agent.provider && agent.model
-                    ? { provider: agent.provider, model: agent.model }
-                    : {}),
-            });
+            const chat = useChatStore.getState();
+            chat.setAgent(agent.key, agent.name);
+            if (agent.provider && agent.model) {
+                chat.setRoute({ provider: agent.provider, model: agent.model });
+            }
             useScreenStore.getState().close();
             return;
         }

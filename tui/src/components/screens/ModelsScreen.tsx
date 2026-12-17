@@ -26,7 +26,10 @@ export function ModelsScreen() {
         useScreenStore.getState().close();
         const nextEffort =
             model.efforts.length > 0 ? model.efforts[0] : "";
-        useChatStore.setState({
+        // setRoute writes the active tab's slice (and mirrors to the top level).
+        // A raw setState only changed the top level, so the next slice write
+        // (sending a message) mirrored the old model back over the pick.
+        useChatStore.getState().setRoute({
             provider: model.provider,
             model: model.model,
             reasoningEffort: nextEffort,

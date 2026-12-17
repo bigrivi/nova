@@ -35,7 +35,11 @@ export function VariantsScreen() {
 
     async function handleSelect(value: string): Promise<void> {
         useScreenStore.getState().close();
-        useChatStore.setState({ reasoningEffort: value });
+        useChatStore.getState().setRoute({
+            provider,
+            model,
+            reasoningEffort: value,
+        });
         try {
             // Same target rule as the model picker: the open conversation's agent.
             await updateAgent(useChatStore.getState().agentKey || "main", {
