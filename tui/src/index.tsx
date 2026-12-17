@@ -13,6 +13,8 @@ import {
     installTabPersistence,
 } from "./lib/tab-persistence.ts";
 import { ensureStartupDraft } from "./lib/tab-actions.ts";
+import { loadTuiPlugins } from "./plugins/loader.ts";
+import { disposeTuiPlugins } from "./plugins/registry.ts";
 
 if (!process.env.OTUI_ASSET_ROOT) {
     process.env.OTUI_ASSET_ROOT = join(import.meta.dir, "..", "node_modules");
@@ -27,6 +29,7 @@ async function exitApp(): Promise<void> {
         return;
     }
     exiting = true;
+    disposeTuiPlugins();
     try {
         if (renderer && !renderer.isDestroyed) {
             renderer.destroy();
@@ -58,6 +61,20 @@ async function main(): Promise<void> {
     // user can leave or type into, not a mode without one.
     ensureStartupDraft();
 
+    // Plugins fill slots (e.g. home_logo) before the first frame; a broken
+    // plugin must never stop the TUI from starting.
+    let pluginErrors: string[] = [];
+    try {
+        pluginErrors = (await loadTuiPlugins()).errors;
+        if (pluginErrors.length > 0) {
+            console.error(`[tui plugin] ${pluginErrors.join("; ")}`);
+        }
+    } catch (err: unknown) {
+        console.error(
+            `[tui plugin] load failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+    }
+
     // The Composer/Filter inputs own focus; clicking a scrollbox or a message
     // must not steal it, otherwise typing stops after a wheel/selection.
     renderer = await createCliRenderer({ exitOnCtrlC: false, autoFocus: false });
@@ -71,6 +88,12 @@ async function main(): Promise<void> {
     });
     createRoot(renderer).render(<AppProvider><App onExit={() => void exitApp()} /></AppProvider>);
     renderer.start();
+    // After the first frame, so the toast does not race startup rendering.
+    if (pluginErrors.length > 0) {
+        useToastStore.getState().show(
+            `TUI plugin${pluginErrors.length === 1 ? "" : "s"} failed to load (${pluginErrors.length})`,
+        );
+    }
 
     const shutdown = () => void exitApp();
     process.on("SIGINT", shutdown);
