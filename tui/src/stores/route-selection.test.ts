@@ -69,6 +69,31 @@ describe("route selection", () => {
         expect(useChatStore.getState().reasoningEffort).toBe("high");
     });
 
+    test("different session tabs keep their own models across switches", () => {
+        const tabA = useTabStore.getState().create({ sessionId: "sA", title: "A" });
+        const tabB = useTabStore.getState().create({ sessionId: "sB", title: "B" });
+
+        useTabStore.getState().select(tabA.id);
+        useChatStore.getState().activate(tabA.id, null, "sA");
+        useChatStore.getState().setRoute({ provider: "oc2api", model: "deepseek-v4.1-flash-free" });
+
+        useTabStore.getState().select(tabB.id);
+        useChatStore.getState().activate(tabB.id, tabA.id, "sB");
+        useChatStore.getState().setRoute({ provider: "opencode-go", model: "hungerg-free" });
+
+        // Back to A: its own pick is still there, and sending keeps it.
+        useTabStore.getState().select(tabA.id);
+        useChatStore.getState().activate(tabA.id, tabB.id, "sA");
+        expect(useChatStore.getState().model).toBe("deepseek-v4.1-flash-free");
+        useChatStore.getState().addUserMessage("hi", undefined, tabA.id, "sA");
+        expect(useChatStore.getState().model).toBe("deepseek-v4.1-flash-free");
+
+        // B still has its own model.
+        useTabStore.getState().select(tabB.id);
+        useChatStore.getState().activate(tabB.id, tabA.id, "sB");
+        expect(useChatStore.getState().model).toBe("hungerg-free");
+    });
+
     test("setAgent updates the active tab slice and the top level", () => {
         const tab = useTabStore.getState().create({ sessionId: "s2" });
         useTabStore.getState().select(tab.id);
