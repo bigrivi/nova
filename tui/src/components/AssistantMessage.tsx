@@ -1,39 +1,36 @@
 /** Assistant message card: renders by parts (markdown / reasoning / tool-call) */
-import { useState } from "react";
+import { memo } from "react";
 import { useTheme } from "../context/theme.tsx";
-import { groupAssistantParts } from "../lib/group-parts.ts";
+import { groupAssistantParts, type AssistantRenderItem } from "../lib/group-parts.ts";
 import type { MessagePart, TuiMessage } from "../stores/chat-store.ts";
+import {
+    useExpandStore,
+    useExpanded,
+} from "../stores/expand-store.ts";
 import { ExploredGroup } from "./ExploredGroup.tsx";
 import { MarkdownPart } from "./parts/MarkdownPart.tsx";
 import { ReasoningPart } from "./parts/ReasoningPart.tsx";
 import { ThinkingSpinner } from "./parts/ThinkingSpinner.tsx";
 import { ToolCallPartView } from "./parts/ToolCallPart.tsx";
 
-export function AssistantMessage({ message }: { message: TuiMessage }) {
+export const AssistantMessage = memo(function AssistantMessage({
+    message,
+}: {
+    message: TuiMessage;
+}) {
     const isStreaming = message.status === "streaming";
-    const [expanded, setExpanded] = useState<Record<string, boolean>>({});
     const items = groupAssistantParts(message.id, message.parts);
     const theme = useTheme();
-
-    const toggle = (key: string) =>
-        setExpanded((state) => ({
-            ...state,
-            [key]: !state[key],
-        }));
 
     return (
         <box flexDirection="column" paddingX={2}>
             {items.map((item) =>
                 item.kind === "explore" ? (
-                    <ExploredGroup
-                        key={item.key}
-                        parts={item.parts}
-                        expanded={Boolean(expanded[item.key])}
-                        onToggle={() => toggle(item.key)}
-                    />
+                    <ExploreRow key={item.key} item={item} />
                 ) : (
                     <PartView
                         key={`${message.id}:part:${item.index}`}
+                        stateKey={`${message.id}:part:${item.index}`}
                         part={item.part}
                         streaming={isStreaming}
                     />
@@ -49,14 +46,34 @@ export function AssistantMessage({ message }: { message: TuiMessage }) {
             ) : null}
         </box>
     );
+});
+
+/** Exploration groups keep their expanded state in the shared expand store, so
+ *  switching tabs or Ctrl+O does not reset them. */
+function ExploreRow({
+    item,
+}: {
+    item: Extract<AssistantRenderItem, { kind: "explore" }>;
+}) {
+    const expanded = useExpanded(item.key);
+    const toggle = useExpandStore((state) => state.toggle);
+    return (
+        <ExploredGroup
+            parts={item.parts}
+            expanded={expanded}
+            onToggle={() => toggle(item.key)}
+        />
+    );
 }
 
 function PartView({
     part,
     streaming,
+    stateKey,
 }: {
     part: MessagePart;
     streaming: boolean;
+    stateKey: string;
 }) {
     const theme = useTheme();
     switch (part.type) {
@@ -73,7 +90,7 @@ function PartView({
                 </box>
             );
         case "reasoning":
-            return <ReasoningPart part={part} />;
+            return <ReasoningPart part={part} stateKey={stateKey} />;
         case "tool-call":
             return <ToolCallPartView part={part} />;
         case "pending":

@@ -30,16 +30,21 @@ export function QueuedActionsScreen({ queueId }: { queueId: string }) {
         }
         useChatStore.getState().removeQueuedTurn(queueId);
         useScreenStore.getState().close();
-        useToastStore.getState().show("Removed queued message");
+        useToastStore
+            .getState()
+            .show(turn?.steer ? "Removed pending steer" : "Removed queued message");
     }
 
     return (
         <SearchableList
-            title="Queued message"
+            title={turn?.steer ? "Pending steer" : "Queued message"}
             items={
                 turn
                     ? [
-                          { label: "Delete", value: "delete" },
+                          {
+                              label: turn.steer ? "Cancel steer" : "Delete",
+                              value: "delete",
+                          },
                           { label: "Copy text", value: "copy" },
                       ]
                     : []

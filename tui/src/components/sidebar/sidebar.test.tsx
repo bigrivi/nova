@@ -6,6 +6,7 @@ const { App } = await import("../App.tsx");
 const { AppProvider } = await import("../../context/app.tsx");
 const { useChatStore } = await import("../../stores/chat-store.ts");
 const { useCtxStore } = await import("../../stores/ctx-store.ts");
+const { useGoalStore } = await import("../../stores/goal-store.ts");
 const { useSidebarStore } = await import("../../stores/sidebar-store.ts");
 const { useTabStore } = await import("../../stores/tab-store.ts");
 const { useTodoStore } = await import("../../stores/todo-store.ts");
@@ -89,16 +90,46 @@ test("a wide terminal docks the panel beside the transcript", async () => {
     expect(frame).toContain("Nova TUI");
 });
 
-test("a narrow terminal has no room to dock the panel", async () => {
+test("the panel shows the active goal objective", async () => {
+    seed(true);
+    const setup = await render(120);
+    // Seed after the initial goal refresh, which has no backend in this test.
+    act(() =>
+        useGoalStore.getState().setGoal("s1", {
+            id: "goal-1",
+            objective: "ship the release",
+            status: "active",
+            reason: "",
+            rounds: 2,
+            max_rounds: 8,
+            stalls: 0,
+            updated_at: 0,
+            token_budget: null,
+            tokens_used: 0,
+            parse_failures: 0,
+            transport_failures: 0,
+        }),
+    );
+    await settle(setup);
+    const frame = setup.captureCharFrame();
+    setup.renderer.destroy();
+
+    expect(frame).toContain("Goal");
+    expect(frame).toContain("round 2/8");
+    expect(frame).toContain("ship the release");
+});
+
+test("a narrow terminal opens the panel full-screen instead of docking it", async () => {
     seed(true);
     const setup = await render(80);
     const frame = setup.captureCharFrame();
     setup.renderer.destroy();
 
-    // 40 columns of panel beside 72 columns of transcript do not fit, and the
-    // panel is not painted over the transcript instead.
-    expect(frame).not.toContain("wire the panel");
-    expect(frame).toContain("hello");
+    // 40 columns of panel beside 72 columns of transcript do not fit, so the
+    // panel covers the transcript instead of squeezing it.
+    expect(frame).toContain("wire the panel");
+    expect(frame).toContain("esc to close");
+    expect(frame).not.toContain("hello");
 });
 
 test("the tab strip spans the terminal above the docked panel", async () => {

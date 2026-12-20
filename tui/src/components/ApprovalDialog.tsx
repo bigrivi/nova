@@ -15,10 +15,9 @@ export function ApprovalDialog({ pending }: { pending: ApprovalPending }) {
     const theme = useTheme();
     const { title, block, scope } = approvalCopy(pending);
     const color = pending.dangerous ? theme.feedback.error : theme.feedback.running;
-    const queuedHere = useApprovalStore(
-        (state) =>
-            state.queue.filter((item) => item.sessionId === pending.sessionId)
-                .length,
+    const queue = useApprovalStore((state) => state.queue);
+    const queuedHere = queue.filter(
+        (item) => item.sessionId === pending.sessionId,
     );
     // A dangerous command defaults to Reject: Enter on a freshly-shown dialog
     // must not approve it by accident.
@@ -133,9 +132,9 @@ export function ApprovalDialog({ pending }: { pending: ApprovalPending }) {
         >
             <box flexDirection="row" justifyContent="space-between" gap={2}>
                 <text fg={color}>{title}</text>
-                {queuedHere > 0 ? (
+                {queuedHere.length > 0 ? (
                     <text fg={theme.text.muted} flexShrink={0}>
-                        {`1 of ${queuedHere + 1} waiting`}
+                        {`1 of ${queuedHere.length + 1} waiting`}
                     </text>
                 ) : null}
             </box>
@@ -184,6 +183,38 @@ export function ApprovalDialog({ pending }: { pending: ApprovalPending }) {
                     <text fg={theme.text.muted} content="[n] Reject" />
                 </box>
             )}
+            {queuedHere.length > 0 ? (
+                <box flexDirection="column" marginTop={1}>
+                    <text
+                        fg={theme.text.muted}
+                        content="Waiting behind this:"
+                    />
+                    {queuedHere.slice(0, 2).map((item) => {
+                        const detail =
+                            item.command ||
+                            item.description ||
+                            approvalCopy(item).title;
+                        const prefix = item.toolName
+                            ? `${item.toolName}: `
+                            : "";
+                        return (
+                            <text
+                                key={item.requestId}
+                                fg={theme.text.muted}
+                                wrapMode="none"
+                                truncate
+                                content={`  · ${prefix}${detail}`}
+                            />
+                        );
+                    })}
+                    {queuedHere.length > 2 ? (
+                        <text
+                            fg={theme.text.faint}
+                            content={`  … +${queuedHere.length - 2} more`}
+                        />
+                    ) : null}
+                </box>
+            ) : null}
         </box>
     );
 }

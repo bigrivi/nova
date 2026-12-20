@@ -104,16 +104,30 @@ test("a dangerous approval can be moved to Approve and confirmed", async () => {
     setup.renderer.destroy();
 });
 
-test("a queued approval shows how many more are waiting", async () => {
+test("a queued approval shows how many more are waiting and what they are", async () => {
     useApprovalStore.getState().setPending({ ...PENDING, requestId: "r1" });
-    useApprovalStore.getState().setPending({ ...PENDING, requestId: "r2" });
-    useApprovalStore.getState().setPending({ ...PENDING, requestId: "r3" });
+    useApprovalStore.getState().setPending({
+        ...PENDING,
+        requestId: "r2",
+        command: "npm test",
+        description: "",
+    });
+    useApprovalStore.getState().setPending({
+        ...PENDING,
+        requestId: "r3",
+        command: "git status",
+        description: "",
+    });
 
     const setup = await testRender(
         <ApprovalDialog pending={{ ...PENDING, requestId: "r1" }} />,
-        { width: 90, height: 14 },
+        { width: 90, height: 18 },
     );
     await settle(setup);
-    expect(setup.captureCharFrame()).toContain("1 of 3 waiting");
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("1 of 3 waiting");
+    expect(frame).toContain("Waiting behind this");
+    expect(frame).toContain("npm test");
+    expect(frame).toContain("git status");
     setup.renderer.destroy();
 });

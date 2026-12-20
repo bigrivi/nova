@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { useCompactionStore } from "../../stores/compaction-store.ts";
 import { useTheme } from "../../context/theme.tsx";
 
@@ -15,7 +15,7 @@ function formatTokens(count: number): string {
     return `${(count / 1000).toFixed(1)}k`;
 }
 
-export function CompactionBanner() {
+export const CompactionBanner = memo(function CompactionBanner() {
     const theme = useTheme();
     const compacting = useCompactionStore((s) => s.compacting);
     const messageCount = useCompactionStore((s) => s.messageCount);
@@ -48,4 +48,4 @@ export function CompactionBanner() {
             </text>
         </box>
     );
-}
+});

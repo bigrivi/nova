@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { useTabStore, type SessionTab } from "../stores/tab-store.ts";
 import { useChatStore } from "../stores/chat-store.ts";
+import { clearDraft } from "./composer-drafts.ts";
 import { WORKSPACE_DIR } from "../workspace.ts";
 
 type PersistedView = {
@@ -202,10 +203,11 @@ export function pruneRestoredTabs(validSessionIds: Set<string>): void {
             !validSessionIds.has(tab.sessionId),
     );
     if (dead.length > 0) {
-        state.removeTabs(dead.map((tab) => tab.id));
         for (const tab of dead) {
+            clearDraft(tab.id);
             useChatStore.getState().remove(tab.id);
         }
+        state.removeTabs(dead.map((tab) => tab.id));
     }
     restoredSessionIds.clear();
 }

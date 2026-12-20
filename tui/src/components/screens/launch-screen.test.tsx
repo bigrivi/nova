@@ -120,6 +120,35 @@ test("a missing model is called out on the launch screen", async () => {
     expect(setup.captureCharFrame()).not.toContain("No model selected");
 });
 
+test("clicking the no-model notice opens the connect screen", async () => {
+    useChatStore.setState({ ...EMPTY, provider: "", model: "" });
+    const setup = await render();
+    act(() => useChatStore.setState({ provider: "", model: "" }));
+    await settle(setup);
+    const lines = setup.captureCharFrame().split("\n");
+    const row = lines.findIndex((line) => line.includes("No model selected"));
+    expect(row).toBeGreaterThanOrEqual(0);
+    const col = lines[row]!.indexOf("No model selected");
+    await act(async () => {
+        await setup.mockMouse.click(col + 2, row);
+    });
+    await settle(setup);
+    expect(useScreenStore.getState().current?.kind).toBe("connect-provider");
+});
+
+test("a modal screen hides the launch card behind its panel", async () => {
+    useChatStore.setState(EMPTY);
+    const setup = await render();
+    expect(setup.captureCharFrame()).toContain("Ask anything");
+
+    act(() => useScreenStore.setState({ current: { kind: "sessions" } }));
+    await settle(setup);
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("Sessions");
+    expect(frame).not.toContain("Ask anything");
+    expect(frame).not.toContain("╭");
+});
+
 test("the mark collapses on narrow terminals and hides on short ones", async () => {
     useChatStore.setState(EMPTY);
     const narrow = await render(50, 24);

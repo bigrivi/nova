@@ -9,6 +9,7 @@ import { exitSubagentView } from "../lib/subagent-nav.ts";
 import { useApprovalStore } from "../stores/approval-store.ts";
 import { useAskUserStore } from "../stores/ask-user-store.ts";
 import { useChatStore } from "../stores/chat-store.ts";
+import { useScreenStore } from "../stores/screen-store.ts";
 import { useTabStore } from "../stores/tab-store.ts";
 import { submitAskAnswers, submitAskCancel } from "../stream/chat-stream.ts";
 import { ApprovalDialog } from "./ApprovalDialog.tsx";
@@ -29,10 +30,17 @@ type BottomDockProps = {
 function NoModelNotice() {
     const theme = useTheme();
     return (
-        <box marginTop={1}>
+        <box
+            marginTop={1}
+            onMouseUp={() =>
+                useScreenStore
+                    .getState()
+                    .open({ kind: "connect-provider" })
+            }
+        >
             <text
                 fg={theme.feedback.running}
-                content="No model selected — /connect to add a provider, or /models"
+                content="No model selected — /connect to add a provider (click to open)"
             />
         </box>
     );
@@ -50,6 +58,7 @@ export function BottomDock({
     const askTabId = useAskUserStore((state) => state.activeTabId);
     const approval = useApprovalStore((state) => state.pending);
     const needsModel = useChatStore((state) => !state.provider || !state.model);
+    const screenOpen = useScreenStore((state) => state.current !== null);
     // The dialog belongs to the tab that raised it. Showing it on another tab
     // asked the user to answer a question about a transcript they cannot see.
     const activeTabId = useTabStore((state) => state.activeId);
@@ -117,6 +126,11 @@ export function BottomDock({
                 </box>
             </box>
         );
+    }
+    // A modal screen from the launch screen covers the whole terminal; leaving
+    // the launch card behind it only showed its border beside the panel.
+    if (launching && screenOpen) {
+        return null;
     }
     return (
         <box

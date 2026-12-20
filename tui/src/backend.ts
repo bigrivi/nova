@@ -34,6 +34,14 @@ const ANNOUNCE_TIMEOUT_MS = 20_000;
 const STOP_GRACE_MS = 2_000;
 
 let child: ChildProcess | null = null;
+let startupError: string | null = null;
+
+/** Take the startup failure recorded by the last startBackend, if any. */
+export function takeBackendStartupError(): string | null {
+    const error = startupError;
+    startupError = null;
+    return error;
+}
 
 function pickPython(): string {
     // Explicit env var takes priority; otherwise probe the known venvs in order
@@ -200,6 +208,7 @@ async function spawnBackend(): Promise<string | null> {
  *  until then the record only dedupes launches that do not overlap.
  */
 export async function startBackend(): Promise<void> {
+    startupError = null;
     const registered = readRegistration();
     if (
         registered !== null &&
@@ -210,12 +219,20 @@ export async function startBackend(): Promise<void> {
         return;
     }
 
-    const announced = await spawnBackend();
+    let announced: string | null = null;
+    try {
+        announced = await spawnBackend();
+    } catch (err) {
+        startupError = `Nova backend failed to start: ${
+            err instanceof Error ? err.message : String(err)
+        }`;
+    }
     if (announced !== null) {
         setApiBase(announced);
         return;
     }
-
+    startupError ??=
+        "Nova backend did not answer — check ~/.nova/logs/nova.log or run `nova serve` in another terminal.";
     setApiBase(`http://127.0.0.1:${backendPort()}`);
 }
 

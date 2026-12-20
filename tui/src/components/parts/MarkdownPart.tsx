@@ -1,6 +1,6 @@
 import { SyntaxStyle, getTreeSitterClient } from "@opentui/core";
 import { useRenderer } from "@opentui/react";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { useTheme } from "../../context/theme.tsx";
 import type { Theme } from "../../themes/index.ts";
 
@@ -54,7 +54,7 @@ export function buildSyntaxStyles(theme: Theme) {
 } as const;
 }
 
-export function MarkdownPart({
+export const MarkdownPart = memo(function MarkdownPart({
     text,
     streaming,
 }: {
@@ -77,4 +77,4 @@ export function MarkdownPart({
             conceal
         />
     );
-}
+});

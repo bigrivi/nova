@@ -137,13 +137,7 @@ const COMMAND_TABLE = new Map<string, CommandHandler>([
     ["quit", (ctx) => ctx.onExit()],
     ["exit", (ctx) => ctx.onExit()],
     ["sessions", openScreen({ kind: "sessions" })],
-    [
-        "sidebar",
-        () =>
-            useSidebarStore
-                .getState()
-                .toggleAt(useSidebarStore.getState().width),
-    ],
+    ["sidebar", () => useSidebarStore.getState().toggle()],
     ["connect", openScreen({ kind: "connect-provider" })],
     ["models", openScreen({ kind: "models" })],
     ["agents", openScreen({ kind: "agents" })],

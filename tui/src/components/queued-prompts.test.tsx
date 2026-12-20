@@ -45,6 +45,27 @@ test("queued turns render with the queued marker and a gap between bubbles", asy
     ).toBe(true);
 });
 
+test("a pending steer is marked differently from a local queued turn", async () => {
+    useChatStore.setState({
+        queuedRuns: [
+            { id: "s1", message: "steer it", steer: true, steerId: "inbox-1" },
+            { id: "q1", message: "queued behind" },
+        ],
+    });
+    const setup = await testRender(<QueuedPrompts />, {
+        width: 60,
+        height: 30,
+    });
+    await setup.flush();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("steer pending");
+    expect(frame).toContain("↪");
+    expect(frame).toContain("queued for next turn");
+    expect(frame).toContain("»");
+    expect(frame.split("↪").length - 1).toBe(1);
+    expect(frame.split("»").length - 1).toBe(1);
+});
+
 test("renders nothing when the queue is empty", async () => {
     useChatStore.setState({ queuedRuns: [] });
     const setup = await testRender(<QueuedPrompts />, {

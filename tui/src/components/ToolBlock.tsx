@@ -1,5 +1,5 @@
 /** Tool call block: status glyph + verb-tense label, output lines below. */
-import { useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { useTheme } from "../context/theme.tsx";
 import type { ToolCallPart as ToolCallPartData } from "../stores/chat-store.ts";
 import { useExpandStore, useExpanded } from "../stores/expand-store.ts";
@@ -16,7 +16,11 @@ const GLYPH: Record<Exclude<ToolStatus, "running">, string> = {
     error: "✗",
 };
 
-export function ToolBlock({ part }: { part: ToolCallPartData }) {
+export const ToolBlock = memo(function ToolBlock({
+    part,
+}: {
+    part: ToolCallPartData;
+}) {
     const { toolName, status, args, outputText, error } = part;
     const expanded = useExpanded(part.toolCallId);
     const toggle = useExpandStore((state) => state.toggle);
@@ -115,4 +119,4 @@ export function ToolBlock({ part }: { part: ToolCallPartData }) {
             <ResultBlock view={resultView} expanded={expanded} onToggle={onToggle} />
         </box>
     );
-}
+});

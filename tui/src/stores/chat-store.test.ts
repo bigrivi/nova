@@ -131,6 +131,39 @@ describe("chat-store steer queue", () => {
 });
 
 describe("chat-store text and reasoning", () => {
+    test("streaming deltas keep unrelated messages and parts as the same objects", () => {
+        useChatStore.getState().addUserMessage("history");
+        const first = useChatStore.getState().startAssistantMessage();
+        useChatStore.getState().startTextPart(first);
+        useChatStore.getState().appendTextDelta(first, "done");
+        useChatStore.getState().completeStream();
+
+        const second = useChatStore.getState().startAssistantMessage();
+        useChatStore.getState().startTextPart(second);
+        useChatStore.getState().startToolCall(second, {
+            toolCallId: "t1",
+            toolName: "read",
+        });
+        useChatStore.getState().startTextPart(second);
+        useChatStore.getState().appendTextDelta(second, "a");
+
+        const before = messages();
+        const toolPartBefore = before[2]?.parts.find(
+            (part) => part.type === "tool-call",
+        );
+        useChatStore.getState().appendTextDelta(second, "b");
+        const after = messages();
+
+        // Memoised message and tool components rely on untouched objects
+        // staying identical while another part streams.
+        expect(after[0]).toBe(before[0]);
+        expect(after[1]).toBe(before[1]);
+        expect(after[2]).not.toBe(before[2]);
+        expect(
+            after[2]?.parts.find((part) => part.type === "tool-call"),
+        ).toBe(toolPartBefore);
+    });
+
     test("text deltas append to one part", () => {
         const id = useChatStore.getState().startAssistantMessage();
         useChatStore.getState().startTextPart(id);

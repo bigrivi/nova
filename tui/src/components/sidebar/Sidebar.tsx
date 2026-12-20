@@ -19,13 +19,14 @@ import { useTabStore } from "../../stores/tab-store.ts";
 import { WORKSPACE_DIR } from "../../workspace.ts";
 import { CompactingPanel } from "./CompactingPanel.tsx";
 import { ContextPanel } from "./ContextPanel.tsx";
+import { GoalPanel } from "./GoalPanel.tsx";
 import { McpPanel } from "./McpPanel.tsx";
 import { PlanPanel } from "./PlanPanel.tsx";
 import { SIDEBAR_WIDTH } from "./layout.ts";
 import { TodoPanel } from "./TodoPanel.tsx";
 
 
-function SidebarHeader() {
+function SidebarHeader({ fullscreen }: { fullscreen: boolean }) {
     const theme = useTheme();
     const sessionId = useChatStore((state) => state.sessionId);
     const agentName = useChatStore((state) => state.agentName);
@@ -34,13 +35,22 @@ function SidebarHeader() {
         tabs.find((tab) => tab.sessionId === sessionId)?.title ?? "New session";
 
     return (
-        <box flexDirection="column" flexShrink={0}  paddingY={1}>
-            <text
-                fg={theme.text.base}
-                attributes={TextAttributes.BOLD}
-                content={title}
-                wrapMode="none"
-            />
+        <box flexDirection="column" flexShrink={0} paddingY={1}>
+            <box flexDirection="row" justifyContent="space-between" gap={2}>
+                <text
+                    fg={theme.text.base}
+                    attributes={TextAttributes.BOLD}
+                    content={title}
+                    wrapMode="none"
+                />
+                {fullscreen ? (
+                    <text
+                        fg={theme.text.muted}
+                        flexShrink={0}
+                        content="esc to close"
+                    />
+                ) : null}
+            </box>
             <text
                 fg={theme.text.muted}
                 content={agentName}
@@ -69,24 +79,32 @@ function SidebarFooter() {
     );
 }
 
-export function Sidebar() {
+export function Sidebar({
+    fullscreen = false,
+}: {
+    /** Narrow terminal: cover the app instead of docking beside the chat. */
+    fullscreen?: boolean;
+} = {}) {
     const theme = useTheme();
 
     return (
         <box
             flexDirection="column"
             flexShrink={0}
+            flexGrow={fullscreen ? 1 : 0}
             minHeight={0}
             paddingX={2}
-            width={SIDEBAR_WIDTH}
+            width={fullscreen ? "100%" : SIDEBAR_WIDTH}
+            height={fullscreen ? "100%" : undefined}
             // Docked chrome, not a floating surface: `panel` sits between the
             // canvas and `raised`, so the strip does not read as a user bubble.
             backgroundColor={theme.background.panel}
         >
-            <SidebarHeader />
+            <SidebarHeader fullscreen={fullscreen} />
             <scrollbox flexGrow={1} minHeight={0} scrollY>
                 <box flexDirection="column" gap={1}  paddingBottom={1}>
                     <ContextPanel />
+                    <GoalPanel />
                     <PlanPanel />
                     <TodoPanel />
                     <CompactingPanel />

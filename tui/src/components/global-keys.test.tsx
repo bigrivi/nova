@@ -8,7 +8,6 @@ const { useChatStore } = await import("../stores/chat-store.ts");
 const { useScreenStore } = await import("../stores/screen-store.ts");
 const { useSidebarStore } = await import("../stores/sidebar-store.ts");
 const { useTabStore } = await import("../stores/tab-store.ts");
-const { useToastStore } = await import("../stores/toast-store.ts");
 
 /** Control characters: ctrl+w = 0x17, ctrl+t = 0x14, ctrl+c = 0x03. */
 async function settle(setup: { flush: () => Promise<void> }): Promise<void> {
@@ -112,13 +111,26 @@ test("the tab shortcuts do nothing while tab mode is off", async () => {
     expect(useTabStore.getState().activeId).toBe(tab.id);
 });
 
-test("ctrl+b on a narrow terminal refuses with a toast instead of doing nothing", async () => {
+test("ctrl+b on a narrow terminal opens the full-screen panel", async () => {
     const setup = await render(() => {});
-    act(() => useSidebarStore.getState().setOpen(false));
+    act(() => {
+        useChatStore.setState({
+            sessionId: "s1",
+            messages: [
+                {
+                    id: "m1",
+                    role: "user",
+                    status: "done",
+                    parts: [{ type: "text", text: "hello" }],
+                },
+            ],
+        });
+    });
+    await settle(setup);
     press(setup, "\x02");
     await settle(setup);
-    expect(useSidebarStore.getState().open).toBe(false);
-    expect(useToastStore.getState().message).toContain("Sidebar needs at least");
+    expect(useSidebarStore.getState().open).toBe(true);
+    expect(setup.captureCharFrame()).toContain("esc to close");
 });
 
 test("the strip is not drawn while tab mode is off", async () => {

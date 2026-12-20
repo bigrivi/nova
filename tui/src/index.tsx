@@ -3,7 +3,7 @@ import { CliRenderEvents, createCliRenderer } from "@opentui/core";
 import { createRoot } from "@opentui/react";
 import { useToastStore } from "./stores/toast-store.ts";
 import { join } from "node:path";
-import { startBackend } from "./backend.ts";
+import { startBackend, takeBackendStartupError } from "./backend.ts";
 import { App } from "./components/App.tsx";
 import { AppProvider } from "./context/app.tsx";
 import { registerExtraParsers } from "./tree-sitter.ts";
@@ -13,6 +13,11 @@ import {
     installTabPersistence,
 } from "./lib/tab-persistence.ts";
 import { ensureStartupDraft } from "./lib/tab-actions.ts";
+import { hydrateInputHistory } from "./lib/input-history.ts";
+import {
+    flushComposerDrafts,
+    hydrateComposerDrafts,
+} from "./lib/composer-drafts.ts";
 import { loadTuiPlugins } from "./plugins/loader.ts";
 import { disposeTuiPlugins } from "./plugins/registry.ts";
 
@@ -29,6 +34,7 @@ async function exitApp(): Promise<void> {
         return;
     }
     exiting = true;
+    flushComposerDrafts();
     disposeTuiPlugins();
     try {
         if (renderer && !renderer.isDestroyed) {
@@ -53,13 +59,15 @@ async function main(): Promise<void> {
         await startBackend();
     }
 
-    // Restore the tabs left open last time for this workspace before the first
-    // frame, then persist every later change. Drafts are not stored.
+    // Restore the tabs, prompt history, and drafts for this workspace before
+    // the first frame, then persist every later change.
     hydrateTabs(WORKSPACE_DIR);
     installTabPersistence(WORKSPACE_DIR);
     // opencode starts on a fresh session tab, so the launch screen is a tab the
     // user can leave or type into, not a mode without one.
     ensureStartupDraft();
+    hydrateInputHistory();
+    hydrateComposerDrafts();
 
     // Plugins fill slots (e.g. home_logo) before the first frame; a broken
     // plugin must never stop the TUI from starting.
@@ -93,6 +101,10 @@ async function main(): Promise<void> {
         useToastStore.getState().show(
             `TUI plugin${pluginErrors.length === 1 ? "" : "s"} failed to load (${pluginErrors.length})`,
         );
+    }
+    const backendError = takeBackendStartupError();
+    if (backendError) {
+        useToastStore.getState().show(backendError, 8000);
     }
 
     const shutdown = () => void exitApp();

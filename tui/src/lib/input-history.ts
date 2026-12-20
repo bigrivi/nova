@@ -2,15 +2,55 @@
  *
  *  Module-level rather than component state on purpose. Launching the app,
  *  opening a screen, or loading another session remounts the composer, and
- *  losing every prompt with it is the annoyance this exists to remove. Nothing
- *  is written to disk, so history dies with the process.
- */
+ *  losing every prompt with it is the annoyance this exists to remove. The
+ *  current workspace's history is persisted under $NOVA_HOME so restarts keep
+ *  it; tests that never call hydrate stay memory-only. */
+import { resolve } from "node:path";
+import { WORKSPACE_DIR } from "../workspace.ts";
+import {
+    readJsonObject,
+    statePath,
+    withWorkspaceEntries,
+    workspaceEntries,
+    writePrivateJson,
+} from "./tui-state-file.ts";
 
 const MAX_ENTRIES = 50;
 
 const entries: string[] = [];
 let cursor: number | null = null;
 let draft = "";
+/** Workspace whose history is persisted; null until hydrated or after clear. */
+let historyCwd: string | null = null;
+
+export function historyPath(): string {
+    return statePath("tui-history.json");
+}
+
+function readSavedEntries(cwd: string): string[] {
+    const list = workspaceEntries(readJsonObject(historyPath()), resolve(cwd));
+    if (!Array.isArray(list)) return [];
+    return list
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .slice(-MAX_ENTRIES);
+}
+
+function persistHistory(): void {
+    if (!historyCwd) return;
+    const payload = readJsonObject(historyPath());
+    writePrivateJson(
+        historyPath(),
+        withWorkspaceEntries(payload, historyCwd, [...entries]),
+    );
+}
+
+/** Load one workspace's saved prompts and persist future submissions. */
+export function hydrateInputHistory(cwd: string = WORKSPACE_DIR): void {
+    historyCwd = resolve(cwd);
+    entries.length = 0;
+    entries.push(...readSavedEntries(cwd));
+    resetHistoryCursor();
+}
 
 /** Record a submitted prompt. Blank text and repeats of the last entry are dropped. */
 export function rememberInput(text: string): void {
@@ -19,6 +59,7 @@ export function rememberInput(text: string): void {
     if (entries.at(-1) !== trimmed) {
         entries.push(trimmed);
         if (entries.length > MAX_ENTRIES) entries.shift();
+        persistHistory();
     }
     resetHistoryCursor();
 }
@@ -64,8 +105,9 @@ export function isNavigatingHistory(): boolean {
     return cursor !== null;
 }
 
-/** Drop every entry. Tests only; the app never clears history. */
+/** Drop every entry and stop persisting. Tests only; the app never clears history. */
 export function clearInputHistory(): void {
     entries.length = 0;
+    historyCwd = null;
     resetHistoryCursor();
 }

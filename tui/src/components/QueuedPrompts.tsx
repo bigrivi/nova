@@ -21,7 +21,8 @@ export function QueuedPrompts() {
                     key={turn.id}
                     text={turn.displayText ?? turn.message}
                     images={(turn.attachments ?? []).map((a) => a.name)}
-                    queued
+                    queued={turn.steer !== true}
+                    steering={turn.steer === true}
                     marginTop={0}
                     onActivate={() =>
                         useScreenStore

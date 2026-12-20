@@ -58,8 +58,8 @@ export function App({ onExit }: { onExit: ExitHandler }) {
     const showPanel = sidebarOpen && !launching;
 
     useEffect(() => {
-        useSidebarStore.getState().setWidth(dimensions.width);
-    }, [dimensions.width]);
+        useSidebarStore.getState().setDocked(docked);
+    }, [docked]);
 
     // Open on a wide terminal by default, like opencode's session.sidebar: auto.
     // Only once, on mount: a manual toggle later wins over a resize.
@@ -152,6 +152,22 @@ export function App({ onExit }: { onExit: ExitHandler }) {
                 </ThemeOverride>
                 {showPanel && docked ? <Sidebar /> : null}
             </box>
+            {/* On a narrow terminal the panel covers the whole app instead of
+                squeezing the transcript; it sits below modal screens. */}
+            {showPanel && !docked ? (
+                <box
+                    position="absolute"
+                    left={0}
+                    right={0}
+                    top={0}
+                    bottom={0}
+                    flexDirection="column"
+                    zIndex={50}
+                    backgroundColor={theme.background.panel}
+                >
+                    <Sidebar fullscreen />
+                </box>
+            ) : null}
             <ScreenHost />
             <MenuOverlay
                 anchorY={menuAnchor.y}

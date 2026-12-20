@@ -1,4 +1,5 @@
 /** Welcome banner — mirrors nova/cli/chat_app.py::_print_banner */
+import { memo } from "react";
 import { useApp } from "../context/app.tsx";
 import { useTheme } from "../context/theme.tsx";
 import { modelLabel, providerLabel } from "../lib/catalog.ts";
@@ -11,7 +12,7 @@ export function bannerText(): string {
     return "/ for commands · /help for keys · @ to mention files";
 }
 
-export function Banner() {
+export const Banner = memo(function Banner() {
     const theme = useTheme();
     const provider = useChatStore((s) => s.provider);
     const model = useChatStore((s) => s.model);
@@ -54,4 +55,4 @@ export function Banner() {
             </box>
         </box>
     );
-}
+});

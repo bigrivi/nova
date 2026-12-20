@@ -9,15 +9,24 @@ import { create } from "zustand";
 export const useExpandStore = create<{
     all: boolean;
     flipped: Record<string, boolean>;
+    choices: Record<string, boolean>;
     toggleAll: () => void;
+    setAll: (all: boolean) => void;
     toggle: (key: string) => void;
+    setChoice: (key: string, open: boolean) => void;
 }>((set) => ({
     all: false,
     flipped: {},
+    choices: {},
     toggleAll: () => set((state) => ({ all: !state.all })),
+    setAll: (all) => set({ all }),
     toggle: (key) =>
         set((state) => ({
             flipped: { ...state.flipped, [key]: !state.flipped[key] },
+        })),
+    setChoice: (key, open) =>
+        set((state) => ({
+            choices: { ...state.choices, [key]: open },
         })),
 }));
 

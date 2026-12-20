@@ -3,10 +3,9 @@
  *  The order is the behaviour: the first match wins and nothing below it runs.
  */
 import type { KeyEvent } from "@opentui/core";
-import { useKeyboard, useTerminalDimensions } from "@opentui/react";
+import { useKeyboard } from "@opentui/react";
 import { useMemo } from "react";
 
-import { SIDEBAR_DOCK_MIN_WIDTH } from "../components/sidebar/layout.ts";
 import {
     closeTab,
     cycleTabs,
@@ -56,18 +55,11 @@ const GLOBAL_BINDINGS: GlobalKeyBinding[] = [
     },
     {
         match: (key) => key.ctrl && key.name === "b",
-        run: () => {
-            const store = useSidebarStore.getState();
-            store.toggleAt(store.width);
-        },
+        run: () => useSidebarStore.getState().toggle(),
     },
 ];
 
 export function useGlobalKeys({ onExit }: { onExit: () => void }): void {
-    const dimensions = useTerminalDimensions();
-    // A docked panel leaves the transcript on screen, so escape keeps meaning
-    // "interrupt the turn"; a fullscreen one covers it, so escape closes it.
-    const docked = dimensions.width >= SIDEBAR_DOCK_MIN_WIDTH;
     /** These belong to the composer, so a screen takes them over. */
     const screenGuardedBindings = useMemo<GlobalKeyBinding[]>(
         () => [
@@ -120,8 +112,8 @@ export function useGlobalKeys({ onExit }: { onExit: () => void }): void {
         }
         if (
             key.name === "escape" &&
-            !docked &&
-            useSidebarStore.getState().open
+            useSidebarStore.getState().open &&
+            !useSidebarStore.getState().docked
         ) {
             useSidebarStore.getState().setOpen(false);
             return;

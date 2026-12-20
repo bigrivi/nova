@@ -110,15 +110,17 @@ catalogue is missing.
 | `Tab` | Accept the highlighted suggestion |
 | `Shift+Tab` | Cycle the permission mode: `ask` → `auto-edit` → `no prompts` |
 | `Esc` | Interrupt the running turn, close a panel, or leave a subagent view |
-| `Ctrl+O` | Expand or collapse every tool output |
-| `Ctrl+B` | Toggle the session sidebar (needs at least 112 columns) |
+| `Ctrl+O` | Expand or collapse tool output, exploration groups, and reasoning |
+| `Ctrl+B` | Toggle the session sidebar (full-screen on narrow terminals; Esc closes it) |
 | `Ctrl+T` / `Ctrl+W` | New chat tab / close the current tab |
 | `Ctrl+Tab` or `Alt+Up/Down` | Switch between chat tabs |
 | `Ctrl+1..9` | Jump to a chat tab |
 
 `/help` lists every command and shortcut from inside the TUI. Each chat tab
-keeps its own unsent composer draft in memory, so switching tabs never leaks
-text from one conversation into another.
+keeps its own unsent composer draft, restored when switching tabs. Prompt
+history and drafts are kept per workspace under `$NOVA_HOME/tui-history.json`
+and `$NOVA_HOME/tui-drafts.json` (owner-only files), so they survive a restart;
+image payloads stay in memory and are reloaded from their path on restore.
 
 While a turn is streaming, `Enter` steers the message into the running turn:
 it shows above the composer and is delivered at the next step boundary, so the
@@ -141,8 +143,7 @@ tool. `/permissions` shows the rules that mode is applied to.
 
 Type `@` to complete a path under the workspace; the model receives the path and
 reads the file with its own tools, so file permissions still apply. Type `/` to
-filter the command list. Prompt history lives in memory for the life of the
-process and is not written to disk.
+filter the command list.
 
 ## Approval
 
@@ -160,7 +161,8 @@ for the rest of the session. `n` (or Esc) refuses, and the refusal reaches the m
 as a tool error, so the turn keeps going instead of hanging on a spinner.
 When an approval is flagged as dangerous, the dialog starts focused on Reject:
 move with `←`/`→` and confirm with Enter, or press Esc to reject. Queued
-approvals for the same session show how many more are waiting (`1 of N`).
+approvals for the same session show how many more are waiting (`1 of N`) and
+name the calls behind the current one.
 
 What gets asked is decided by the parser, not by a string match: read-only commands
 run without a prompt, and `bash -c` is asked because its payload is data as far as

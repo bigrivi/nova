@@ -20,6 +20,7 @@ import * as compaction from "./stores/compaction-store.ts";
 import * as ctx from "./stores/ctx-store.ts";
 import * as edit from "./stores/edit-store.ts";
 import * as expand from "./stores/expand-store.ts";
+import * as goal from "./stores/goal-store.ts";
 import * as menu from "./stores/menu-store.ts";
 import * as permission from "./stores/permission-store.ts";
 import * as screen from "./stores/screen-store.ts";
@@ -51,6 +52,7 @@ const modules = [
     ctx,
     edit,
     expand,
+    goal,
     menu,
     permission,
     screen,
