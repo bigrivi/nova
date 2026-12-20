@@ -4,8 +4,8 @@ Nova can be driven from a chat platform. The gateway is a separate process
 that connects to one or more platforms, forwards what a user says to Nova, and
 delivers the answer back.
 
-The existing WeChat ClawBot bridge is a standalone Node project; this is the
-Python-native equivalent that covers several platforms from one process.
+One process covers several platforms, so a single gateway serves Telegram,
+Feishu, QQ, WeChat and more.
 
 ## Requirements
 
