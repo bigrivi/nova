@@ -308,6 +308,17 @@ export function Composer({
         // The listing is async, so a slower older request must not overwrite the
         // answer for what is now in the composer.
         const seq = ++mentionSeq.current;
+        // Agents need no disk read: publish them synchronously so an Enter
+        // pressed before the readdir returns cannot see the previous query's
+        // menu. Path queries keep the old menu until the listing lands.
+        if (!token.query.includes("/")) {
+            const sync = buildMentionCandidates(subagents, [], token.query);
+            if (sync.length > 0) {
+                setMentions(sync);
+                setMentionQuery(token.query);
+                setSelectedIndex(0);
+            }
+        }
         const paths = await completeMentions(token.query, WORKSPACE_DIR);
         if (seq !== mentionSeq.current) return;
         setMentions(buildMentionCandidates(subagents, paths, token.query));
@@ -319,11 +330,14 @@ export function Composer({
      *
      *  Returns false when the text no longer matches the menu it came from — the
      *  caller must then fall through instead of swallowing the keypress. */
-    function acceptMention(item: MentionCandidate): boolean {
+    function acceptMention(
+        item: MentionCandidate,
+        expectedQuery: string | null = mentionQuery,
+    ): boolean {
         const input = textareaRef.current;
         const value = input?.plainText ?? "";
         const token = activeMention(value);
-        if (!input || !token || token.query !== mentionQuery) {
+        if (!input || !token || token.query !== expectedQuery) {
             setMentions([]);
             setMentionQuery(null);
             return false;
@@ -416,6 +430,21 @@ export function Composer({
         if (mentions.length > 0) {
             const item = mentions[selectedIndex] ?? mentions[0];
             if (item && acceptMention(item)) return;
+            // Stale race: the menu still belongs to the previous query. Recompute
+            // agents for the token now in the composer; if the highlighted row
+            // still prefixes it, swallow Enter instead of sending the raw token.
+            const token = activeMention(value);
+            if (token && !token.query.includes("/")) {
+                const fresh = buildMentionCandidates(subagents, [], token.query);
+                const freshItem = fresh[selectedIndex] ?? fresh[0];
+                if (freshItem && acceptMention(freshItem, token.query)) return;
+            }
+            if (
+                token &&
+                item &&
+                item.insert.toLowerCase().startsWith(token.query.toLowerCase())
+            )
+                return;
         }
         if (suggestions.length > 0) {
             const item = suggestions[selectedIndex];

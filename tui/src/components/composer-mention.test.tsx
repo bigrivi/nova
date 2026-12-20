@@ -123,6 +123,22 @@ test("a menu that no longer matches the token does not rewrite it", async () => 
     expect(submitted.at(-1)?.message).toContain("@zzz");
 });
 
+test("Enter right after typing past the menu query accepts the agent, never sends the token", async () => {
+    const setup = await composer();
+
+    await type(setup, "@c");
+    await settle(setup);
+    expect(setup.captureCharFrame()).toContain("@coder");
+
+    // No settle between the last keystroke and Enter: the async file listing
+    // for `@co` has not landed, so the menu still shows the `@c` highlight.
+    await type(setup, "o\r");
+    await settle(setup);
+
+    expect(submitted).toHaveLength(0);
+    expect(setup.captureCharFrame()).toContain("@coder ");
+});
+
 test("one backspace removes a whole accepted mention", async () => {
     const setup = await composer();
 
