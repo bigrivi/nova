@@ -45,6 +45,9 @@ export function AskUserCard({
     });
     const [cursor, setCursor] = useState(0);
     const [draft, setDraft] = useState("");
+    // Esc is destructive: canceling drops every answer and tells the model the
+    // question was skipped, so it takes two presses.
+    const [confirmCancel, setConfirmCancel] = useState(false);
     const inputRef = useRef<InputRenderable>(null);
     const textareaRef = useRef<TextareaRenderable>(null);
 
@@ -143,9 +146,14 @@ export function AskUserCard({
 
     useKeyboard((key) => {
         if (key.name === "escape") {
-            onCancel();
+            if (confirmCancel) {
+                onCancel();
+                return;
+            }
+            setConfirmCancel(true);
             return;
         }
+        if (confirmCancel) setConfirmCancel(false);
 
         if (key.name === "tab" && isWizard) {
             setActive((index) => {
@@ -351,8 +359,14 @@ export function AskUserCard({
                 {isReview || (!isWizard && isLast)
                     ? "enter submits"
                     : "enter next"}
-                {isWizard ? " · tab switch" : ""} · esc skip
+                {isWizard ? " · tab switch" : ""} · esc cancel (twice)
             </text>
+            {confirmCancel ? (
+                <text fg={theme.feedback.error}>
+                    Press esc again to cancel this question — your answers will
+                    not be sent.
+                </text>
+            ) : null}
         </box>
     );
 }

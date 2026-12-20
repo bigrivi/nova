@@ -6,6 +6,7 @@ import {
 } from "../stores/chat-store.ts";
 import { useTabStore } from "../stores/tab-store.ts";
 import { ensureStartupDraft, selectTab } from "./tab-actions.ts";
+import { clearAllDrafts, writeDraft } from "./composer-drafts.ts";
 
 beforeEach(() => {
     useTabStore.getState().reset();
@@ -22,6 +23,7 @@ beforeEach(() => {
 afterEach(() => {
     useTabStore.getState().reset();
     useChatStore.getState().reset();
+    clearAllDrafts();
 });
 
 describe("draft tabs", () => {
@@ -59,6 +61,19 @@ describe("draft tabs", () => {
         useTabStore.getState().adopt(draft.id, "s1");
 
         selectTab(other.id);
+
+        expect(useTabStore.getState().tabs.map((tab) => tab.id)).toContain(
+            draft.id,
+        );
+    });
+
+    test("a draft tab with typed text is kept when switching away", () => {
+        const draft = useTabStore.getState().create();
+        const saved = useTabStore.getState().create({ sessionId: "s1" });
+        selectTab(draft.id);
+        writeDraft(draft.id, { text: "work in progress", files: [] });
+
+        selectTab(saved.id);
 
         expect(useTabStore.getState().tabs.map((tab) => tab.id)).toContain(
             draft.id,

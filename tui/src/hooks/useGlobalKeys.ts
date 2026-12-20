@@ -56,7 +56,10 @@ const GLOBAL_BINDINGS: GlobalKeyBinding[] = [
     },
     {
         match: (key) => key.ctrl && key.name === "b",
-        run: () => useSidebarStore.getState().toggle(),
+        run: () => {
+            const store = useSidebarStore.getState();
+            store.toggleAt(store.width);
+        },
     },
 ];
 

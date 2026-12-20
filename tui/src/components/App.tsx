@@ -57,6 +57,10 @@ export function App({ onExit }: { onExit: ExitHandler }) {
     // of the way until there is one.
     const showPanel = sidebarOpen && !launching;
 
+    useEffect(() => {
+        useSidebarStore.getState().setWidth(dimensions.width);
+    }, [dimensions.width]);
+
     // Open on a wide terminal by default, like opencode's session.sidebar: auto.
     // Only once, on mount: a manual toggle later wins over a resize.
     const initializedRef = useRef(false);

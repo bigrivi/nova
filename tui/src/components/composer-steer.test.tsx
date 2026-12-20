@@ -9,6 +9,7 @@ const { act } = await import("react");
 const { AppProvider } = await import("../context/app.tsx");
 const { Composer } = await import("./Composer.tsx");
 const { useChatStore } = await import("../stores/chat-store.ts");
+const { useToastStore } = await import("../stores/toast-store.ts");
 
 const steered: { url: string; method?: string; body: unknown }[] = [];
 const sent: { message: string; displayText?: string }[] = [];
@@ -173,4 +174,56 @@ test("enter while idle still starts a turn directly", async () => {
     expect(sent[0]?.message).toBe("fresh question");
     expect(steered).toEqual([]);
     expect(useChatStore.getState().queuedRuns).toEqual([]);
+});
+
+test("a command alias resolves to its canonical id with arguments", async () => {
+    const commands: [string, string][] = [];
+    const setup = await testRender(
+        <AppProvider>
+            <Composer
+                onCommand={(id, args) => commands.push([id, args])}
+            />
+        </AppProvider>,
+        { width: 90, height: 12 },
+    );
+    await settle(setup);
+    await act(async () => {
+        setup.renderer.stdin.emit("data", Buffer.from("/ls now"));
+    });
+    await settle(setup);
+    await act(async () => {
+        setup.renderer.stdin.emit("data", Buffer.from("\r"));
+    });
+    await settle(setup);
+
+    expect(commands).toEqual([["sessions", "now"]]);
+    expect(sent).toEqual([]);
+    expect(steered).toEqual([]);
+});
+
+test("an unknown slash command warns and stays in the composer", async () => {
+    useChatStore.setState({ isStreaming: false });
+    const commands: [string, string][] = [];
+    const setup = await testRender(
+        <AppProvider>
+            <Composer
+                onCommand={(id, args) => commands.push([id, args])}
+            />
+        </AppProvider>,
+        { width: 90, height: 12 },
+    );
+    await settle(setup);
+    await act(async () => {
+        setup.renderer.stdin.emit("data", Buffer.from("/wat now"));
+    });
+    await settle(setup);
+    await act(async () => {
+        setup.renderer.stdin.emit("data", Buffer.from("\r"));
+    });
+    await settle(setup);
+
+    expect(commands).toEqual([]);
+    expect(sent).toEqual([]);
+    expect(useToastStore.getState().message).toContain("Unknown command /wat");
+    expect(setup.captureCharFrame()).toContain("/wat now");
 });

@@ -111,7 +111,7 @@ const fixture: TuiMessage[] = [
     assistant(
         "a2",
         [
-            { type: "reasoning", text: "REASON-OUT", elapsedMs: 1200, completed: true },
+            { type: "reasoning", text: "REASON-OUT", elapsedMs: null, completed: false },
             { type: "text", text: "TEXT-THREE" },
         ],
         "ERR-MARK",
@@ -159,7 +159,7 @@ describe("message spacing", () => {
     });
 
     test("reasoning keeps one blank row above it", () => {
-        expect(blanksAbove(lines, "Thought")).toBe(1);
+        expect(blanksAbove(lines, "Thinking…")).toBe(1);
     });
 
     test("the reasoning body keeps one blank row under its label", () => {

@@ -15,6 +15,7 @@ import {
 } from "../stores/tab-store.ts";
 import { chatSlice } from "../stores/chat-store.ts";
 import { abortTabStream } from "../stream/chat-stream.ts";
+import { clearDraft, hasDraft } from "./composer-drafts.ts";
 
 /** Tabs whose history is being fetched, and tabs that have fetched it once. */
 const loadingTabs = new Set<string>();
@@ -59,7 +60,9 @@ function isUntouchedDraft(id: string | null): boolean {
         return false;
     }
     const slice = chatSlice(id);
-    return slice.messages.length === 0 && !slice.isStreaming;
+    return (
+        slice.messages.length === 0 && !slice.isStreaming && !hasDraft(id)
+    );
 }
 
 export function selectTab(id: string): void {
@@ -155,6 +158,7 @@ export function closeTab(id?: string): void {
     abortTabStream(target);
     loadingTabs.delete(target);
     loadedTabs.delete(target);
+    clearDraft(target);
     useTabStore.getState().setAttention(target, null);
     if (sessionId) {
         useApprovalStore.getState().clearSession(sessionId);

@@ -38,14 +38,28 @@ describe("dispatchCommand", () => {
         }
     });
 
-    test("ignores an unknown id without a toast", () => {
+    test("an unknown id reports a toast instead of failing silently", () => {
         useScreenStore.setState({ current: null });
         useToastStore.getState().hide();
         const { state, ctx } = makeCtx();
         dispatchCommand("install-skill", "", ctx);
         expect(useScreenStore.getState().current).toBeNull();
-        expect(useToastStore.getState().message).toBeNull();
+        expect(useToastStore.getState().message).toContain(
+            "Unknown command /install-skill",
+        );
         expect(state.exited).toBe(0);
+    });
+
+    test("resolves command aliases before dispatch", () => {
+        const { state, ctx } = makeCtx();
+        dispatchCommand("q", "", ctx);
+        expect(state.exited).toBe(1);
+    });
+
+    test("opens the help screen", () => {
+        useScreenStore.setState({ current: null });
+        dispatchCommand("help", "", { onExit: () => {} });
+        expect(useScreenStore.getState().current?.kind).toBe("help");
     });
 
     test("exits on quit and exit", () => {

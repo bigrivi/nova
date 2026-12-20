@@ -67,10 +67,12 @@ afterEach(() => {
     });
 });
 
-// The rounded corner of the composer card: the question form and the approval
-// dialog draw their own frames, so this is what says "the composer is up".
-// The placeholder text is not a marker: it names the saved session count.
-const COMPOSER = "╭";
+// The composer's prompt marker: the question form and the approval dialog
+// draw their own frames, so this is what says "the composer is up". Neither
+// the launch hint nor the bar-mode placeholder "Message Nova…" is stable
+// across both layouts, and the banner also has a rounded border, so "╭"
+// cannot serve as the marker.
+const COMPOSER = "> ";
 
 test("a question replaces the composer and gives it back", async () => {
     const setup = await render();

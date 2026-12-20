@@ -32,7 +32,7 @@ function NoModelNotice() {
         <box marginTop={1}>
             <text
                 fg={theme.feedback.running}
-                content="No model selected — type /models"
+                content="No model selected — /connect to add a provider, or /models"
             />
         </box>
     );
@@ -109,11 +109,11 @@ export function BottomDock({
                         fg={theme.text.base}
                         wrapMode="none"
                         truncate
-                        content={`viewing ${agentName || "subagent"} · esc 返回父会话`}
+                        content={`viewing ${agentName || "subagent"} · esc to parent`}
                     />
                 </box>
                 <box flexShrink={0} onMouseUp={exit}>
-                    <text fg={theme.text.muted} content="返回" />
+                    <text fg={theme.text.muted} content="back" />
                 </box>
             </box>
         );

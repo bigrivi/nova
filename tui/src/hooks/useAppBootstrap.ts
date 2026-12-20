@@ -86,7 +86,7 @@ export function useAppBootstrap(): void {
             useToastStore
                 .getState()
                 .show(
-                    "No provider configured. Add one to ~/.nova/config.json (or the web UI).",
+                    "No provider configured — type /connect to add one.",
                     6000,
                 );
         },

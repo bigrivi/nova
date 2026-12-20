@@ -155,7 +155,7 @@ export function SessionsScreen() {
             // clears it via onSelectionChange.
             useToastStore
                 .getState()
-                .show(`删除失败：${errorText(err)}`, 4000);
+                .show(`Delete failed: ${errorText(err)}`, 4000);
             return;
         }
         removeWhere((session) => session.id === id);
@@ -206,7 +206,7 @@ export function SessionsScreen() {
             defaultValue={defaultValue}
             emptyText={error || "no sessions in this folder yet"}
             confirmValue={confirmId}
-            footerHints="ctrl+d 删除"
+            footerHints="ctrl+d delete"
             onSelectionChange={(value) =>
                 setConfirmId((prev) =>
                     prev && prev !== value ? null : prev,

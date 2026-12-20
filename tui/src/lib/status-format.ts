@@ -72,6 +72,7 @@ export type Shortcut = {
 export const SHORTCUTS_FULL: readonly Shortcut[] = [
     { key: "⏎", label: "send" },
     { key: "⇧⏎", label: "newline" },
+    { key: "^O", label: "expand" },
     { key: "^C", label: "exit" },
     { key: "/", label: "cmds" },
 ];

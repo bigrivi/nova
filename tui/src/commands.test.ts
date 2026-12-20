@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { COMMANDS, matchCommands, parseCommand } from "./commands.ts";
+import {
+    COMMANDS,
+    matchCommands,
+    parseCommand,
+    resolveCommandId,
+    unknownSlashCommand,
+} from "./commands.ts";
 
 describe("rename command", () => {
     test("is listed with usage and no aliases", () => {
@@ -21,5 +27,31 @@ describe("rename command", () => {
 
     test("/ren completes to rename", () => {
         expect(matchCommands("/ren").map((cmd) => cmd.id)).toContain("rename");
+    });
+});
+
+describe("command resolution and unknown slash input", () => {
+    test("resolves ids and aliases, rejects unknown ids", () => {
+        expect(resolveCommandId("quit")).toBe("quit");
+        expect(resolveCommandId("q")).toBe("quit");
+        expect(resolveCommandId("ls")).toBe("sessions");
+        expect(resolveCommandId("nope")).toBeNull();
+    });
+
+    test("unimplemented skill commands are no longer listed", () => {
+        const ids = COMMANDS.map((cmd) => cmd.id);
+        expect(ids).not.toContain("install-skill");
+        expect(ids).not.toContain("install-global-skill");
+        expect(ids).toContain("help");
+    });
+
+    test("flags a mistyped command but leaves paths and bare slash alone", () => {
+        expect(unknownSlashCommand("/wat")).toBe("wat");
+        expect(unknownSlashCommand("/wat now")).toBe("wat");
+        expect(unknownSlashCommand("/help")).toBeNull();
+        expect(unknownSlashCommand("/q")).toBeNull();
+        expect(unknownSlashCommand("/Users/me/file")).toBeNull();
+        expect(unknownSlashCommand("/")).toBeNull();
+        expect(unknownSlashCommand("hello")).toBeNull();
     });
 });

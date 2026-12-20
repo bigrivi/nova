@@ -35,11 +35,14 @@ import {
 } from "../lib/input-history.ts";
 import { cycleMode } from "../stores/permission-store.ts";
 import { useSubagentPanelStore } from "../stores/subagent-panel-store.ts";
+import { useTabStore } from "../stores/tab-store.ts";
+import { clearDraft, readDraft, writeDraft } from "../lib/composer-drafts.ts";
 import { openSubagentView, tryHandleViewEscape } from "../lib/subagent-nav.ts";
 import {
-    COMMANDS,
     matchCommands,
     parseCommand,
+    resolveCommandId,
+    unknownSlashCommand,
     type CommandSpec,
 } from "../commands.ts";
 import { useApprovalStore } from "../stores/approval-store.ts";
@@ -126,6 +129,13 @@ export function Composer({
     const [mentionStyle, setMentionStyle] = useState<SyntaxStyle | null>(null);
     const mentionSeq = useRef(0);
     const navigatingHistory = useRef(false);
+    const activeTabId = useTabStore((state) => state.activeId);
+    const attachmentsRef = useRef(attachments);
+    attachmentsRef.current = attachments;
+    // Which tab the textarea's text currently belongs to (null = no tab, e.g.
+    // unit tests rendering the composer alone, where drafts are disabled).
+    const loadedTabRef = useRef<string | null | undefined>(undefined);
+    const skipDraftSave = useRef(false);
 
     // One syntax style for accepted mentions: the textarea needs it at
     // construction, and the id is what an extmark paints with.
@@ -194,6 +204,68 @@ export function Composer({
 
     const chipOf = (file: PastedFile): string =>
         `▧ ${truncateMiddle(file.kind === "image" ? file.name : displayPath(file.path), CHIP_NAME_WIDTH)} ×`;
+
+    /** Typed text without the attachment chip labels. */
+    function textWithoutChips(value: string): string {
+        return attachmentsRef.current.reduce(
+            (text, item) => text.replace(`${chipOf(item.file)} `, ""),
+            value,
+        );
+    }
+
+    /** Store what is typed under the loaded tab, unless a restore/clear is running. */
+    function saveDraft(): void {
+        const tabId = loadedTabRef.current;
+        if (!tabId || skipDraftSave.current) return;
+        const input = textareaRef.current;
+        writeDraft(tabId, {
+            text: textWithoutChips(input?.plainText ?? ""),
+            files: attachmentsRef.current.map((item) => item.file),
+        });
+    }
+
+    // Each chat tab owns its composer text. Switching tabs, or coming back
+    // after an approval/question replaced the composer, restores that tab's
+    // draft instead of sharing one input box across every conversation.
+    useEffect(() => {
+        const previous = loadedTabRef.current;
+        if (previous === activeTabId) return;
+        const input = textareaRef.current;
+        if (!input) {
+            loadedTabRef.current = activeTabId;
+            return;
+        }
+        if (previous) {
+            skipDraftSave.current = true;
+            writeDraft(previous, {
+                text: textWithoutChips(input.plainText ?? ""),
+                files: attachmentsRef.current.map((item) => item.file),
+            });
+            skipDraftSave.current = false;
+        }
+        loadedTabRef.current = activeTabId;
+        if (!activeTabId) return;
+        const saved = readDraft(activeTabId);
+        skipDraftSave.current = true;
+        clearAttachments();
+        setSuggestions([]);
+        setMentions([]);
+        setSelectedIndex(0);
+        const text = saved?.text ?? "";
+        input.setText(text);
+        input.cursorOffset = text.length;
+        refreshSuggestions(text);
+        skipDraftSave.current = false;
+        if (saved && saved.files.length > 0) {
+            for (const file of saved.files) insertAttachment(file);
+        }
+    }, [activeTabId]);
+
+    // Attachment chips live in extmarks rather than textarea text, so their
+    // removal does not always notify onContentChange; snapshot on the state change.
+    useEffect(() => {
+        saveDraft();
+    }, [attachments]);
 
     /** Register the chip style once, after the textarea exists. */
     function attachmentTypeId(): number | null {
@@ -383,7 +455,11 @@ export function Composer({
     }
 
     function clearComposer(): void {
+        const tabId = loadedTabRef.current;
+        skipDraftSave.current = true;
         textareaRef.current?.clear();
+        skipDraftSave.current = false;
+        if (tabId) clearDraft(tabId);
         setSuggestions([]);
         setMentions([]);
         setTextareaHeight(TEXTAREA_MIN_HEIGHT);
@@ -408,19 +484,14 @@ export function Composer({
             await editAndResend(editingMessageId, text);
             return;
         }
-        // Commands first: if input starts with / and is a known command, execute it directly (without relying on the async suggestions state)
+        // Commands first: if input starts with / and is a known command (id or
+        // alias), execute it directly without relying on the async suggestions.
         if (value.trim().startsWith("/")) {
             const parsed = parseCommand(value);
-            const known =
-                parsed &&
-                COMMANDS.some(
-                    (cmd) =>
-                        cmd.id === parsed!.id ||
-                        cmd.aliases.includes(parsed!.id),
-                );
-            if (parsed && known) {
+            const resolved = parsed ? resolveCommandId(parsed.id) : null;
+            if (parsed && resolved) {
                 clearComposer();
-                onCommand(parsed.id, parsed.args);
+                onCommand(resolved, parsed.args);
                 return;
             }
         }
@@ -455,6 +526,16 @@ export function Composer({
                     onCommand(parsed.id, parsed.args);
                 }
             }
+            return;
+        }
+        // An unknown `/word` is almost always a mistyped command: keep the text
+        // and say so instead of spending a model turn on it. Paths like
+        // `/Users/me` contain another slash and still go through as a message.
+        const unknown = unknownSlashCommand(value);
+        if (unknown) {
+            useToastStore
+                .getState()
+                .show(`Unknown command /${unknown} — nothing sent`, 3000);
             return;
         }
         if (!value.trim()) {
@@ -514,7 +595,10 @@ export function Composer({
                     console.warn("[steer] endpoint failed, queueing locally", err);
                     useToastStore
                         .getState()
-                        .show("插话不可用，已改为排队（等本轮结束发送）", 4000);
+                        .show(
+                            "Steer unavailable — queued for after this turn",
+                            4000,
+                        );
                     steered = false;
                 }
             }
@@ -820,7 +904,7 @@ export function Composer({
                     focused
                     placeholder={
                         isStreaming
-                            ? "Steer the running turn… (enter 投递)"
+                            ? "Steer the running turn… (enter to send)"
                             : placeholder
                     }
                     placeholderColor={theme.text.faint}
@@ -840,6 +924,7 @@ export function Composer({
                         }
                         refreshSuggestions(value);
                         syncAttachments();
+                        saveDraft();
                     }}
                     onPaste={handlePaste}
                     onKeyDown={handleKeyDown}

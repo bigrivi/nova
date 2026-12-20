@@ -3,6 +3,7 @@ import { create } from "zustand";
 
 export type Screen =
     | { kind: "sessions" }
+    | { kind: "help" }
     | { kind: "models" }
     | { kind: "connect-provider" }
     | { kind: "theme" }

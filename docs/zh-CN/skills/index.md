@@ -11,7 +11,7 @@
 What skills do you have?
 ```
 
-或者在 TUI 里用 `/install-skill` 命令。
+或者在聊天里让 Nova 从 ClawHub 安装一个技能。
 
 ## 安装技能
 
@@ -23,10 +23,10 @@ Can you install the "diagram" skill?
 
 Agent 会调用 `install_skill` 下载并安装它。
 
-在 TUI 里，直接在对话中输入命令：
+在 TUI 里，直接在对话框里提出同样请求：
 
 ```text
-/install-skill diagram
+从 ClawHub 安装 diagram 技能。
 ```
 
 ## 使用技能

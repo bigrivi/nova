@@ -54,6 +54,7 @@ cd tui && bun install && bun run build
 | 命令 | 说明 |
 |------|------|
 | `/new` | 开一个新会话 |
+| `/help` | 查看全部命令与快捷键 |
 | `/sessions` | 浏览、加载和删除会话（ctrl+d 连按两次） |
 | `/rename <name>` | 重命名当前会话 |
 | `/clear` | 清屏 |
@@ -72,8 +73,6 @@ cd tui && bun install && bun run build
 | `/commit` | 展示提交信息后提交本次会话的改动 |
 | `/mcp` | 显示 MCP 服务及其加载到的工具 |
 | `/memory` | 查看并删除已保存的记忆 |
-| `/install-skill <slug>` | 从 ClawHub 安装技能 |
-| `/install-global-skill <slug>` | 安装对所有 Agent 生效的技能 |
 | `/agents`、`/create-agent`、`/delete-agent` | 管理 Agent |
 | `/quit`、`/q`、`/exit` | 退出 |
 
@@ -95,7 +94,15 @@ config 始终只记录你选了什么。
 | `上` / `下` | 回看之前的输入（仅单行输入时） |
 | `Tab` | 接受高亮的补全项 |
 | `Shift+Tab` | 循环切换权限模式：`ask` → `auto-edit` → `no prompts` |
-| `Esc` | 打断正在跑的回合 |
+| `Esc` | 打断正在跑的回合、关闭面板或退出子代理视图 |
+| `Ctrl+O` | 展开或折叠全部工具输出 |
+| `Ctrl+B` | 显示/隐藏会话侧栏（终端至少 112 列） |
+| `Ctrl+T` / `Ctrl+W` | 新建标签 / 关闭当前标签 |
+| `Ctrl+Tab` 或 `Alt+上/下` | 切换标签 |
+| `Ctrl+1..9` | 跳到指定标签 |
+
+在 TUI 里输入 `/help` 可查看全部命令与快捷键。每个标签各自保存未发送的
+Composer 草稿（仅进程内存），切换标签时不会把文本带到另一个会话。
 
 流式运行时按 `Enter` 是插话（steer）：消息显示在输入框上方，在模型下一步
 开始前投递进当前回合，无需等它把原计划做完；投递失败时回退到本地排队，在
@@ -125,6 +132,8 @@ bash -c 'echo one; echo two'
 
 `y`（或 Enter）只批准这一次。`a` 在本会话内记住"这一类命令"的授权。`n`（或 Esc）
 拒绝，拒绝会以工具错误的形式回到模型，因此回合继续往下走，而不是卡在转圈上。
+被标记为危险的命令初始焦点在 Reject：用 `←`/`→` 选择后 Enter 确认，或按 Esc 拒绝。
+同一会话排队的审批会显示 `1 of N`，提示还有多少条在等待。
 
 问不问由解析器决定，不是字符串匹配：只读命令直接执行，`bash -c` 会被问，因为它
 的真实载荷在静态分析眼里只是数据。规则集见 [Shell](../tools/shell.md)。

@@ -6,6 +6,7 @@ import { CommitScreen } from "./CommitScreen.tsx";
 import { ConnectProviderScreen } from "./ConnectProviderScreen.tsx";
 import { CreateAgentScreen } from "./CreateAgentScreen.tsx";
 import { DiffScreen } from "./DiffScreen.tsx";
+import { HelpScreen } from "./HelpScreen.tsx";
 import { CopyCodeBlockScreen } from "./CopyCodeBlockScreen.tsx";
 import { EditScreen } from "./EditScreen.tsx";
 import { MessageActionsScreen } from "./MessageActionsScreen.tsx";
@@ -35,6 +36,7 @@ const SCREENS: Record<
     (screen: ActiveScreen) => ReactNode
 > = {
     sessions: () => <SessionsScreen />,
+    help: () => <HelpScreen />,
     theme: () => <ThemeScreen />,
     variants: () => <VariantsScreen />,
     models: () => <ModelsScreen />,

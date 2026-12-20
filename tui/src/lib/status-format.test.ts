@@ -88,7 +88,7 @@ describe("statusDensity", () => {
 describe("shortcutText", () => {
     test("measures the full and compact rows", () => {
         expect(shortcutText(SHORTCUTS_FULL)).toBe(
-            "⏎ send  ⇧⏎ newline  ^C exit  / cmds",
+            "⏎ send  ⇧⏎ newline  ^O expand  ^C exit  / cmds",
         );
         expect(shortcutText(SHORTCUTS_COMPACT)).toBe("^C exit  / cmds");
     });

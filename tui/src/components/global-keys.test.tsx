@@ -6,7 +6,9 @@ const { App } = await import("./App.tsx");
 const { AppProvider } = await import("../context/app.tsx");
 const { useChatStore } = await import("../stores/chat-store.ts");
 const { useScreenStore } = await import("../stores/screen-store.ts");
+const { useSidebarStore } = await import("../stores/sidebar-store.ts");
 const { useTabStore } = await import("../stores/tab-store.ts");
+const { useToastStore } = await import("../stores/toast-store.ts");
 
 /** Control characters: ctrl+w = 0x17, ctrl+t = 0x14, ctrl+c = 0x03. */
 async function settle(setup: { flush: () => Promise<void> }): Promise<void> {
@@ -108,6 +110,15 @@ test("the tab shortcuts do nothing while tab mode is off", async () => {
     press(setup, "\x1b[1;3B"); // alt+down
     await settle(setup);
     expect(useTabStore.getState().activeId).toBe(tab.id);
+});
+
+test("ctrl+b on a narrow terminal refuses with a toast instead of doing nothing", async () => {
+    const setup = await render(() => {});
+    act(() => useSidebarStore.getState().setOpen(false));
+    press(setup, "\x02");
+    await settle(setup);
+    expect(useSidebarStore.getState().open).toBe(false);
+    expect(useToastStore.getState().message).toContain("Sidebar needs at least");
 });
 
 test("the strip is not drawn while tab mode is off", async () => {

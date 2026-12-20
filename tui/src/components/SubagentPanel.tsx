@@ -86,7 +86,7 @@ export function SubagentPanel() {
                 <text
                     fg={theme.text.muted}
                     content={
-                        activeOnly ? "仅活跃 · ctrl+a 全部" : "全部 · ctrl+a 仅活跃"
+                        activeOnly ? "Active only · ctrl+a all" : "All · ctrl+a active"
                     }
                 />
             </box>
@@ -148,7 +148,7 @@ export function SubagentPanel() {
             )}
             <text
                 fg={theme.text.muted}
-                content="↑↓ 选择 · enter 打开 · ctrl+a 切换 · esc 关闭"
+                content="↑↓ select · enter open · ctrl+a filter · esc close"
             />
         </box>
     );

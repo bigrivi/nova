@@ -28,6 +28,7 @@ import * as tab from "./stores/tab-store.ts";
 import * as toast from "./stores/toast-store.ts";
 import * as todo from "./stores/todo-store.ts";
 import * as usage from "./stores/usage-store.ts";
+import { clearAllDrafts } from "./lib/composer-drafts.ts";
 
 type Resettable = {
     getState: () => unknown;
@@ -67,4 +68,5 @@ const initial = stores.map((store) => store.getState());
 
 beforeEach(() => {
     stores.forEach((store, index) => store.setState(initial[index], true));
+    clearAllDrafts();
 });

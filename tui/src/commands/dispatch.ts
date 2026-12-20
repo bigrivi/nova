@@ -1,5 +1,6 @@
 /** Slash command dispatch: id -> action. Adding a command means adding one
  *  entry here; App.tsx does not need to change. */
+import { resolveCommandId } from "../commands.ts";
 import type { ComposerCommandHandler } from "../components/Composer.tsx";
 import { loadModels } from "../lib/catalog.ts";
 import { compactOpenSession } from "../lib/compact-session.ts";
@@ -136,7 +137,13 @@ const COMMAND_TABLE = new Map<string, CommandHandler>([
     ["quit", (ctx) => ctx.onExit()],
     ["exit", (ctx) => ctx.onExit()],
     ["sessions", openScreen({ kind: "sessions" })],
-    ["sidebar", () => useSidebarStore.getState().toggle()],
+    [
+        "sidebar",
+        () =>
+            useSidebarStore
+                .getState()
+                .toggleAt(useSidebarStore.getState().width),
+    ],
     ["connect", openScreen({ kind: "connect-provider" })],
     ["models", openScreen({ kind: "models" })],
     ["agents", openScreen({ kind: "agents" })],
@@ -176,14 +183,22 @@ const COMMAND_TABLE = new Map<string, CommandHandler>([
                 args,
             ),
     ],
+    ["help", openScreen({ kind: "help" })],
 ]);
 
-/** Run the command behind an id; unknown ids are ignored on purpose
- *  (/install-skill and friends are not implemented yet). */
+/** Run the command behind an id or alias; unknown ids get a toast. */
 export function dispatchCommand(
-    id: string,
+    rawId: string,
     args: Args,
     ctx: CommandContext,
 ): void {
-    COMMAND_TABLE.get(id)?.(ctx, args);
+    const id = resolveCommandId(rawId) ?? rawId;
+    const run = COMMAND_TABLE.get(id);
+    if (!run) {
+        useToastStore
+            .getState()
+            .show(`Unknown command /${rawId} — nothing sent`, 3000);
+        return;
+    }
+    run(ctx, args);
 }

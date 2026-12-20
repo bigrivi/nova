@@ -65,6 +65,7 @@ The server port defaults to `51789` and can be set with `server.port` in `~/.nov
 | Command | Description |
 |---------|-------------|
 | `/new` | Start a new session |
+| `/help` | Show all commands and keyboard shortcuts |
 | `/sessions` | Browse, load and delete sessions (ctrl+d twice) |
 | `/rename <name>` | Rename the current session |
 | `/clear` | Clear the screen |
@@ -84,8 +85,6 @@ The server port defaults to `51789` and can be set with `server.port` in `~/.nov
 | `/commit` | Commit this session's changes after showing the message |
 | `/mcp` | Show MCP servers and the tools they loaded |
 | `/memory` | Show and delete stored memories |
-| `/install-skill <slug>` | Install a skill from ClawHub |
-| `/install-global-skill <slug>` | Install a skill for every agent |
 | `/agents`, `/create-agent`, `/delete-agent` | Manage agents |
 | `/quit`, `/q`, `/exit` | Exit the app |
 
@@ -110,7 +109,16 @@ catalogue is missing.
 | `Up` / `Down` | Recall earlier prompts (single-line input only) |
 | `Tab` | Accept the highlighted suggestion |
 | `Shift+Tab` | Cycle the permission mode: `ask` → `auto-edit` → `no prompts` |
-| `Esc` | Interrupt the running turn |
+| `Esc` | Interrupt the running turn, close a panel, or leave a subagent view |
+| `Ctrl+O` | Expand or collapse every tool output |
+| `Ctrl+B` | Toggle the session sidebar (needs at least 112 columns) |
+| `Ctrl+T` / `Ctrl+W` | New chat tab / close the current tab |
+| `Ctrl+Tab` or `Alt+Up/Down` | Switch between chat tabs |
+| `Ctrl+1..9` | Jump to a chat tab |
+
+`/help` lists every command and shortcut from inside the TUI. Each chat tab
+keeps its own unsent composer draft in memory, so switching tabs never leaks
+text from one conversation into another.
 
 While a turn is streaming, `Enter` steers the message into the running turn:
 it shows above the composer and is delivered at the next step boundary, so the
@@ -150,6 +158,9 @@ bash -c 'echo one; echo two'
 `y` (or Enter) approves this run. `a` remembers a grant for commands of the same kind
 for the rest of the session. `n` (or Esc) refuses, and the refusal reaches the model
 as a tool error, so the turn keeps going instead of hanging on a spinner.
+When an approval is flagged as dangerous, the dialog starts focused on Reject:
+move with `←`/`→` and confirm with Enter, or press Esc to reject. Queued
+approvals for the same session show how many more are waiting (`1 of N`).
 
 What gets asked is decided by the parser, not by a string match: read-only commands
 run without a prompt, and `bash -c` is asked because its payload is data as far as

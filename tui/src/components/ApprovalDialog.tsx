@@ -1,4 +1,5 @@
 /** Command/tool approval dialog: shows the pending action, approve/reject */
+import { useState } from "react";
 import { useKeyboard } from "@opentui/react";
 import { approveCommand } from "../api/nova-api.ts";
 import { approvalCopy } from "../lib/approval-copy.ts";
@@ -14,6 +15,16 @@ export function ApprovalDialog({ pending }: { pending: ApprovalPending }) {
     const theme = useTheme();
     const { title, block, scope } = approvalCopy(pending);
     const color = pending.dangerous ? theme.feedback.error : theme.feedback.running;
+    const queuedHere = useApprovalStore(
+        (state) =>
+            state.queue.filter((item) => item.sessionId === pending.sessionId)
+                .length,
+    );
+    // A dangerous command defaults to Reject: Enter on a freshly-shown dialog
+    // must not approve it by accident.
+    const [focus, setFocus] = useState<"approve" | "reject">(
+        pending.dangerous ? "reject" : "approve",
+    );
 
     /** Clear the visible prompt, keeping the tab badge only if another request
      *  for the same session was promoted behind it. */
@@ -34,6 +45,27 @@ export function ApprovalDialog({ pending }: { pending: ApprovalPending }) {
     }
 
     useKeyboard((key) => {
+        if (pending.dangerous) {
+            if (
+                key.name === "left" ||
+                key.name === "right" ||
+                key.name === "tab"
+            ) {
+                setFocus((current) =>
+                    current === "approve" ? "reject" : "approve",
+                );
+                return;
+            }
+            if (key.name === "return" || key.name === "enter") {
+                if (focus === "approve") void resolve(false);
+                else void reject();
+                return;
+            }
+            if (key.name === "n" || key.name === "escape") {
+                void reject();
+            }
+            return;
+        }
         if (key.name === "y" || key.name === "return" || key.name === "enter") {
             void resolve(false);
             return;
@@ -99,20 +131,59 @@ export function ApprovalDialog({ pending }: { pending: ApprovalPending }) {
             borderColor={color}
             backgroundColor={theme.background.base}
         >
-            <text fg={color}>{title}</text>
+            <box flexDirection="row" justifyContent="space-between" gap={2}>
+                <text fg={color}>{title}</text>
+                {queuedHere > 0 ? (
+                    <text fg={theme.text.muted} flexShrink={0}>
+                        {`1 of ${queuedHere + 1} waiting`}
+                    </text>
+                ) : null}
+            </box>
             {pending.description &&
             pending.description !== pending.command ? (
                 <text fg={theme.text.faint} content={pending.description} />
             ) : null}
             {block ? <text fg={theme.text.base} content={block} /> : null}
             {scope ? <text fg={theme.text.muted} content={scope} /> : null}
-            <box flexDirection="row" gap={2}>
-                <text fg={theme.text.muted} content="[y] Approve" />
-                {pending.rememberable ? (
-                    <text fg={theme.text.muted} content="[a] Approve & Remember" />
-                ) : null}
-                <text fg={theme.text.muted} content="[n] Reject" />
-            </box>
+            {pending.dangerous ? (
+                <>
+                    <box flexDirection="row" gap={2}>
+                        <text
+                            fg={
+                                focus === "approve"
+                                    ? theme.feedback.error
+                                    : theme.text.muted
+                            }
+                        >
+                            {`${focus === "approve" ? "▸" : " "} [enter] Approve`}
+                        </text>
+                        <text
+                            fg={
+                                focus === "reject"
+                                    ? theme.feedback.success
+                                    : theme.text.muted
+                            }
+                        >
+                            {`${focus === "reject" ? "▸" : " "} [enter] Reject`}
+                        </text>
+                    </box>
+                    <text
+                        fg={theme.text.muted}
+                        content="←/→ select · enter confirm · esc reject"
+                    />
+                </>
+            ) : (
+                <box flexDirection="row" gap={2}>
+                    <text fg={theme.text.muted} content="[y] Approve" />
+                    {pending.rememberable ? (
+                        <text
+                            fg={theme.text.muted}
+                            content="[a] Approve & Remember"
+                        />
+                    ) : null}
+                    <text fg={theme.text.muted} content="[n] Reject" />
+                </box>
+            )}
         </box>
     );
 }

@@ -1,5 +1,4 @@
 /** Welcome banner — mirrors nova/cli/chat_app.py::_print_banner */
-import { COMMANDS } from "../commands.ts";
 import { useApp } from "../context/app.tsx";
 import { useTheme } from "../context/theme.tsx";
 import { modelLabel, providerLabel } from "../lib/catalog.ts";
@@ -7,11 +6,9 @@ import { shortenPath } from "../lib/status-format.ts";
 import { useChatStore } from "../stores/chat-store.ts";
 import { WORKSPACE_DIR } from "../workspace.ts";
 
-function bannerText(): string {
-    const usages = COMMANDS.map((c) => c.usage).filter(Boolean);
-    if (usages.length === 0) return "";
-    if (usages.length === 1) return `Use ${usages[0]} for commands.`;
-    return `Use ${usages.slice(0, -1).join(", ")}, or ${usages[usages.length - 1]} for commands.`;
+/** The one-line hint replacing the old dump of every command usage. */
+export function bannerText(): string {
+    return "/ for commands · /help for keys · @ to mention files";
 }
 
 export function Banner() {

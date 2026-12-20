@@ -12,7 +12,7 @@ Ask Nova to list available skills:
 What skills do you have?
 ```
 
-Or use the `/install-skill` command in the TUI.
+Or ask Nova in chat to install one from ClawHub.
 
 ## Installing Skills
 
@@ -24,10 +24,10 @@ Can you install the "diagram" skill?
 
 The agent calls `install_skill` to download and install it.
 
-From the TUI, type the command in chat:
+From the TUI, ask the same way in chat:
 
 ```text
-/install-skill diagram
+Install the skill "diagram" from ClawHub.
 ```
 
 ## Using Skills

@@ -198,11 +198,11 @@ export const COMMANDS: CommandSpec[] = [
         aliases: [],
     },
     {
-        id: "install-skill",
-        label: "Install Skill",
-        description: "Install or update a skill from ClawHub",
-        usage: "/install-skill",
-        aliases: [],
+        id: "help",
+        label: "Help",
+        description: "Show commands and keyboard shortcuts",
+        usage: "/help",
+        aliases: ["?"],
     },
     {
         id: "quit",
@@ -232,14 +232,29 @@ export const COMMANDS: CommandSpec[] = [
         usage: "/delete-agent",
         aliases: [],
     },
-    {
-        id: "install-global-skill",
-        label: "Install Global Skill",
-        description: "Install a skill globally",
-        usage: "/install-global-skill",
-        aliases: [],
-    },
 ];
+
+/** Resolve a command id or alias to the canonical id, or null when unknown. */
+export function resolveCommandId(input: string): string | null {
+    const id = input.trim().toLowerCase();
+    if (!id) return null;
+    const match = COMMANDS.find(
+        (cmd) => cmd.id === id || cmd.aliases.includes(id),
+    );
+    return match?.id ?? null;
+}
+
+/** An unknown single-token `/word` command, or null. Paths with another slash
+ *  (`/Users/me`) and bare `/` are not commands and are left to send as text. */
+export function unknownSlashCommand(value: string): string | null {
+    const trimmed = value.trim();
+    if (!trimmed.startsWith("/")) return null;
+    const first = trimmed.split(/\s+/)[0] ?? "";
+    if (first.length <= 1 || first.slice(1).includes("/")) return null;
+    const parsed = parseCommand(trimmed);
+    if (!parsed) return null;
+    return resolveCommandId(parsed.id) ? null : parsed.id;
+}
 
 /** Match commands by prefix (including aliases); an empty prefix returns no matches */
 export function matchCommands(partial: string): CommandSpec[] {
