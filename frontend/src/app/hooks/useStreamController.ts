@@ -89,10 +89,10 @@ export function useStreamController(
                         .setPendingForSession(sessionId, pending),
                 setPending: (pending) =>
                     useApprovalStore.getState().setPending(pending),
-                clearPendingForSession: (sessionId) =>
+                clearPendingForSession: (sessionId, requestId) =>
                     useApprovalStore
                         .getState()
-                        .clearPendingForSession(sessionId),
+                        .clearPendingForSession(sessionId, requestId),
             },
             contextUsage: {
                 setForSession: (sessionId, usage) =>

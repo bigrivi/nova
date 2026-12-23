@@ -97,7 +97,7 @@ export interface StreamEngineDeps {
             pending: ApprovalPending | null,
         ) => void;
         setPending: (pending: ApprovalPending | null) => void;
-        clearPendingForSession: (sessionId: string) => void;
+        clearPendingForSession: (sessionId: string, requestId?: string) => void;
     };
     todo: { setActive: (input: unknown) => void };
     contextUsage: {
@@ -316,8 +316,18 @@ const TERMINAL_HANDLERS: Record<
     // The retraction paired with approval-required: a replayed take-back clears
     // a dialog for an approval that was already answered, so a resume never
     // resurrects a ghost prompt that 404s when acted on.
-    "data-nova-approval-resolved": (_event, env, deps) => {
-        deps.approval.clearPendingForSession(env.state.activeThreadId);
+    "data-nova-approval-resolved": (event, env, deps) => {
+        const requestId = event.data?.requestId
+            ? String(event.data.requestId)
+            : undefined;
+        if (requestId) {
+            deps.approval.clearPendingForSession(
+                env.state.activeThreadId,
+                requestId,
+            );
+        } else {
+            deps.approval.clearPendingForSession(env.state.activeThreadId);
+        }
     },
     "data-nova-input-required": (_event, env) => {
         env.flags.requiresInput = true;

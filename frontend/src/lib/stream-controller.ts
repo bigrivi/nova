@@ -98,7 +98,7 @@ export interface StreamControllerDeps {
             pending: ApprovalPending | null,
         ) => void;
         setPending: (pending: ApprovalPending | null) => void;
-        clearPendingForSession: (sessionId: string) => void;
+        clearPendingForSession: (sessionId: string, requestId?: string) => void;
     };
     contextUsage: {
         setForSession: (sessionId: string, usage: ContextUsage) => void;

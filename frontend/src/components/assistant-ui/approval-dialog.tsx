@@ -76,9 +76,12 @@ export const ApprovalDialog = () => {
             approved: true,
             remember,
         });
-        // Clear the per-session entry too, or syncPendingToSession would
-        // restore this same prompt the next time the thread is opened.
-        useApprovalStore.getState().clearPendingForSession(pending.sessionId);
+        // Clear this request from its session queue too, or
+        // syncPendingToSession would restore this same prompt the next
+        // time the thread is opened; the next queued prompt takes over.
+        useApprovalStore
+            .getState()
+            .clearPendingForSession(pending.sessionId, pending.requestId);
     };
 
     const handleReject = async () => {
@@ -87,7 +90,9 @@ export const ApprovalDialog = () => {
             requestId: pending.requestId,
             approved: false,
         });
-        useApprovalStore.getState().clearPendingForSession(pending.sessionId);
+        useApprovalStore
+            .getState()
+            .clearPendingForSession(pending.sessionId, pending.requestId);
     };
 
     // Red is "will break things", amber is "take a look": only a shell card

@@ -225,7 +225,10 @@ describe("handleStreamEvent control frames", () => {
             env,
             deps,
         );
-        expect(deps.approval.clearPendingForSession).toHaveBeenCalledWith("t-1");
+        expect(deps.approval.clearPendingForSession).toHaveBeenCalledWith(
+            "t-1",
+            "r",
+        );
     });
 
     it("raises the requiresInput flag", () => {

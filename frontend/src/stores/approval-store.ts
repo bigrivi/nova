@@ -43,47 +43,86 @@ export type ApprovalPending = {
     target: string;
 };
 
+/**
+ * One session can hold several pending approvals at once now that tool
+ * calls in a single response execute concurrently: each session keeps a
+ * FIFO queue, `pending` is the visible head of the active session's queue,
+ * and answering one request promotes the next instead of clearing the
+ * session. Without the requestId the clear keeps its old meaning: drop
+ * the session's whole queue.
+ */
 interface ApprovalStore {
     pending: ApprovalPending | null;
-    pendingBySession: Record<string, ApprovalPending>;
+    pendingBySession: Record<string, ApprovalPending[]>;
     setPending: (pending: ApprovalPending | null) => void;
     setPendingForSession: (
         sessionId: string,
         pending: ApprovalPending | null,
     ) => void;
-    clearPendingForSession: (sessionId: string) => void;
+    clearPendingForSession: (sessionId: string, requestId?: string) => void;
     syncPendingToSession: (sessionId: string | null) => void;
 }
 
 export const useApprovalStore = create<ApprovalStore>((set) => ({
     pending: null,
     pendingBySession: {},
-    setPending: (pending) => set({ pending }),
+    setPending: (pending) =>
+        set((state) => {
+            // A second request for the session whose dialog is already up
+            // waits in that session's queue; replacing the visible prompt
+            // would strand the first request with no way to answer it.
+            if (
+                pending &&
+                state.pending?.sessionId === pending.sessionId &&
+                state.pending.requestId !== pending.requestId
+            ) {
+                return state;
+            }
+            return { pending };
+        }),
     setPendingForSession: (sessionId, pending) =>
         set((state) => {
+            const queue = state.pendingBySession[sessionId] ?? [];
+            const nextQueue = !pending
+                ? []
+                : queue.some((item) => item.requestId === pending.requestId)
+                  ? queue
+                  : [...queue, pending];
             const next = { ...state.pendingBySession };
-            if (pending) {
-                next[sessionId] = pending;
+            if (nextQueue.length > 0) {
+                next[sessionId] = nextQueue;
             } else {
                 delete next[sessionId];
             }
             return {
                 pendingBySession: next,
                 pending:
-                    state.pending?.sessionId === sessionId ? pending : state.pending,
+                    state.pending?.sessionId === sessionId
+                        ? (nextQueue[0] ?? null)
+                        : state.pending,
             };
         }),
-    clearPendingForSession: (sessionId) =>
+    clearPendingForSession: (sessionId, requestId) =>
         set((state) => {
-            if (!(sessionId in state.pendingBySession)) {
+            const queue = state.pendingBySession[sessionId];
+            if (!queue) {
                 return state;
             }
+            const remaining = requestId
+                ? queue.filter((item) => item.requestId !== requestId)
+                : [];
             const next = { ...state.pendingBySession };
-            delete next[sessionId];
+            if (remaining.length > 0) {
+                next[sessionId] = remaining;
+            } else {
+                delete next[sessionId];
+            }
             return {
                 pendingBySession: next,
                 pending:
-                    state.pending?.sessionId === sessionId ? null : state.pending,
+                    state.pending?.sessionId === sessionId
+                        ? (remaining[0] ?? null)
+                        : state.pending,
             };
         }),
     syncPendingToSession: (sessionId) =>
@@ -91,6 +130,6 @@ export const useApprovalStore = create<ApprovalStore>((set) => ({
             pending:
                 sessionId == null
                     ? null
-                    : (state.pendingBySession[sessionId] ?? null),
+                    : (state.pendingBySession[sessionId]?.[0] ?? null),
         })),
 }));

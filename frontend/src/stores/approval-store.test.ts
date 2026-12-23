@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { useApprovalStore, type ApprovalPending } from "./approval-store";
 
-const ghost = (sessionId: string): ApprovalPending => ({
+const ghost = (sessionId: string, requestId = "req-1"): ApprovalPending => ({
     sessionId,
-    requestId: "req-1",
+    requestId,
     command: "rm -rf /tmp/x",
     description: "delete",
     toolName: "shell",
@@ -41,6 +41,24 @@ describe("approval pending lifecycle", () => {
 
         store.syncPendingToSession("b"); // navigate to another thread
         store.syncPendingToSession("a"); // return to A
+        expect(useApprovalStore.getState().pending).toBeNull();
+    });
+
+    it("queues a second concurrent request behind the visible one and promotes it on answer", () => {
+        const store = useApprovalStore.getState();
+        store.setPendingForSession("a", ghost("a", "req-1"));
+        store.setPending(ghost("a", "req-1"));
+        store.setPendingForSession("a", ghost("a", "req-2"));
+        store.setPending(ghost("a", "req-2"));
+
+        // The first prompt stays on screen; the second waits in the queue.
+        expect(useApprovalStore.getState().pending?.requestId).toBe("req-1");
+        expect(useApprovalStore.getState().pendingBySession["a"]).toHaveLength(2);
+
+        store.clearPendingForSession("a", "req-1");
+
+        expect(useApprovalStore.getState().pending?.requestId).toBe("req-2");
+        store.clearPendingForSession("a", "req-2");
         expect(useApprovalStore.getState().pending).toBeNull();
     });
 
