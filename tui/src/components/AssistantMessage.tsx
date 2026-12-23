@@ -30,7 +30,6 @@ export const AssistantMessage = memo(function AssistantMessage({
                 ) : (
                     <PartView
                         key={`${message.id}:part:${item.index}`}
-                        stateKey={`${message.id}:part:${item.index}`}
                         part={item.part}
                         streaming={isStreaming}
                     />
@@ -69,11 +68,9 @@ function ExploreRow({
 function PartView({
     part,
     streaming,
-    stateKey,
 }: {
     part: MessagePart;
     streaming: boolean;
-    stateKey: string;
 }) {
     const theme = useTheme();
     switch (part.type) {
@@ -90,7 +87,7 @@ function PartView({
                 </box>
             );
         case "reasoning":
-            return <ReasoningPart part={part} stateKey={stateKey} />;
+            return <ReasoningPart part={part} />;
         case "tool-call":
             return <ToolCallPartView part={part} />;
         case "pending":
