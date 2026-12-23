@@ -178,6 +178,22 @@ class GoalSettings:
 
 
 @dataclass(frozen=True)
+class LoopSettings:
+    """Loop tuning, overridable via config.json ``loops`` block.
+
+    ``max_ticks`` and ``max_lifetime_days`` of 0 mean unlimited on that axis;
+    every other field must be positive (enforced by the parser for the
+    fields a loop depends on to make progress).
+    """
+
+    min_interval_seconds: int = 30
+    max_ticks: int = 100
+    max_lifetime_days: int = 30
+    self_paced_floor_seconds: int = 60
+    self_paced_ceiling_seconds: int = 900
+
+
+@dataclass(frozen=True)
 class CodeModeSettings:
     """Code Mode execution, overridable via config.json ``code_mode`` block.
 
@@ -747,6 +763,48 @@ def _parse_goals_config(raw: object) -> GoalSettings:
     )
 
 
+def _parse_loops_config(raw: object) -> LoopSettings:
+    """Parse the ``loops`` block; every field is a non-negative int.
+
+    Args:
+        raw: The raw ``loops`` value from config.json, or None when absent.
+
+    Returns:
+        The parsed loop settings, defaulting each missing field.
+
+    Raises:
+        ValueError: When the block is not an object, a field is not an int
+            (bools included), is negative, or ``self_paced_floor_seconds``
+            is zero.
+    """
+    if raw is None:
+        return LoopSettings()
+    if not isinstance(raw, dict):
+        raise ValueError("Invalid Nova config: 'loops' must be an object")
+    defaults = LoopSettings()
+    values: dict[str, int] = {}
+    for name in (
+        "min_interval_seconds",
+        "max_ticks",
+        "max_lifetime_days",
+        "self_paced_floor_seconds",
+        "self_paced_ceiling_seconds",
+    ):
+        value = raw.get(name, getattr(defaults, name))
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(
+                f"Invalid Nova config: 'loops.{name}' must be a "
+                "non-negative integer"
+            )
+        values[name] = value
+    if values["self_paced_floor_seconds"] < 1:
+        raise ValueError(
+            "Invalid Nova config: 'loops.self_paced_floor_seconds' must be "
+            "a non-negative integer"
+        )
+    return LoopSettings(**values)
+
+
 def _parse_code_mode_config(raw: object) -> CodeModeSettings:
     if raw is None:
         return CodeModeSettings()
@@ -1060,6 +1118,9 @@ class Settings:
     # Goal loop tuning: judge model override and token budget ceiling.
     goals: GoalSettings = field(default_factory=GoalSettings)
 
+    # Session loop tuning: minimum interval, tick/lifetime ceilings, pacing.
+    loops: LoopSettings = field(default_factory=LoopSettings)
+
     # Closed learning loop. Off unless configured.
     learning: LearningSettings = field(default_factory=LearningSettings)
 
@@ -1126,6 +1187,7 @@ class Settings:
             config_payload.get("approval_review")
         )
         goals = _parse_goals_config(config_payload.get("goals"))
+        loops = _parse_loops_config(config_payload.get("loops"))
         code_mode = _parse_code_mode_config(config_payload.get("code_mode"))
         learning = _parse_learning_config(config_payload.get("learning"))
         terminal = _parse_terminal_config(config_payload.get("terminal"))
@@ -1175,6 +1237,7 @@ class Settings:
             web_search=web_search,
             approval_review=approval_review,
             goals=goals,
+            loops=loops,
             code_mode=code_mode,
             learning=learning,
             terminal=terminal,

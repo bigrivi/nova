@@ -940,3 +940,58 @@ def test_goals_rejects_bad_budgets(budget):
 
     with pytest.raises(ValueError, match="max_token_budget"):
         _parse_goals_config({"max_token_budget": budget})
+
+
+def test_loops_defaults_and_parsing(monkeypatch, tmp_path):
+    from nova.settings import LoopSettings, _parse_loops_config
+
+    assert _parse_loops_config(None) == LoopSettings()
+    assert _parse_loops_config({}) == LoopSettings()
+
+    home = tmp_path / "nova-loops-set"
+    _write_config(
+        home,
+        {
+            "providers": {},
+            "loops": {
+                "min_interval_seconds": 45,
+                "max_ticks": 0,
+                "max_lifetime_days": 7,
+                "self_paced_floor_seconds": 90,
+                "self_paced_ceiling_seconds": 600,
+            },
+        },
+    )
+    monkeypatch.setenv("NOVA_HOME", str(home))
+    settings = Settings.load_config()
+
+    assert settings.loops.min_interval_seconds == 45
+    assert settings.loops.max_ticks == 0
+    assert settings.loops.max_lifetime_days == 7
+    assert settings.loops.self_paced_floor_seconds == 90
+    assert settings.loops.self_paced_ceiling_seconds == 600
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("min_interval_seconds", -1),
+        ("max_ticks", True),
+        ("max_lifetime_days", "30"),
+        ("self_paced_floor_seconds", 0),
+        ("self_paced_ceiling_seconds", 1.5),
+    ],
+)
+def test_loops_rejects_bad_fields(field, value):
+    from nova.settings import _parse_loops_config
+
+    with pytest.raises(ValueError, match=rf"loops\.{field}"):
+        _parse_loops_config({field: value})
+
+
+@pytest.mark.parametrize("payload", ["loops", [], 5])
+def test_loops_rejects_malformed_blocks(payload):
+    from nova.settings import _parse_loops_config
+
+    with pytest.raises(ValueError, match="loops"):
+        _parse_loops_config(payload)

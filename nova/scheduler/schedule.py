@@ -28,6 +28,9 @@ def next_fire_time(job: ScheduledJob, after_epoch_ms: int) -> int | None:
     # Everything is compared in aware UTC; the stored times are epoch ms so
     # there is no naive input to interpret, and the cron base below is built
     # aware for the same reason.
+    if job.kind == "loop":
+        interval = job.interval_seconds or 0
+        return after_epoch_ms + interval * 1000 if interval > 0 else after_epoch_ms
     if job.kind == "once":
         if job.run_at is None:
             raise ValueError(f"Once job {job.id!r} has no run_at set")

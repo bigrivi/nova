@@ -22,7 +22,6 @@ const SCREEN_COMMANDS: [string, Screen["kind"]][] = [
     ["rewind", "rewind"],
     ["edit", "edit"],
     ["tasks", "tasks"],
-    ["schedules", "schedules"],
     ["diff", "diff"],
     ["review", "review"],
     ["commit", "commit"],

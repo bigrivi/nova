@@ -43,14 +43,16 @@ class SchedulerService:
         self,
         repository: ScheduleStore,
         *,
-        tick_interval: float = 60.0,
+        tick_interval: float = 1.0,
         runner: Runner | None = None,
         now_provider: Callable[[], int] | None = None,
         lease_id: str = "primary",
         due_limit: int = 100,
+        lease_ttl_ms: int | None = None,
     ) -> None:
         self._repository = repository
         self._tick_interval = tick_interval
+        self._lease_ttl_override = lease_ttl_ms
         self._runner = runner
         self._now_ms = now_provider or (lambda: int(time.time() * 1000))
         self._lease_id = lease_id
@@ -144,7 +146,9 @@ class SchedulerService:
 
     @property
     def _lease_ttl_ms(self) -> int:
-        return int(self._tick_interval * 1000 * 3)
+        if self._lease_ttl_override is not None:
+            return self._lease_ttl_override
+        return max(10_000, int(self._tick_interval * 1000 * 3))
 
     async def _loop(self) -> None:
         while not self._stopped:
@@ -159,6 +163,10 @@ class SchedulerService:
 
     def _period_ms(self, job: ScheduledJob, now: int) -> int:
         """Estimate one firing period; only used to size the catch-up grace."""
+        if job.kind == "loop":
+            if job.interval_seconds and job.interval_seconds > 0:
+                return job.interval_seconds * 1000
+            return _FALLBACK_PERIOD_MS
         if job.kind == "interval":
             if job.interval_minutes and job.interval_minutes > 0:
                 return job.interval_minutes * 60_000
@@ -181,6 +189,11 @@ class SchedulerService:
         ``once`` job far past its moment is disabled here with status
         ``missed`` and never handed to the runner.
         """
+        if job.kind == "loop":
+            # Loop rows are advanced by their handler (CAS at claim time);
+            # pre-advancing here would erase the due marker a busy session
+            # still needs on the next tick.
+            return job if job.enabled else None
         due_mark = job.next_run_at if job.next_run_at is not None else now
         overdue_ms = now - due_mark
         period = self._period_ms(job, now)
@@ -212,6 +225,19 @@ class SchedulerService:
         return job
 
     async def _run_job(self, job: ScheduledJob) -> None:
+        if job.kind == "loop":
+            # The loop handler awaits the whole turn and persists its own
+            # status; writing "running" here would clobber the claim.
+            try:
+                if self._runner is not None:
+                    result = self._runner(job)
+                    if inspect.isawaitable(result):
+                        await result
+            except Exception:
+                log.exception("Scheduler: loop runner failed for %s", job.id)
+            finally:
+                self._in_flight.discard(job.id)
+            return
         now = self._now_ms()
         try:
             if self._runner is None:

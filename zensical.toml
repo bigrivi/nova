@@ -35,6 +35,7 @@ nav = [
         { "Settings" = "configuration/settings.md" },
         { "Orchestration Profiles" = "configuration/profiles.md" },
         { "Goal Mode" = "configuration/goal.md" },
+        { "Loops" = "configuration/loop.md" },
         { "Script Hooks" = "configuration/hooks.md" },
     ] },
     { "Tools" = [
@@ -73,6 +74,7 @@ nav = [
             { "设置" = "zh-CN/configuration/settings.md" },
             { "编排档位" = "zh-CN/configuration/profiles.md" },
             { "目标模式" = "zh-CN/configuration/goal.md" },
+            { "循环 Loops" = "zh-CN/configuration/loop.md" },
             { "脚本 Hooks" = "zh-CN/configuration/hooks.md" },
         ] },
         { "工具" = [

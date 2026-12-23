@@ -450,5 +450,19 @@
     "schedules.errorRunAtRequired": "请选择日期和时间。",
     "schedules.errorRunAtInvalid": "该日期时间无效。",
     "schedules.deleteConfirmTitle": "删除此任务？",
-    "schedules.deleteConfirmDescription": "「{{name}}」将停止运行，且无法恢复。"
+    "schedules.deleteConfirmDescription": "「{{name}}」将停止运行，且无法恢复。",
+    "schedules.loopsTitle": "循环（Loops）",
+    "schedules.loopsEmpty": "暂无循环。",
+    "schedules.loopsLoadFailed": "加载循环失败：{{error}}",
+    "schedules.loopsStatusActive": "进行中",
+    "schedules.loopsStatusPaused": "已暂停",
+    "schedules.loopsStatusComplete": "已完成",
+    "schedules.loopsStatusExhausted": "已达上限",
+    "schedules.loopsStatusExpired": "已过期",
+    "schedules.loopsPause": "暂停",
+    "schedules.loopsResume": "恢复",
+    "schedules.loopsStop": "停止",
+    "schedules.loopsSelfPaced": "自定步调",
+    "schedules.loopsEvery": "每 {{interval}}",
+    "schedules.loopsUntil": "直到：{{condition}}"
 }

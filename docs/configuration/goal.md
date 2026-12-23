@@ -230,3 +230,6 @@ of the objective — what remains is the headline goal — while any other
 - **One turn is enough.** A question with a direct answer does not need a
   loop around it. Goal mode pays off when the work takes several rounds of
   try, check, and fix.
+- **You just want it checked periodically.** For timer-driven polling (CI,
+  a queue, an inbox) with no judge-verified finish line, use
+  [`/loop`](loop.md) instead.

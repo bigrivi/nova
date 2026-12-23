@@ -11,6 +11,8 @@ import type {
     NovaMessageRecord,
     NovaModelCreateRequest,
     NovaModelRecord,
+    NovaLoop,
+    NovaLoopAction,
     NovaModelUpdateRequest,
     NovaProject,
     NovaProviderCreateRequest,
@@ -1204,6 +1206,29 @@ export async function deleteSchedule(id: string): Promise<void> {
     if (!response.ok) {
         throw new Error(await parseErrorMessage(response));
     }
+}
+
+// ── Loops ────────────────────────────────────────────────────────────
+
+export async function listLoops(): Promise<NovaLoop[]> {
+    const payload = await parseJson<{ loops: NovaLoop[] }>(
+        await apiFetch("/api/loops"),
+    );
+    return Array.isArray(payload.loops) ? payload.loops : [];
+}
+
+export async function updateLoop(
+    sessionId: string,
+    action: NovaLoopAction,
+): Promise<NovaLoop | null> {
+    const body = await parseJson<{ loop: NovaLoop | null }>(
+        await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/loop`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action }),
+        }),
+    );
+    return body.loop ?? null;
 }
 
 export async function runScheduleNow(id: string): Promise<string> {

@@ -66,6 +66,10 @@ class SessionEventBus:
         """
         self._broadcast({"type": "goal", "session_id": session_id, "goal": goal})
 
+    def publish_loop(self, session_id: str, loop: dict | None) -> None:
+        """Broadcast a session loop state change (set, tick, settle, stop)."""
+        self._broadcast({"type": "loop", "session_id": session_id, "loop": loop})
+
     def _broadcast(self, frame: dict) -> None:
         for queue in self._subscribers:
             try:

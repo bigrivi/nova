@@ -161,7 +161,19 @@ CREATE TABLE IF NOT EXISTS scheduled_jobs (
     last_status TEXT DEFAULT '',
     last_error TEXT DEFAULT '',
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    loop_mode TEXT DEFAULT '',
+    interval_seconds INTEGER,
+    ticks INTEGER NOT NULL DEFAULT 0,
+    max_ticks INTEGER NOT NULL DEFAULT 0,
+    times_limit INTEGER,
+    until_condition TEXT DEFAULT '',
+    last_reply_digest TEXT DEFAULT '',
+    quiet_streak INTEGER NOT NULL DEFAULT 0,
+    loop_status TEXT DEFAULT '',
+    judge_failures INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER,
+    loop_forever INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_due
@@ -396,6 +408,18 @@ class SqliteRepository(
                 "last_error": "TEXT DEFAULT ''",
                 "created_at": "INTEGER NOT NULL",
                 "updated_at": "INTEGER NOT NULL",
+                "loop_mode": "TEXT DEFAULT ''",
+                "interval_seconds": "INTEGER",
+                "ticks": "INTEGER NOT NULL DEFAULT 0",
+                "max_ticks": "INTEGER NOT NULL DEFAULT 0",
+                "times_limit": "INTEGER",
+                "until_condition": "TEXT DEFAULT ''",
+                "last_reply_digest": "TEXT DEFAULT ''",
+                "quiet_streak": "INTEGER NOT NULL DEFAULT 0",
+                "loop_status": "TEXT DEFAULT ''",
+                "judge_failures": "INTEGER NOT NULL DEFAULT 0",
+                "expires_at": "INTEGER",
+                "loop_forever": "INTEGER NOT NULL DEFAULT 0",
             },
             "scheduler_leases": {
                 "owner": "TEXT NOT NULL",

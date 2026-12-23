@@ -26,7 +26,7 @@ import {
 import * as novaApi from "@/lib/nova-api";
 import { useConversationStore } from "@/stores/conversation-store";
 import { useScheduleStore } from "@/stores/schedule-store";
-import type { NovaAgent, NovaScheduleJob } from "@/types/nova";
+import type { NovaAgent, NovaLoop, NovaScheduleJob } from "@/types/nova";
 import i18n from "../../i18n";
 import { SchedulesManagerContent } from "./schedules-manager-dialog";
 
@@ -36,6 +36,8 @@ vi.mock("@/lib/nova-api", () => ({
     updateSchedule: vi.fn(),
     deleteSchedule: vi.fn(),
     runScheduleNow: vi.fn(),
+    listLoops: vi.fn(),
+    updateLoop: vi.fn(),
 }));
 
 vi.mock("react-i18next", async (importOriginal) => {
@@ -51,6 +53,8 @@ const createScheduleMock = vi.mocked(novaApi.createSchedule);
 const updateScheduleMock = vi.mocked(novaApi.updateSchedule);
 const deleteScheduleMock = vi.mocked(novaApi.deleteSchedule);
 const runScheduleNowMock = vi.mocked(novaApi.runScheduleNow);
+const listLoopsMock = vi.mocked(novaApi.listLoops);
+const updateLoopMock = vi.mocked(novaApi.updateLoop);
 
 const agents: NovaAgent[] = [
     {
@@ -90,6 +94,31 @@ function job(overrides: Partial<NovaScheduleJob> = {}): NovaScheduleJob {
     };
 }
 
+function loop(overrides: Partial<NovaLoop> = {}): NovaLoop {
+    return {
+        id: "loop-1",
+        session_id: "s1",
+        prompt: "检查构建是否通过",
+        mode: "fixed",
+        interval_seconds: 300,
+        ticks: 3,
+        max_ticks: 100,
+        times_limit: null,
+        until_condition: "",
+        forever: false,
+        status: "active",
+        next_run_at: 1761100000000,
+        last_run_at: 1761000000000,
+        last_status: "ok",
+        last_error: "",
+        quiet_streak: 0,
+        created_at: 1761000000000,
+        updated_at: 1761000000000,
+        expires_at: null,
+        ...overrides,
+    };
+}
+
 beforeAll(async () => {
     await i18n.changeLanguage("zh-CN");
     if (!Element.prototype.scrollIntoView) {
@@ -109,6 +138,8 @@ beforeEach(() => {
     cleanup();
     vi.clearAllMocks();
     listSchedulesMock.mockResolvedValue([]);
+    listLoopsMock.mockResolvedValue([]);
+    updateLoopMock.mockResolvedValue(null);
     useScheduleStore.getState().reset();
     useConversationStore.setState({
         threads: [
@@ -591,5 +622,77 @@ describe("SchedulesManagerContent row actions", () => {
         await waitFor(() =>
             expect(deleteScheduleMock).toHaveBeenCalledWith("job-1"),
         );
+    });
+});
+
+describe("SchedulesManagerContent loops", () => {
+    it("renders loop rows with prompt, status, ticks and cadence", async () => {
+        listLoopsMock.mockResolvedValue([
+            loop(),
+            loop({
+                id: "loop-2",
+                session_id: "s2",
+                prompt: "观察部署",
+                mode: "selfpace",
+                interval_seconds: null,
+                ticks: 0,
+                max_ticks: 0,
+                status: "paused",
+            }),
+        ]);
+        render(<SchedulesManagerContent agents={agents} />);
+
+        expect(await screen.findByText("检查构建是否通过")).toBeTruthy();
+        expect(screen.getByText("进行中")).toBeTruthy();
+        expect(screen.getByText("3/100")).toBeTruthy();
+        expect(screen.getByText("每 5m")).toBeTruthy();
+        expect(screen.getByText("观察部署")).toBeTruthy();
+        expect(screen.getByText("自定步调")).toBeTruthy();
+        expect(screen.getByText("0/∞")).toBeTruthy();
+        expect(screen.getByText("已暂停")).toBeTruthy();
+        expect(listLoopsMock).toHaveBeenCalled();
+    });
+
+    it("pauses through updateLoop and updates the status", async () => {
+        updateLoopMock.mockResolvedValue(loop({ status: "paused" }));
+        listLoopsMock.mockResolvedValue([loop()]);
+        render(<SchedulesManagerContent agents={agents} />);
+
+        await screen.findByText("检查构建是否通过");
+        fireEvent.click(screen.getByText("暂停"));
+
+        await waitFor(() =>
+            expect(updateLoopMock).toHaveBeenCalledWith("s1", "pause"),
+        );
+        expect(await screen.findByText("已暂停")).toBeTruthy();
+        expect(screen.getByText("恢复")).toBeTruthy();
+    });
+
+    it("stops through updateLoop and removes the row", async () => {
+        updateLoopMock.mockResolvedValue(null);
+        listLoopsMock.mockResolvedValue([loop()]);
+        render(<SchedulesManagerContent agents={agents} />);
+
+        await screen.findByText("检查构建是否通过");
+        fireEvent.click(screen.getByText("停止"));
+
+        await waitFor(() =>
+            expect(updateLoopMock).toHaveBeenCalledWith("s1", "stop"),
+        );
+        await waitFor(() =>
+            expect(screen.queryByText("检查构建是否通过")).toBeNull(),
+        );
+    });
+
+    it("keeps schedules rendering when listLoops fails", async () => {
+        listLoopsMock.mockRejectedValue(new Error("loops down"));
+        listSchedulesMock.mockResolvedValue([job()]);
+        render(<SchedulesManagerContent agents={agents} />);
+
+        expect(await screen.findByText("早报")).toBeTruthy();
+        expect(screen.getByText("总结一下")).toBeTruthy();
+        expect(
+            await screen.findByText(/加载循环失败/),
+        ).toBeTruthy();
     });
 });

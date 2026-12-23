@@ -24,6 +24,7 @@ from nova.server.auth import (
 from nova.server.context import AppContext, build_context
 from nova.server.deps import apply_config_change
 from nova.server.error_logging import install_error_logging
+from nova.server.loop_handler import LoopHandler
 from nova.server.routers import (
     agents,
     chat,
@@ -31,6 +32,7 @@ from nova.server.routers import (
     events,
     git,
     goal,
+    loop,
     memory,
     permissions,
     projects,
@@ -84,6 +86,13 @@ def _make_schedule_runner(
     """
 
     async def _run_job(job: ScheduledJob) -> None:
+        if job.kind == "loop":
+            handler = context.loop_handler
+            if isinstance(handler, LoopHandler):
+                await handler.run(job)
+            else:
+                log.warning("Scheduler runner: no loop handler for %s", job.id)
+            return
         manager = context.background_task_manager
         try:
             manager.submit(
@@ -140,9 +149,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await GoalService(repository).pause_stale_boots()
             except Exception:
                 log.exception("Goal stale-boot sweep failed; continuing")
+            loop_handler = LoopHandler(
+                repository,
+                context.chat_service,
+                settings,
+                publish_loop=context.session_event_bus.publish_loop,
+            )
+            context.loop_handler = loop_handler
+            try:
+                await loop_handler.recover()
+            except Exception:
+                log.exception("Loop recovery failed; continuing")
             scheduler = SchedulerService(
                 repository,
-                tick_interval=60.0,
+                tick_interval=1.0,
+                lease_ttl_ms=10_000,
                 runner=_make_schedule_runner(context),
             )
             context.scheduler = scheduler
@@ -205,6 +226,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         git,
         tts,
         goal,
+        loop,
     ):
         app.include_router(module.router)
 

@@ -137,7 +137,9 @@ async def list_schedules(
     """List every scheduled job, most recently updated first."""
     repository = await _repository(request, chat_service)
     jobs = await repository.list_schedules()
-    return {"schedules": [_job_payload(job) for job in jobs]}
+    return {
+        "schedules": [_job_payload(job) for job in jobs if job.kind != "loop"]
+    }
 
 
 @router.post("/api/schedules")
@@ -198,7 +200,7 @@ async def update_schedule(
         raise HTTPException(status_code=400, detail="Request body must be an object")
     repository = await _repository(request, chat_service)
     job = await repository.get_schedule(job_id)
-    if job is None:
+    if job is None or job.kind == "loop":
         raise HTTPException(status_code=404, detail="Schedule not found")
 
     for key in _MUTABLE_TEXT_FIELDS:
@@ -251,6 +253,9 @@ async def delete_schedule(
 ) -> dict[str, bool]:
     """Delete a job; unknown ids are 404 like the task routes."""
     repository = await _repository(request, chat_service)
+    existing = await repository.get_schedule(job_id)
+    if existing is None or existing.kind == "loop":
+        raise HTTPException(status_code=404, detail="Schedule not found")
     if not await repository.delete_schedule(job_id):
         raise HTTPException(status_code=404, detail="Schedule not found")
     return {"ok": True}
@@ -265,7 +270,7 @@ async def run_schedule_now(
     """Fire one manual run through the same background-task channel as ticks."""
     repository = await _repository(request, chat_service)
     job = await repository.get_schedule(job_id)
-    if job is None:
+    if job is None or job.kind == "loop":
         raise HTTPException(status_code=404, detail="Schedule not found")
     manager = context_of(request).background_task_manager
     try:

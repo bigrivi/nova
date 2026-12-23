@@ -15,8 +15,10 @@ import { DRAFT_THREAD_ID } from "../../lib/nova-constants";
 import {
     createSchedule,
     deleteSchedule,
+    listLoops,
     listSchedules,
     runScheduleNow,
+    updateLoop,
     updateSchedule,
 } from "../../lib/nova-api";
 import {
@@ -32,7 +34,14 @@ import {
 } from "../../lib/schedule";
 import { useConversationStore } from "../../stores/conversation-store";
 import { useScheduleStore } from "../../stores/schedule-store";
-import type { NovaAgent, NovaScheduleJob, NovaScheduleKind } from "../../types/nova";
+import type {
+    NovaAgent,
+    NovaLoop,
+    NovaLoopAction,
+    NovaLoopStatus,
+    NovaScheduleJob,
+    NovaScheduleKind,
+} from "../../types/nova";
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import {
@@ -85,6 +94,46 @@ const STATUS_BADGE_CLASS: Record<string, string> = {
     missed: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
 };
 
+const LOOP_STATUS_LABEL_KEY: Record<NovaLoopStatus, string> = {
+    active: "schedules.loopsStatusActive",
+    paused: "schedules.loopsStatusPaused",
+    complete: "schedules.loopsStatusComplete",
+    exhausted: "schedules.loopsStatusExhausted",
+    expired: "schedules.loopsStatusExpired",
+};
+
+const LOOP_STATUS_BADGE_CLASS: Record<NovaLoopStatus, string> = {
+    active: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+    paused: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+    complete: "bg-muted text-muted-foreground",
+    exhausted: "bg-muted text-muted-foreground",
+    expired: "bg-muted text-muted-foreground",
+};
+
+function formatLoopInterval(seconds: number | null): string {
+    if (seconds == null || seconds <= 0) {
+        return "–";
+    }
+    if (seconds % 3600 === 0) {
+        return `${seconds / 3600}h`;
+    }
+    if (seconds % 60 === 0) {
+        return `${seconds / 60}m`;
+    }
+    return `${seconds}s`;
+}
+
+function loopMaxLabel(loop: NovaLoop): string {
+    if (loop.max_ticks > 0) {
+        return String(loop.max_ticks);
+    }
+    return loop.times_limit != null ? String(loop.times_limit) : "∞";
+}
+
+function formatEpochMs(ms: number | null): string {
+    return formatDateTime(ms == null ? null : new Date(ms).toISOString());
+}
+
 function shortId(id: string): string {
     return id.length > 8 ? `${id.slice(0, 8)}…` : id;
 }
@@ -105,8 +154,28 @@ export function SchedulesManagerContent({ agents }: { agents: NovaAgent[] }) {
     const [deleting, setDeleting] = useState<NovaScheduleJob | null>(null);
     const [actingId, setActingId] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
+    const [loops, setLoops] = useState<NovaLoop[]>([]);
+    const [loopsError, setLoopsError] = useState<string | null>(null);
+    const [loopsLoading, setLoopsLoading] = useState(false);
+    const [actingLoopId, setActingLoopId] = useState<string | null>(null);
+
+    const refreshLoops = useCallback(async () => {
+        setLoopsLoading(true);
+        try {
+            const result = await listLoops();
+            setLoops(Array.isArray(result) ? result : []);
+            setLoopsError(null);
+        } catch (error) {
+            setLoopsError(
+                error instanceof Error ? error.message : String(error),
+            );
+        } finally {
+            setLoopsLoading(false);
+        }
+    }, []);
 
     const refresh = useCallback(async () => {
+        void refreshLoops();
         const store = useScheduleStore.getState();
         store.setLoading(true);
         try {
@@ -118,7 +187,7 @@ export function SchedulesManagerContent({ agents }: { agents: NovaAgent[] }) {
         } finally {
             store.setLoading(false);
         }
-    }, []);
+    }, [refreshLoops]);
 
     useEffect(() => {
         void refresh();
@@ -158,6 +227,29 @@ export function SchedulesManagerContent({ agents }: { agents: NovaAgent[] }) {
             setNotice(error instanceof Error ? error.message : String(error));
         } finally {
             setActingId(null);
+        }
+    }
+
+    async function handleLoopAction(loop: NovaLoop, action: NovaLoopAction) {
+        setActingLoopId(loop.session_id);
+        setNotice(null);
+        try {
+            const next = await updateLoop(loop.session_id, action);
+            if (action === "stop" || next == null) {
+                setLoops((prev) =>
+                    prev.filter((item) => item.session_id !== loop.session_id),
+                );
+            } else {
+                setLoops((prev) =>
+                    prev.map((item) =>
+                        item.session_id === loop.session_id ? next : item,
+                    ),
+                );
+            }
+        } catch (error) {
+            setNotice(error instanceof Error ? error.message : String(error));
+        } finally {
+            setActingLoopId(null);
         }
     }
 
@@ -254,6 +346,39 @@ export function SchedulesManagerContent({ agents }: { agents: NovaAgent[] }) {
                 ))}
             </div>
 
+            <div className="mt-6">
+                <h3 className="mb-2 text-sm font-medium">
+                    {t("schedules.loopsTitle")}
+                </h3>
+                {loopsError ? (
+                    <p className="mb-2 rounded-lg border bg-card p-2.5 text-[13px] text-destructive">
+                        {t("schedules.loopsLoadFailed", { error: loopsError })}
+                    </p>
+                ) : null}
+                {loopsLoading && loops.length === 0 ? (
+                    <p className="py-3 text-center text-sm text-muted-foreground">
+                        {t("common.loading")}
+                    </p>
+                ) : null}
+                {!loopsLoading && !loopsError && loops.length === 0 ? (
+                    <p className="py-3 text-center text-sm text-muted-foreground">
+                        {t("schedules.loopsEmpty")}
+                    </p>
+                ) : null}
+                <div className="flex flex-col gap-2">
+                    {loops.map((loop) => (
+                        <LoopRow
+                            key={loop.id}
+                            loop={loop}
+                            busy={actingLoopId === loop.session_id}
+                            onAction={(action) =>
+                                void handleLoopAction(loop, action)
+                            }
+                        />
+                    ))}
+                </div>
+            </div>
+
             <ScheduleFormDialog
                 open={formOpen}
                 onOpenChange={setFormOpen}
@@ -279,6 +404,112 @@ export function SchedulesManagerContent({ agents }: { agents: NovaAgent[] }) {
                 confirmLabel={t("schedules.delete")}
                 onConfirm={() => void handleDelete()}
             />
+        </div>
+    );
+}
+
+function LoopRow({
+    loop,
+    busy,
+    onAction,
+}: {
+    loop: NovaLoop;
+    busy: boolean;
+    onAction: (action: NovaLoopAction) => void;
+}) {
+    const { t } = useTranslation();
+    const modeText =
+        loop.mode === "selfpace"
+            ? t("schedules.loopsSelfPaced")
+            : t("schedules.loopsEvery", {
+                  interval: formatLoopInterval(loop.interval_seconds),
+              });
+    return (
+        <div
+            className={cn(
+                "rounded-lg border bg-card p-3",
+                loop.status !== "active" && "opacity-60",
+            )}
+        >
+            <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                            className={cn(
+                                "rounded px-1.5 py-0.5 text-[11px] font-medium",
+                                LOOP_STATUS_BADGE_CLASS[loop.status] ??
+                                    "bg-muted text-muted-foreground",
+                            )}
+                        >
+                            {t(
+                                LOOP_STATUS_LABEL_KEY[loop.status] ??
+                                    "schedules.loopsStatusComplete",
+                            )}
+                        </span>
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                            {modeText}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                            {loop.ticks}/{loopMaxLabel(loop)}
+                        </span>
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-[13px] break-words text-muted-foreground">
+                        {loop.prompt}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-muted-foreground/70">
+                        {t("schedules.nextRun", {
+                            time: formatEpochMs(loop.next_run_at),
+                        })}
+                    </p>
+                    {loop.until_condition ? (
+                        <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground/70">
+                            {t("schedules.loopsUntil", {
+                                condition: loop.until_condition,
+                            })}
+                        </p>
+                    ) : null}
+                    {loop.last_error ? (
+                        <p className="mt-0.5 line-clamp-2 text-xs text-destructive/90">
+                            {loop.last_error}
+                        </p>
+                    ) : null}
+                </div>
+                {loop.status === "active" ||
+                loop.status === "paused" ? (
+                    <div className="flex shrink-0 items-center gap-1">
+                        {loop.status === "active" ? (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => onAction("pause")}
+                            >
+                                {t("schedules.loopsPause")}
+                            </Button>
+                        ) : (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => onAction("resume")}
+                            >
+                                {t("schedules.loopsResume")}
+                            </Button>
+                        )}
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => onAction("stop")}
+                        >
+                            {t("schedules.loopsStop")}
+                        </Button>
+                    </div>
+                ) : null}
+            </div>
         </div>
     );
 }

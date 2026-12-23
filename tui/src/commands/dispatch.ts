@@ -5,6 +5,7 @@ import type { ComposerCommandHandler } from "../components/Composer.tsx";
 import { loadModels } from "../lib/catalog.ts";
 import { compactOpenSession } from "../lib/compact-session.ts";
 import { goalOpenSession } from "../lib/goal.ts";
+import { loopOpenSession } from "../lib/loop.ts";
 import { errorText } from "../lib/errors.ts";
 import { forkOpenSession } from "../lib/fork-session.ts";
 import { renameOpenSession } from "../lib/rename-session.ts";
@@ -150,7 +151,6 @@ const COMMAND_TABLE = new Map<string, CommandHandler>([
     ["edit", openScreen({ kind: "edit" })],
     ["stats", openScreen({ kind: "stats" })],
     ["tasks", openScreen({ kind: "tasks" })],
-    ["schedules", openScreen({ kind: "schedules" })],
     ["diff", openScreen({ kind: "diff" })],
     ["review", openScreen({ kind: "review" })],
     ["commit", openScreen({ kind: "commit" })],
@@ -168,6 +168,11 @@ const COMMAND_TABLE = new Map<string, CommandHandler>([
         "goal",
         (_ctx, args) =>
             runWithToast("Goal", () => goalOpenSession(args))(_ctx, args),
+    ],
+    [
+        "loop",
+        (_ctx, args) =>
+            runWithToast("Loop", () => loopOpenSession(args))(_ctx, args),
     ],
     [
         "rename",

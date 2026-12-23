@@ -219,6 +219,12 @@ class SessionService:
         discard_stop_note(session_id)
         deleted = await data_source.delete_session(session_id)
         if deleted:
+            try:
+                for job in await data_source.list_schedules():
+                    if job.kind == "loop" and job.session_id == session_id:
+                        await data_source.delete_schedule(job.id)
+            except Exception:
+                log.exception("delete_session loop cleanup failed for %s", session_id)
             from nova.tools.checkpoints import remove_session
 
             remove_session(session_id)

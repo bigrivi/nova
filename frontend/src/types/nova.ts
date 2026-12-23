@@ -46,6 +46,41 @@ export type NovaScheduleJob = {
     created_at: number;
 };
 
+export type NovaLoopMode = "fixed" | "selfpace";
+
+export type NovaLoopStatus =
+    | "active"
+    | "paused"
+    | "complete"
+    | "exhausted"
+    | "expired";
+
+export type NovaLoopLastStatus = "" | "running" | "ok" | "error";
+
+export type NovaLoopAction = "pause" | "resume" | "stop";
+
+export type NovaLoop = {
+    id: string;
+    session_id: string;
+    prompt: string;
+    mode: NovaLoopMode;
+    interval_seconds: number | null;
+    ticks: number;
+    max_ticks: number;
+    times_limit: number | null;
+    until_condition: string;
+    forever: boolean;
+    status: NovaLoopStatus;
+    next_run_at: number | null;
+    last_run_at: number | null;
+    last_status: NovaLoopLastStatus;
+    last_error: string;
+    quiet_streak: number;
+    created_at: number;
+    updated_at: number;
+    expires_at: number | null;
+};
+
 export type NovaScheduleCreateRequest = {
     name: string;
     prompt: string;

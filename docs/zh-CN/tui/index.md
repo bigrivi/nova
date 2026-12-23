@@ -5,7 +5,7 @@ Bun、React 和 OpenTUI 写成，和 Web UI、桌面应用跑的是同一套 Pyt
 
 它把 Agent 的输出边产生边推上来：正文、推理过程、每一次工具调用及其结果，以及
 行内 diff。斜杠命令在终端里直接打开整屏界面（会话、模型、记忆、权限、MCP、任务、
-定时任务），既不需要浏览器，也不需要第二个窗口。
+循环），既不需要浏览器，也不需要第二个窗口。
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/bigrivi/nova/main/assets/nova-tui-demo.gif"
@@ -65,7 +65,7 @@ cd tui && bun install && bun run build
 | `/permissions` | 显示当前权限模式与生效的规则 |
 | `/rewind` | 撤销某一回合的文件改动，并丢弃之后的回合 |
 | `/tasks` | 查看并取消后台任务 |
-| `/schedules` | 定时任务：跑什么、什么时候跑、怎么停 |
+| `/loop` | 在本会话里按计时器重复一条提示：`/loop 5m poll CI`、`/loop stop` |
 | `/compact` | 立即摘要历史以释放上下文 |
 | `/fork` | 把当前对话复制成新会话并切过去 |
 | `/diff` | 显示本次会话在 git 里的改动 |
@@ -209,17 +209,12 @@ nova fork <session> --title "try redis"      # 复制全部
 nova fork <session> --from <message-id>      # 复制到某条消息为止
 ```
 
-## 定时任务
+## 循环 {#loops}
 
-`/schedules` 列出 cron 与间隔任务，包括从 Web UI 建的。任务触发的是一个无头回合——
-和 `nova run` 走的同一条 `dontAsk` 路径——所以永远不会卡在没人能给的审批上。
-
-- `t` 暂停或恢复。暂停的任务保留旧的 `next_run_at`，面板显示 `paused` 而不是承诺
-  下次运行时间。
-- `r` 立刻通过后台任务通道跑一次；这次运行会出现在 `/tasks` 里。
-- `d` 在 `y` 确认后删除。任务写入的那个会话保留。
-- 第一行是新建任务：先名字，再计划（`0 9 * * *` 或 `30m`），再提示词。新建需要一个
-  已打开的会话，因为任务是**写进**某个会话的。
+`/loop` 在当前会话里按计时器重复一条提示——每次唤醒都是这场对话里的一轮真实
+回合。语法、停止条件与配置见[循环](../configuration/loop.md)。全局定时任务
+（cron、间隔、单次）由 Web 的 Schedules 对话框管理，它同时列出所有会话的
+loop；TUI 没有 `/schedules` 界面。
 
 ## 后台任务
 

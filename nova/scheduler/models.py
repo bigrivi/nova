@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-ScheduleKind = Literal["cron", "interval", "once"]
+ScheduleKind = Literal["cron", "interval", "once", "loop"]
 
-_VALID_KINDS = ("cron", "interval", "once")
+_VALID_KINDS = ("cron", "interval", "once", "loop")
 
 
 @dataclass
@@ -35,6 +35,18 @@ class ScheduledJob:
     last_error: str = ""
     created_at: int = 0
     updated_at: int = 0
+    loop_mode: str = ""
+    interval_seconds: int | None = None
+    ticks: int = 0
+    max_ticks: int = 0
+    times_limit: int | None = None
+    until_condition: str = ""
+    last_reply_digest: str = ""
+    quiet_streak: int = 0
+    loop_status: str = ""
+    judge_failures: int = 0
+    expires_at: int | None = None
+    loop_forever: int = 0
 
     def __post_init__(self) -> None:
         if self.kind not in _VALID_KINDS:
@@ -60,6 +72,18 @@ class ScheduledJob:
             last_error=str(row.get("last_error") or ""),
             created_at=int(row.get("created_at") or 0),
             updated_at=int(row.get("updated_at") or 0),
+            loop_mode=str(row.get("loop_mode") or ""),
+            interval_seconds=row.get("interval_seconds"),
+            ticks=int(row.get("ticks") or 0),
+            max_ticks=int(row.get("max_ticks") or 0),
+            times_limit=row.get("times_limit"),
+            until_condition=str(row.get("until_condition") or ""),
+            last_reply_digest=str(row.get("last_reply_digest") or ""),
+            quiet_streak=int(row.get("quiet_streak") or 0),
+            loop_status=str(row.get("loop_status") or ""),
+            judge_failures=int(row.get("judge_failures") or 0),
+            expires_at=row.get("expires_at"),
+            loop_forever=int(row.get("loop_forever") or 0),
         )
 
     def settle_past_once(self) -> bool:
@@ -98,4 +122,16 @@ class ScheduledJob:
             "last_error": self.last_error,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
+            "loop_mode": self.loop_mode,
+            "interval_seconds": self.interval_seconds,
+            "ticks": self.ticks,
+            "max_ticks": self.max_ticks,
+            "times_limit": self.times_limit,
+            "until_condition": self.until_condition,
+            "last_reply_digest": self.last_reply_digest,
+            "quiet_streak": self.quiet_streak,
+            "loop_status": self.loop_status,
+            "judge_failures": self.judge_failures,
+            "expires_at": self.expires_at,
+            "loop_forever": self.loop_forever,
         }

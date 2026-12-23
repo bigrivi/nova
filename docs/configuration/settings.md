@@ -179,6 +179,7 @@ cd frontend && npm run dev -- --host
 * `compaction`: object with tuning keys. See `docs/advanced/compaction.md` for the real keys and defaults.
 * `transcription`: object configuring voice-to-text. See [Voice to Text](#voice-to-text) below.
 * `approval_review`: object configuring the model second opinion on flagged actions (off by default). See [Tool permissions](../tools/shell.md#model-review).
+* `loops`: object configuring `/loop` (minimum interval, tick and lifetime caps, self-paced bounds). See [Loops](loop.md#configuration).
 * `code_mode`: object with `enabled` (default `false`). When `true` and the `nova[codemode]` runtime is installed, the `code_mode` tool is registered; otherwise it stays unregistered. With the switch on, MCP servers follow it by default: their tools enter the Code Mode guest catalog with no explicit permission rule (a deny still excludes them), unless the server sets `codemode: false`.
 * `web_search`: object configuring search backends and optional keys. See [Web Tools](../tools/web.md).
 * `learning`: object configuring the closed learning loop (off by default except session search). Keys: `enabled`, `nudge_interval_turns` (default 5), `skill_extraction_min_tool_calls` (default 4), `user_model_enabled` (default false), `session_search_enabled` (default true). See [Memory](../memory/index.md).

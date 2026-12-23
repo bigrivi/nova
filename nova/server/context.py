@@ -75,6 +75,7 @@ class AppContext:
     tts_service: TTSService
     data_source: DataSourceProtocol | None = None
     scheduler: SchedulerService | None = None
+    loop_handler: object | None = None
     wake_scheduler: object | None = None
     uvicorn_server: object | None = None
 

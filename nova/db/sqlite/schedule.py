@@ -49,8 +49,12 @@ class SqliteScheduleMixin(ScheduleStore):
                 """INSERT INTO scheduled_jobs
                 (id, name, prompt, kind, cron_expr, interval_minutes, run_at,
                  enabled, session_id, agent_key, next_run_at, last_run_at,
-                 last_status, last_error, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                 last_status, last_error, created_at, updated_at,
+                 loop_mode, interval_seconds, ticks, max_ticks, times_limit,
+                 until_condition, last_reply_digest, quiet_streak, loop_status,
+                 judge_failures, expires_at, loop_forever)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     record.id,
                     record.name,
@@ -68,6 +72,18 @@ class SqliteScheduleMixin(ScheduleStore):
                     record.last_error,
                     record.created_at,
                     record.updated_at,
+                    record.loop_mode,
+                    record.interval_seconds,
+                    record.ticks,
+                    record.max_ticks,
+                    record.times_limit,
+                    record.until_condition,
+                    record.last_reply_digest,
+                    record.quiet_streak,
+                    record.loop_status,
+                    record.judge_failures,
+                    record.expires_at,
+                    record.loop_forever,
                 ),
             )
             await self._db.commit()
@@ -101,7 +117,11 @@ class SqliteScheduleMixin(ScheduleStore):
                 interval_minutes = ?, run_at = ?, enabled = ?,
                 session_id = ?, agent_key = ?, next_run_at = ?,
                 last_run_at = ?, last_status = ?, last_error = ?,
-                updated_at = ?
+                updated_at = ?,
+                loop_mode = ?, interval_seconds = ?, ticks = ?,
+                max_ticks = ?, times_limit = ?, until_condition = ?,
+                last_reply_digest = ?, quiet_streak = ?, loop_status = ?,
+                judge_failures = ?, expires_at = ?, loop_forever = ?
                 WHERE id = ?""",
                 (
                     record.name,
@@ -118,6 +138,18 @@ class SqliteScheduleMixin(ScheduleStore):
                     record.last_status,
                     record.last_error,
                     record.updated_at or int(time.time() * 1000),
+                    record.loop_mode,
+                    record.interval_seconds,
+                    record.ticks,
+                    record.max_ticks,
+                    record.times_limit,
+                    record.until_condition,
+                    record.last_reply_digest,
+                    record.quiet_streak,
+                    record.loop_status,
+                    record.judge_failures,
+                    record.expires_at,
+                    record.loop_forever,
                     record.id,
                 ),
             )

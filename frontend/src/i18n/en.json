@@ -451,5 +451,19 @@
     "schedules.errorRunAtRequired": "Pick a date and time.",
     "schedules.errorRunAtInvalid": "That date and time is not valid.",
     "schedules.deleteConfirmTitle": "Delete this job?",
-    "schedules.deleteConfirmDescription": "“{{name}}” will stop running and cannot be recovered."
+    "schedules.deleteConfirmDescription": "“{{name}}” will stop running and cannot be recovered.",
+    "schedules.loopsTitle": "Loops",
+    "schedules.loopsEmpty": "No loops yet.",
+    "schedules.loopsLoadFailed": "Could not load loops: {{error}}",
+    "schedules.loopsStatusActive": "Active",
+    "schedules.loopsStatusPaused": "Paused",
+    "schedules.loopsStatusComplete": "Complete",
+    "schedules.loopsStatusExhausted": "Exhausted",
+    "schedules.loopsStatusExpired": "Expired",
+    "schedules.loopsPause": "Pause",
+    "schedules.loopsResume": "Resume",
+    "schedules.loopsStop": "Stop",
+    "schedules.loopsSelfPaced": "Self-paced",
+    "schedules.loopsEvery": "Every {{interval}}",
+    "schedules.loopsUntil": "Until: {{condition}}"
 }

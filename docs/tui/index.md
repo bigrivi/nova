@@ -6,7 +6,7 @@ Python core the web UI and the desktop app use.
 
 It streams the agent's output as it happens: prose, reasoning, every tool call with
 its result, and inline diffs. Slash commands open full screens inside the terminal
-(sessions, models, memory, permissions, MCP, tasks, schedules), so nothing needs a
+(sessions, models, memory, permissions, MCP, tasks, loops), so nothing needs a
 browser and nothing needs a second window.
 
 <p align="center">
@@ -77,7 +77,7 @@ The server port defaults to `51789` and can be set with `server.port` in `~/.nov
 | `/rewind` | Undo a turn's file changes and drop the turns after it |
 | `/tasks` | Show and cancel background tasks |
 | `/regenerate` | Answer the last question again, replacing the last answer |
-| `/schedules` | Scheduled jobs: what runs, when, and how to stop it |
+| `/loop` | Repeat a prompt in this session on a timer: `/loop 5m poll CI`, `/loop stop` |
 | `/compact` | Summarise the history now to free context |
 | `/fork` | Copy this conversation into a new session and switch to it |
 | `/diff` | Show what this session changed in git |
@@ -274,19 +274,13 @@ the transcript bubble is reset so the new one lands in the same place.
 The provider, model, reasoning effort and permission mode are the session's own,
 so a regenerated answer runs under the same settings as the one it replaces.
 
-## Scheduled Jobs
+## Loops
 
-`/schedules` lists cron and interval jobs, including the ones created from the
-web UI. A job fires a headless turn — the same `dontAsk` path `nova run` uses —
-so it never blocks on an approval nobody is there to give.
-
-- `t` pauses or resumes a job. A paused job keeps its old `next_run_at`, and the
-  panel says `paused` rather than promising the next run.
-- `r` fires it now through the background-task channel; the run shows up in
-  `/tasks`.
-- `d` deletes it after a `y` confirmation. The session a job writes into is kept.
-- The first row creates a job: name, then a schedule (`0 9 * * *` or `30m`), then
-  the prompt. Creating needs an open session, because a job runs *into* one.
+`/loop` repeats a prompt in the current session on a timer — each wake-up is
+a real turn in this conversation. See [Loops](../configuration/loop.md) for
+the syntax, stop conditions, and configuration. Global schedules (cron,
+interval, once) are managed from the Web UI's Schedules dialog, which also
+lists every session's loop; the TUI has no `/schedules` screen.
 
 ## Background Tasks
 

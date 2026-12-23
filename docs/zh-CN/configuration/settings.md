@@ -215,6 +215,8 @@ cd frontend && npm run dev -- --host
 * `transcription`：配置语音转文字的对象。见下面[语音转文字](#voice-to-text)。
 * `approval_review`：配置对被标记动作的模型二次意见（默认关闭）。见
   [工具权限](../tools/shell.md#model-review)。
+* `loops`：配置 `/loop` 的对象（最小间隔、tick 与存活上限、自节奏上下界）。见
+  [循环](loop.md#configuration)。
 * `code_mode`：带 `enabled`（默认 `false`）的对象。为 `true` 且安装了 `nova[codemode]`
   运行时才会注册 `code_mode` 工具，否则保持未注册。开关打开后，MCP 服务默认跟随：
   其工具无需显式权限规则即可进入 Code Mode 访客目录（deny 仍会排除），除非该服务

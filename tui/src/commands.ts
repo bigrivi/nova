@@ -121,13 +121,6 @@ export const COMMANDS: CommandSpec[] = [
         aliases: ["usage", "cost"],
     },
     {
-        id: "schedules",
-        label: "Schedules",
-        description: "Scheduled jobs: what runs, when, and how to stop it",
-        usage: "/schedules",
-        aliases: ["cron"],
-    },
-    {
         id: "tasks",
         label: "Tasks",
         description: "Show and cancel background tasks",
@@ -195,6 +188,13 @@ export const COMMANDS: CommandSpec[] = [
         label: "Goal",
         description: "Keep working toward an objective across turns",
         usage: "/goal <objective> | pause | resume | clear",
+        aliases: [],
+    },
+    {
+        id: "loop",
+        label: "Loop",
+        description: "Repeat a prompt in this session",
+        usage: "/loop [interval] <prompt> [--times N] [--later] [--until <cond>] | status | pause | resume | stop",
         aliases: [],
     },
     {

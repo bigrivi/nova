@@ -2,8 +2,10 @@
  *  for every open tab, and keep tab titles in sync. */
 import { sessionEventsUrl } from "../api/nova-api.ts";
 import { getGoal, type Goal } from "../lib/goal.ts";
+import { getLoop, type Loop } from "../lib/loop.ts";
 import { getChatState, sliceForSession } from "../stores/chat-store.ts";
 import { useGoalStore } from "../stores/goal-store.ts";
+import { useLoopStore } from "../stores/loop-store.ts";
 import { tabForSession, useTabStore } from "../stores/tab-store.ts";
 import {
     consumeOwnActive,
@@ -20,6 +22,7 @@ type SessionFrame = {
     state?: unknown;
     active?: unknown;
     goal?: unknown;
+    loop?: unknown;
 };
 
 function tail(sessionId: string, parkWhenBusy: boolean): void {
@@ -46,6 +49,20 @@ function tail(sessionId: string, parkWhenBusy: boolean): void {
 
 /** Re-read the open session's goal: goal frames missed while the event stream
  * was down are never replayed, so the badge would otherwise go stale. */
+/** Re-read the open session's loop; loop frames are not replayed either. */
+function refreshOpenLoop(): void {
+    const sessionId = getChatState().sessionId;
+    if (!sessionId) {
+        return;
+    }
+    void getLoop(sessionId).then(
+        ({ loop }) => useLoopStore.getState().setLoop(sessionId, loop ?? null),
+        () => {
+            // A failed refresh keeps the last badge; see refreshOpenGoal.
+        },
+    );
+}
+
 function refreshOpenGoal(): void {
     const sessionId = getChatState().sessionId;
     if (!sessionId) {
@@ -74,6 +91,7 @@ export function handleFrame(frame: SessionFrame): void {
             }
         }
         refreshOpenGoal();
+        refreshOpenLoop();
         return;
     }
     if (frame.type === "title") {
@@ -97,6 +115,21 @@ export function handleFrame(frame: SessionFrame): void {
         }
         if (typeof frame.goal === "object" && !Array.isArray(frame.goal)) {
             useGoalStore.getState().setGoal(sessionId, frame.goal as Goal);
+        }
+        return;
+    }
+    if (frame.type === "loop") {
+        const sessionId =
+            typeof frame.session_id === "string" ? frame.session_id : "";
+        if (!sessionId) {
+            return;
+        }
+        if (frame.loop === null) {
+            useLoopStore.getState().setLoop(sessionId, null);
+            return;
+        }
+        if (typeof frame.loop === "object" && !Array.isArray(frame.loop)) {
+            useLoopStore.getState().setLoop(sessionId, frame.loop as Loop);
         }
         return;
     }

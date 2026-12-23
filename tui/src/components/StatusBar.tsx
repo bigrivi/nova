@@ -17,6 +17,7 @@ import {
 import { useApp } from "../context/app.tsx";
 import { displayWidth } from "../lib/display-width.ts";
 import { getGoal } from "../lib/goal.ts";
+import { formatDuration, getLoop } from "../lib/loop.ts";
 import { ensureSessionContext } from "../lib/session-context.ts";
 import { deriveAgentStatus, lastAssistantStatus } from "../lib/status.ts";
 import {
@@ -34,6 +35,7 @@ import { MODE_LABEL, usePermissionStore } from "../stores/permission-store.ts";
 import { useSubagentTasks, isSubagentActive } from "../lib/subagents.ts";
 import { useCtx } from "../stores/ctx-store.ts";
 import { useGoal, useGoalStore } from "../stores/goal-store.ts";
+import { useLoop, useLoopStore } from "../stores/loop-store.ts";
 import { WORKSPACE_DIR } from "../workspace.ts";
 import { ContextMeter } from "./status/ContextMeter.tsx";
 import { ShortcutHints } from "./status/ShortcutHints.tsx";
@@ -60,6 +62,7 @@ export function StatusBar() {
     const hasQuestion = useAskUserStore((state) => state.active !== null);
     const { used, limit, percent } = useCtx(sessionId);
     const goal = useGoal(sessionId);
+    const loop = useLoop(sessionId);
     const mode = usePermissionStore((state) => state.mode);
     const modeColor =
         mode === "dontAsk"
@@ -91,6 +94,16 @@ export function StatusBar() {
         );
     }, [sessionId]);
 
+    // One loop read per session switch, same contract as the goal read.
+    useEffect(() => {
+        if (!sessionId) return;
+        const current = sessionId;
+        getLoop(current).then(
+            ({ loop }) => useLoopStore.getState().setLoop(current, loop),
+            () => useLoopStore.getState().setLoop(current, null),
+        );
+    }, [sessionId]);
+
     const status = deriveAgentStatus({
         isStreaming,
         hasApproval,
@@ -112,6 +125,24 @@ export function StatusBar() {
     const path = shortenPath(WORKSPACE_DIR, homedir(), pathWidth);
     const modelName = modelLabel(catalog, provider, model);
     const providerName = providerLabel(catalog, provider);
+    const loopBadge =
+        loop?.status === "active"
+            ? `loop ${
+                  loop.mode === "fixed"
+                      ? loop.interval_seconds !== null
+                          ? formatDuration(loop.interval_seconds)
+                          : "fixed"
+                      : "self"
+              } ${
+                  loop.max_ticks > 0
+                      ? `${loop.ticks}/${loop.max_ticks}`
+                      : loop.times_limit !== null
+                        ? `${loop.ticks}/${loop.times_limit}`
+                        : `${loop.ticks}/∞`
+              }`
+            : loop?.status === "paused"
+              ? "loop paused"
+              : null;
 
     return (
         <box
@@ -242,6 +273,25 @@ export function StatusBar() {
                                                   ? "goal usage limited"
                                                   : "goal budget"
                                     }
+                                    wrapMode="none"
+                                    flexShrink={0}
+                                />
+                            </>
+                        ) : null}
+                        {loopBadge ? (
+                            <>
+                                <text
+                                    fg={theme.text.muted}
+                                    content="·"
+                                    flexShrink={0}
+                                />
+                                <text
+                                    fg={
+                                        loop?.status === "active"
+                                            ? theme.feedback.running
+                                            : theme.text.muted
+                                    }
+                                    content={loopBadge}
                                     wrapMode="none"
                                     flexShrink={0}
                                 />
