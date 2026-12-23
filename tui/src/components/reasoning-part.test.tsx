@@ -23,7 +23,7 @@ test("completed reasoning collapses behind its header", async () => {
     await setup.flush();
     const frame = setup.captureCharFrame();
     expect(frame).toContain("Thought (4.1s)");
-    expect(frame).toContain("click or ctrl+o to expand");
+    expect(frame).not.toContain("click or ctrl+o to expand");
     expect(frame).not.toContain("private chain of thought");
     setup.renderer.destroy();
 });

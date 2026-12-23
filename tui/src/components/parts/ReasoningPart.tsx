@@ -54,9 +54,6 @@ export const ReasoningPart = memo(function ReasoningPart({
         <box flexDirection="column" marginTop={1} marginLeft={2}>
             <box flexDirection="row" onMouseUp={toggle}>
                 <text fg={thoughtFg}>{`${open ? "▾" : "▸"} ${label}`}</text>
-                {open ? null : (
-                    <text fg={theme.text.faint} content="  click or ctrl+o to expand" />
-                )}
             </box>
             {open ? (
                 <box

@@ -123,6 +123,7 @@ export const writeRenderer: ToolRenderer<FileArgs> = {
 export const editRenderer: ToolRenderer<FileArgs> = {
     parseArgs,
     verbs: { running: "Editing", done: "Edited", error: "Failed to edit" },
+    preparing: "Preparing edit…",
     subject,
     meta: (ctx) => {
         const parsed = ctx.outputText.includes("--- ")
