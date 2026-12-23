@@ -43,14 +43,16 @@ class ToolSpec:
     timeout: float | None = None
     requires_approval: bool = False
     sub_agent_visible: bool = False
+    # Plugin tools are foreign code: serial by default, opt in explicitly.
+    concurrent_safe: bool = False
 
 
 @dataclass
 class HookContext:
     """What a tool hook sees. ``args`` is a copy; mutate via the return value.
 
-    ``session_id`` is empty in v1: novakit normalizes arguments before a turn
-    binds its session, and hooks run in that phase.
+    ``session_id`` is the calling session and ``workspace_dir`` its effective
+    workspace; either is empty when no session is bound.
     """
 
     tool_name: str
@@ -58,6 +60,7 @@ class HookContext:
     session_id: str
     plugin_name: str
     content: str = ""
+    workspace_dir: str = ""
 
 
 @dataclass

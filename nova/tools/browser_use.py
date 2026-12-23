@@ -163,6 +163,7 @@ def _invalidate_cache() -> None:
 
 @tool(
     name="browser_use",
+    concurrent_safe=False,
     description=_BROWSER_DESCRIPTION,
     parameters={
         "type": "object",

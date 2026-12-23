@@ -113,7 +113,6 @@ def build_agent_dependencies(
         events: Prepared event bus.
         learning_loop: Optional explicit learning loop, primarily for tests.
         poll_inbox: Pending-steer hook polled by the loop between turns.
-
     Returns:
         A complete, immutable dependency description for ``Agent``.
     """

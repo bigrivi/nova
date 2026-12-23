@@ -27,7 +27,7 @@ from nova.agent.context import (
 )
 from nova.agent.messaging import AgentMessaging
 from nova.agent.session import AgentSession
-from nova.agent.toolset import ToolsetBuilder
+from nova.agent.toolset import ToolsetBuilder, apply_concurrency_policy
 from nova.constants import DEFAULT_AGENT_KEY
 from nova.db import DataSourceProtocol
 from nova.prompt import PromptConfig
@@ -145,7 +145,7 @@ class Agent(CoreAgent):
     # CoreAgent.create docstring calls a host subclass with its own create
     # unaffected, so the signature mismatch is sanctioned, not an oversight.
     @classmethod
-    def create(  # type: ignore[override]
+    def create(
         cls,
         config: AgentConfig | None = None,
         llm_provider: LLMProvider | None = None,
@@ -231,6 +231,9 @@ class Agent(CoreAgent):
         for name in ("list_skills", "load_skill", "install_skill"):
             if self.allowed_tools is None or name in self.allowed_tools:
                 self.tool_registry.register(getattr(self._skill_tools, name), name=name)
+        # Registered after the build-time stamp; install_skill writes to
+        # disk, so re-apply the registry-wide concurrency policy here too.
+        apply_concurrency_policy(self.tool_registry)
 
     def add_sub_agent(self, sub_agent: Agent) -> None:
         """Add a sub-agent to this agent's in-memory hierarchy.

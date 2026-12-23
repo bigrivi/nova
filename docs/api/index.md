@@ -377,6 +377,8 @@ AI SDK UI message parts emitted by the server (from `nova/server/ai_sdk_stream.p
 | `finish` | Normal completion |
 | `[DONE]` | Stream terminator |
 
+Complete tool calls execute as soon as their arguments finish streaming, while the rest of the model response may still be arriving. Independent calls can overlap (for example parallel `edit` calls on different files), while `concurrent_safe=False` tools such as `shell` serialize with other calls. A file's tool results are persisted after the assistant message in declaration order, but `tool-output-available` frames are emitted live and may appear before later `text-delta` frames or `finish-step`.
+
 The frontend and TUI consume this stream directly. If you build a custom client, handle `data-nova-approval-required` by calling `POST /api/chat/approve`, and treat `data: [DONE]` as the end of the stream.
 
 ### `POST /api/chat/interrupt`

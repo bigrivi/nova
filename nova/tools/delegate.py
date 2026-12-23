@@ -19,6 +19,7 @@ log = logging.getLogger(__name__)
 
 @tool(
     name="delegate_to_agent",
+    concurrent_safe=False,
     description=(
         "Delegate a focused task to one of your sub-agents. `target` must be "
         "the key of a sub-agent you own — see the 'Available Sub-Agents' "

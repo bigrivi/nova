@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 
 @tool(
     name="message_subagent",
+    concurrent_safe=False,
     description=(
         "Send an additional instruction to a sub-agent task that is still running. "
         "The sub-agent receives it before its next step, without restarting: use "

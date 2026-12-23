@@ -50,6 +50,43 @@ _DISPATCH_TOOL_NAMES = frozenset({"delegate_to_agent", "message_subagent"})
 # that. Children tick their own steps off with plan_update instead.
 _PRIMARY_ONLY_TOOL_NAMES = frozenset({"plan_write"})
 
+# Tools that must never overlap another call in the same response: they run
+# arbitrary code, mutate shared session state (plan, memory, sub-agent
+# routing), or pause the turn for the user (ask_user). Stamped onto the
+# registry at build end, so no registration path (register_direct
+# re-registration, Code Mode, delegation) can lose the decision.
+_SERIAL_TOOL_NAMES = frozenset(
+    {
+        "ask_user",
+        "browser_use",
+        "code_mode",
+        "code_run",
+        "delegate_to_agent",
+        "delete_memory",
+        "install_skill",
+        "message_subagent",
+        "plan_update",
+        "plan_write",
+        "save_memory",
+        "shell",
+    }
+)
+
+
+def apply_concurrency_policy(registry: ToolRegistry) -> None:
+    """Force serial execution for Nova's serial tools and all MCP tools.
+
+    Runs at the end of toolset assembly, after every registration path
+    (built-ins, delegation, MCP, plugins, Code Mode) has populated the
+    registry, so the decision lives in exactly one place.
+
+    Args:
+        registry: Fully populated tool registry to stamp.
+    """
+    for tool in registry.list_tools():
+        if tool.name in _SERIAL_TOOL_NAMES or tool.from_mcp:
+            tool.concurrent_safe = False
+
 
 def _build_plugin_wrapper(
     plugin_name: str, tool_name: str, func: Callable[..., Any]
@@ -141,6 +178,7 @@ class ToolsetBuilder:
         self._register_script_hooks()
         self._register_tool_policies()
         self._register_code_mode()
+        apply_concurrency_policy(self._registry)
 
     def _apply_tool_policy(self, name: str, tool: Tool, policy: ToolPolicy) -> None:
         """Bind the policy behaviour to one tool; deny unregisters it."""
@@ -421,6 +459,7 @@ class ToolsetBuilder:
                     from_mcp=False,
                     codemode=False,
                     read_only=spec.read_only,
+                    concurrent_safe=spec.concurrent_safe,
                     timeout=spec.timeout,
                     requires_approval=spec.requires_approval,
                 )

@@ -64,6 +64,7 @@ def normalize_questions(questions: list) -> list[dict]:
 
 @tool(
     name="ask_user",
+    concurrent_safe=False,
     description=(
         "Ask the user one or more questions during execution. "
         "Pass multiple questions for related inputs the user can answer in one batch. "

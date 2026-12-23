@@ -24,6 +24,7 @@ MAX_FOREGROUND_WAIT_SECONDS = 120
 
 @tool(
     name="code_run",
+    concurrent_safe=False,
     description=(
         "Execute inline Python code. Short snippets run in the foreground and "
         "return their output. A snippet still running after "

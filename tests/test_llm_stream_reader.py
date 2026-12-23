@@ -154,10 +154,12 @@ async def test_tool_input_closes_reasoning_and_forwards_every_frame():
         AgentEvent.TOOL_INPUT_START,
         AgentEvent.TOOL_INPUT_DELTA,
         AgentEvent.TOOL_INPUT_END,
+        AgentEvent.TOOL_CALL,
     ]
     assert yielded[3] == (AgentEvent.TOOL_INPUT_START, start)
     assert yielded[4] == (AgentEvent.TOOL_INPUT_DELTA, delta)
     assert yielded[5] == (AgentEvent.TOOL_INPUT_END, end)
+    assert yielded[6] == (AgentEvent.TOOL_CALL, call)
     assert recorded.events == [
         (AgentEvent.REASONING_START, None),
         # Subscribers get the close alone; the elapsed time rides the yield.
@@ -165,6 +167,7 @@ async def test_tool_input_closes_reasoning_and_forwards_every_frame():
         (AgentEvent.TOOL_INPUT_START, start),
         (AgentEvent.TOOL_INPUT_DELTA, delta),
         (AgentEvent.TOOL_INPUT_END, end),
+        (AgentEvent.TOOL_CALL, call),
     ]
     assert yielded[2] == (AgentEvent.REASONING_END, reader.reasoning_elapsed_ms)
     assert reader.collected_tool_calls() == [call]
@@ -177,7 +180,7 @@ async def test_a_tool_call_without_input_frames_is_still_collected():
 
     yielded = await _drive(reader, [call, Done()])
 
-    assert yielded == []
+    assert yielded == [(AgentEvent.TOOL_CALL, call)]
     # No id: the name is the key, and the call is kept.
     assert list(reader.tool_calls) == ["read"]
     assert reader.collected_tool_calls() == [call]

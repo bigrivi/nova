@@ -169,6 +169,7 @@ def _render_plan(goal: str, steps: list[dict[str, Any]]) -> str:
 
 @tool(
     name="plan_write",
+    concurrent_safe=False,
     description=(
         "Draft the explicit execution plan for this task. PRIMARY AGENT ONLY: "
         "sub-agents cannot replace the plan, they only tick steps off with "
@@ -288,6 +289,7 @@ async def plan_read() -> ToolResult:
 
 @tool(
     name="plan_update",
+    concurrent_safe=False,
     description=(
         "Tick one plan step to a new status, with an optional note. Works "
         "from any session: a sub-agent updates the plan of its root session."

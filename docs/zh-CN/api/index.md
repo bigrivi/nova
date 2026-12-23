@@ -393,6 +393,11 @@ data: [DONE]\n
 | `finish` | 正常完成 |
 | `[DONE]` | 流终止符 |
 
+工具调用的参数一旦在流中完整，就会立即执行，不必等待整段模型响应结束；独立工具可以并发执行
+（例如针对不同文件的并行 `edit`），而 `concurrent_safe=False` 的工具（如 `shell`）会与其他调用串行。
+工具结果按声明顺序在 assistant 消息之后落库，但 `tool-output-available` 帧会实时发出，可能出现在后续
+`text-delta` 或 `finish-step` 之前。
+
 前端和 TUI 直接消费这个流。如果你要写自定义客户端，遇到 `data-nova-approval-required`
 时调用 `POST /api/chat/approve`，并把 `data: [DONE]` 当作流的结束。
 

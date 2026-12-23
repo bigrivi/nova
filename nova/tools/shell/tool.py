@@ -114,6 +114,7 @@ MAX_FOREGROUND_WAIT_SECONDS = 120
 
 @tool(
     name="shell",
+    concurrent_safe=False,
     description=(
         "Run a shell command. Short commands run in the foreground and return "
         "their output. A command still running after "
