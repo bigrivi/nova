@@ -508,7 +508,19 @@ function LoopRow({
                             {t("schedules.loopsStop")}
                         </Button>
                     </div>
-                ) : null}
+                ) : (
+                    <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => onAction("stop")}
+                        >
+                            {t("schedules.loopsClear")}
+                        </Button>
+                    </div>
+                )}
             </div>
         </div>
     );

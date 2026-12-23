@@ -60,7 +60,11 @@ new `/loop` replaces the session's previous loop.
   it) the loop ends as expired. `--forever` sets no tick cap and
   `expires_at=None`, so it genuinely runs until stopped or completed.
 - **Manual control.** `/loop stop`, `/loop pause`, and session deletion end
-  or remove the loop (see [Storage](#storage)).
+  or remove the loop (see [Storage](#storage)). Explicitly interrupting a
+  running loop wake-up turn (the interrupt/Esc action, not a message you
+  send) pauses the loop instead of rescheduling it; `/loop resume` picks it
+  back up. A message you send yourself does not pause the loop — it just
+  runs first and the loop continues afterwards.
 
 Without `LOOP_COMPLETE`, `--until`, `--times`, or a cap, a loop cannot know
 it is done — `LOOP_COMPLETE` and `--until` are the two ways to say "the
@@ -105,6 +109,8 @@ rescheduled rather than lost. Deleting the session cleans up its loop.
   above the prompt.
 - **Web.** The Schedules management dialog has a Loops section listing every
   session's loop — status, ticks, next run, and pause/resume/stop actions.
+  Active and paused loops show pause/resume/stop; finished loops
+  (complete, exhausted, expired) show a clear action that deletes the row.
   The Schedules list itself now holds only the global cron/interval/once
   jobs.
 

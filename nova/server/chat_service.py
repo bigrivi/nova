@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections.abc import AsyncGenerator, Callable
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -102,6 +103,10 @@ class ChatService:
         self._request_registry.attach_buffer(self._stream_buffer)
         self._steer_inbox = SteerInbox()
         self._steer_kicks: set[str] = set()
+        # Only explicit interrupts (this class) bump the mark; a user message
+        # preempting a headless turn goes through the registry directly and
+        # must not look like an interrupt to the loop handler.
+        self._interrupt_marks: dict[str, int] = {}
         self._data_source = data_source
         self._on_title_updated = on_title_updated
         self._on_goal_changed = on_goal_changed
@@ -213,9 +218,22 @@ class ChatService:
             self._data_source = await get_default_data_source()
         return self._data_source
 
+    def interrupt_mark(self, session_id: str) -> int:
+        """Monotonic mark of the last successful explicit interrupt.
+
+        Args:
+            session_id: Session whose interrupt history is wanted.
+
+        Returns:
+            The mark from the most recent successful :meth:`interrupt`,
+            or 0 when none has landed.
+        """
+        return self._interrupt_marks.get(session_id, 0)
+
     async def interrupt(self, session_id: str) -> bool:
         interrupted = await self._request_registry.interrupt(session_id)
         if interrupted:
+            self._interrupt_marks[session_id] = time.monotonic_ns()
             try:
                 self._stream_buffer.append(session_id, b'data: {"type":"abort"}\n\n')
             except Exception:

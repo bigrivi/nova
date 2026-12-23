@@ -684,6 +684,34 @@ describe("SchedulesManagerContent loops", () => {
         );
     });
 
+    it("clears terminal loops through updateLoop stop and removes the row", async () => {
+        updateLoopMock.mockResolvedValue(null);
+        listLoopsMock.mockResolvedValue([
+            loop({ id: "loop-c", session_id: "s1", prompt: "已完成循环", status: "complete" }),
+            loop({ id: "loop-x", session_id: "s2", prompt: "已达上限循环", status: "exhausted" }),
+            loop({ id: "loop-e", session_id: "s3", prompt: "已过期循环", status: "expired" }),
+        ]);
+        render(<SchedulesManagerContent agents={agents} />);
+
+        expect(await screen.findByText("已完成循环")).toBeTruthy();
+        expect(screen.getByText("已完成")).toBeTruthy();
+        expect(screen.getByText("已达上限")).toBeTruthy();
+        expect(screen.getByText("已过期")).toBeTruthy();
+        expect(screen.getAllByText("清除")).toHaveLength(3);
+        expect(screen.queryByText("停止")).toBeNull();
+
+        fireEvent.click(screen.getAllByText("清除")[0]);
+
+        await waitFor(() =>
+            expect(updateLoopMock).toHaveBeenCalledWith("s1", "stop"),
+        );
+        await waitFor(() =>
+            expect(screen.queryByText("已完成循环")).toBeNull(),
+        );
+        expect(screen.getByText("已达上限循环")).toBeTruthy();
+        expect(screen.getByText("已过期循环")).toBeTruthy();
+    });
+
     it("keeps schedules rendering when listLoops fails", async () => {
         listLoopsMock.mockRejectedValue(new Error("loops down"));
         listSchedulesMock.mockResolvedValue([job()]);

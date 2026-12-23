@@ -52,7 +52,9 @@ loop，若该会话正有一轮 loop 唤醒在跑，会打断它。又写一条�
   后以 expired 结束。`--forever` 让 tick 上限无限且 `expires_at=None`，
   真正一直跑到被停或完成为止。
 - **手动控制。** `/loop stop`、`/loop pause` 与会话删除都会结束或移除
-  loop（见[存储](#storage)）。
+  loop（见[存储](#storage)）。显式打断正在跑的 loop 唤醒轮（打断/Esc 动作，
+  而不是你自己发消息）会把 loop 置为 paused 而不是排下一轮，`/loop resume`
+  可恢复；你自己发消息不会暂停 loop——它只是先执行，之后 loop 照常继续。
 
 没有 `LOOP_COMPLETE`、`--until`、`--times` 或任何上限时，loop 不会自己
 知道目标完成了——`LOOP_COMPLETE` 与 `--until` 是"任务做完了、自动停"这
@@ -89,8 +91,9 @@ loop 会被重新排期，而不是丢失。删除会话会一并清理它的 lo
   显示详情；每轮唤醒作为会话内普通对话轮可见，首行带
   `[loop 3/100 · every 5m]` 标记和 prompt。
 - **Web。** Schedules 管理对话框新增 Loops 区块，列出所有会话的 loop
-  （状态、ticks、下一次运行，以及 pause/resume/stop 动作）。Schedules
-  列表本身只剩全局的 cron/间隔/单次任务。
+  （状态、ticks、下一次运行，以及 pause/resume/stop 动作）。活动/暂停的
+  loop 有 pause/resume/stop；终态（complete、exhausted、expired）有清除
+  动作，点击删除该行。Schedules 列表本身只剩全局的 cron/间隔/单次任务。
 
 TUI 的 `/schedules` 命令与全屏管理界面已经移除；跨会话的 loop 总览与
 schedules 管理都放在 Web。`/api/schedules` API 保留给 Web 使用。

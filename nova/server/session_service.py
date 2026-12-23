@@ -225,6 +225,10 @@ class SessionService:
                         await data_source.delete_schedule(job.id)
             except Exception:
                 log.exception("delete_session loop cleanup failed for %s", session_id)
+            try:
+                await data_source.delete_goal(session_id)
+            except Exception:
+                log.exception("delete_session goal cleanup failed for %s", session_id)
             from nova.tools.checkpoints import remove_session
 
             remove_session(session_id)

@@ -462,6 +462,7 @@
     "schedules.loopsPause": "暂停",
     "schedules.loopsResume": "恢复",
     "schedules.loopsStop": "停止",
+    "schedules.loopsClear": "清除",
     "schedules.loopsSelfPaced": "自定步调",
     "schedules.loopsEvery": "每 {{interval}}",
     "schedules.loopsUntil": "直到：{{condition}}"

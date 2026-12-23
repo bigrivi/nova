@@ -1181,23 +1181,57 @@ class GoalRunner:
 
         Only messages newer than the round's start count, so earlier turns
         never inflate the current round. Cached prompt tokens are not new
-        work and are subtracted from the input side.
+        work and are subtracted from the input side. Sub-agent sessions are
+        descendants of the goal session, so their spend bills to the root
+        goal too; a read failure on one subtree only skips that subtree.
         """
         repository = await self._repository()
-        try:
-            messages = await repository.get_messages(session_id)
-        except Exception:
-            log.warning("goal token check could not read messages", exc_info=True)
-            return 0
         total = 0
-        for message in messages:
-            created_at = getattr(message, "time_created", 0) or 0
-            if created_at <= goal.last_turn_at:
+        visited = {session_id}
+        queue = [session_id]
+        while queue:
+            current_id = queue.pop(0)
+            try:
+                messages = await repository.get_messages(current_id)
+            except Exception:
+                log.warning("goal token check could not read messages", exc_info=True)
+                messages = []
+            for message in messages:
+                created_at = getattr(message, "time_created", 0) or 0
+                if created_at <= goal.last_turn_at:
+                    continue
+                tokens_input = getattr(message, "tokens_input", 0) or 0
+                tokens_output = getattr(message, "tokens_output", 0) or 0
+                cache_read = getattr(message, "cache_read_tokens", 0) or 0
+                total += max(tokens_input - cache_read, 0) + tokens_output
+            children_of = getattr(repository, "get_sessions_by_parent_id", None)
+            if not callable(children_of):
                 continue
-            tokens_input = getattr(message, "tokens_input", 0) or 0
-            tokens_output = getattr(message, "tokens_output", 0) or 0
-            cache_read = getattr(message, "cache_read_tokens", 0) or 0
-            total += max(tokens_input - cache_read, 0) + tokens_output
+            try:
+                children = await children_of(current_id, limit=1000)
+            except TypeError:
+                try:
+                    children = await children_of(current_id)
+                except Exception:
+                    log.warning(
+                        "goal token check could not read child sessions",
+                        exc_info=True,
+                    )
+                    continue
+            except Exception:
+                log.warning(
+                    "goal token check could not read child sessions", exc_info=True
+                )
+                continue
+            for child in children or []:
+                child_id = (
+                    child.get("id")
+                    if isinstance(child, dict)
+                    else getattr(child, "id", None)
+                )
+                if isinstance(child_id, str) and child_id not in visited:
+                    visited.add(child_id)
+                    queue.append(child_id)
         return total
 
     async def _judge_with_llm(self, session_id: str, goal: Goal) -> Verdict:

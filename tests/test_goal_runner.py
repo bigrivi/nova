@@ -1388,3 +1388,106 @@ async def test_blocker_busy_turn_retries_without_a_miss() -> None:
     assert goal is not None and goal.status == "active"
     assert goal.blocker_checks == 0
     assert goal.tokens_used == 70
+
+
+@pytest.mark.asyncio
+async def test_round_tokens_include_descendant_sessions_only() -> None:
+    repository = _repo()
+    for child_id, parent_id in (("c1", "s1"), ("g1", "c1"), ("x1", None)):
+        repository._sessions[child_id] = {
+            "id": child_id,
+            "parent_id": parent_id,
+            "created_at": 1,
+            "updated_at": 1,
+            "message_count": 0,
+            "turn_count": 0,
+        }
+    service = GoalService(repository)
+    await service.set_objective("s1", "goal")
+    goal = await service.get("s1")
+    assert goal is not None
+    after = goal.last_turn_at + 1000
+    for message in (
+        NewMessage(
+            session_id="s1",
+            role="assistant",
+            content="root",
+            tokens_input=1000,
+            tokens_output=200,
+            cache_read_tokens=900,
+            time_created=after,
+        ),
+        NewMessage(
+            session_id="c1",
+            role="assistant",
+            content="child",
+            tokens_input=500,
+            tokens_output=60,
+            time_created=after,
+        ),
+        NewMessage(
+            session_id="c1",
+            role="assistant",
+            content="old child",
+            tokens_input=9999,
+            tokens_output=9999,
+            time_created=goal.last_turn_at,
+        ),
+        NewMessage(
+            session_id="g1",
+            role="assistant",
+            content="grandchild",
+            tokens_input=100,
+            tokens_output=10,
+            cache_read_tokens=150,
+            time_created=after,
+        ),
+        NewMessage(
+            session_id="x1",
+            role="assistant",
+            content="unrelated",
+            tokens_input=10000,
+            tokens_output=10000,
+            time_created=after,
+        ),
+    ):
+        await repository.add_message(message)
+
+    runner = _runner(repository, Verdict(verdict="done", reason="done"), [])
+
+    # (1000-900)+200 + 500+60 + max(100-150,0)+10 = 870; x1 and the stale
+    # child message (at last_turn_at) are excluded.
+    assert await runner._round_tokens("s1", goal) == 870
+
+
+@pytest.mark.asyncio
+async def test_done_tokens_used_include_descendant_sessions() -> None:
+    repository = _repo()
+    repository._sessions["c1"] = {
+        "id": "c1",
+        "parent_id": "s1",
+        "created_at": 1,
+        "updated_at": 1,
+        "message_count": 0,
+        "turn_count": 0,
+    }
+    service = GoalService(repository)
+    await service.set_objective("s1", "goal")
+    goal = await service.get("s1")
+    assert goal is not None
+    await repository.add_message(
+        NewMessage(
+            session_id="c1",
+            role="assistant",
+            content="child",
+            tokens_input=500,
+            tokens_output=60,
+            time_created=goal.last_turn_at + 1000,
+        )
+    )
+    runner = _runner(repository, Verdict(verdict="done", reason="done"), [])
+
+    await runner._loop("s1")
+
+    goal = await service.get("s1")
+    assert goal is not None and goal.tokens_used == 560

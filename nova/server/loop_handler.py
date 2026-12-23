@@ -65,6 +65,7 @@ JudgeCondition = Callable[[str, str, str], Awaitable[tuple[str, str]]]
 JudgePace = Callable[[str, str], Awaitable[tuple[int, str] | None]]
 PublishLoop = Callable[[str, dict | None], object]
 GoalStatus = Callable[[str], Awaitable[str | None]]
+InterruptMark = Callable[[str], int | Awaitable[int]]
 
 
 def loop_payload(job: ScheduledJob) -> dict[str, object]:
@@ -137,8 +138,9 @@ def build_wake_text(job: ScheduledJob, ticks: int) -> str:
         f"[loop {ticks}/{limit_label} · {cadence}]",
         job.prompt,
         "",
-        "End your reply with LOOP_COMPLETE on its own line when this task "
-        "is finished or no further check is needed.",
+        "End your reply with LOOP_COMPLETE on its own line ONLY when this "
+        "recurring loop no longer needs ANY further checks; do not write it "
+        "just because this one reply is finished.",
     ]
     if job.until_condition:
         lines.append(f"End condition: {job.until_condition}")
@@ -232,6 +234,8 @@ class LoopHandler:
         judge_pace: Self-paced delay judge; defaults to the LLM judge.
         publish_loop: SSE publisher for loop frames.
         goal_status: Active-goal probe; defaults to ``GoalService``.
+        interrupt_mark: Explicit-interrupt probe; defaults to the chat
+            service's mark, else 0.
     """
 
     def __init__(
@@ -246,6 +250,7 @@ class LoopHandler:
         judge_pace: JudgePace | None = None,
         publish_loop: PublishLoop | None = None,
         goal_status: GoalStatus | None = None,
+        interrupt_mark: InterruptMark | None = None,
     ) -> None:
         self._repository = repository
         self._chat_service = chat_service
@@ -256,6 +261,7 @@ class LoopHandler:
         self._judge_pace_injected = judge_pace
         self._publish_loop = publish_loop
         self._goal_status_injected = goal_status
+        self._interrupt_mark_injected = interrupt_mark
         self._active_sessions: set[str] = set()
 
     # ── lifecycle used by the HTTP routes ──────────────────────────
@@ -479,6 +485,7 @@ class LoopHandler:
         await self._publish(session_id, loop_payload(claimed))
         text = build_wake_text(claimed, ticks)
         error = ""
+        mark_before = await self._read_interrupt_mark(session_id)
         self._active_sessions.add(session_id)
         try:
             started = await self._start_turn(
@@ -490,6 +497,24 @@ class LoopHandler:
             self._active_sessions.discard(session_id)
         if not started:
             await self._fail_claim(job.id, error or "session busy")
+            return
+        # An explicit interrupt of the wake turn pauses the loop instead of
+        # scheduling the next tick; a user message preempting the headless
+        # turn never bumps the mark, so it cannot trigger this.
+        if await self._read_interrupt_mark(session_id) != mark_before:
+            current = await self._repository.get_schedule(job.id)
+            if (
+                current is not None
+                and current.loop_status == "active"
+                and current.enabled
+            ):
+                current.loop_status = "paused"
+                current.enabled = False
+                current.next_run_at = None
+                current.updated_at = self._now_ms()
+                current.last_status = "paused"
+                current.last_error = "Interrupted by user"
+                await self._save_and_publish(current)
             return
         await self._evaluate(job.id, session_id)
 
@@ -639,6 +664,24 @@ class LoopHandler:
                 await result
         except Exception:
             log.warning("loop publish failed", exc_info=True)
+
+    async def _read_interrupt_mark(self, session_id: str) -> int:
+        """Current explicit-interrupt mark for *session_id*, or 0."""
+        mark = self._interrupt_mark_injected
+        if mark is None and self._chat_service is not None:
+            candidate = getattr(self._chat_service, "interrupt_mark", None)
+            if callable(candidate):
+                mark = candidate
+        if mark is None:
+            return 0
+        try:
+            result = mark(session_id)
+            if inspect.isawaitable(result):
+                result = await result
+            return int(result)
+        except Exception:
+            log.warning("loop interrupt mark read failed", exc_info=True)
+            return 0
 
     async def _goal_status(self, session_id: str) -> str | None:
         """The session goal's status, or None when there is no goal."""

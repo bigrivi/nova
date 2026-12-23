@@ -10,8 +10,10 @@ import pytest
 from nova.db.in_memory.repository import InMemoryRepository
 from nova.scheduler.models import ScheduledJob
 from nova.scheduler.service import SchedulerService
+from nova.server.chat_service import ChatService
 from nova.server.loop_handler import LoopHandler
-from nova.settings import LoopSettings
+from nova.server.request_registry import _RESERVED
+from nova.settings import LoopSettings, get_settings
 
 BASE = 1_700_000_000_000
 SID = "session-1"
@@ -436,3 +438,62 @@ async def test_scheduler_dispatches_loop_through_handler():
     assert stored.last_status == "ok"  # handler owns it, not "running"
     assert stored.next_run_at == BASE + 120_000
     await service.stop()
+
+
+@pytest.mark.asyncio
+async def test_user_interrupt_during_wake_turn_pauses_loop():
+    mark = [0]
+    h = await Harness(interrupt_mark=lambda session_id: mark[0]).connect()
+    job = await h.set_fixed()
+
+    async def simulate_interrupt() -> None:
+        mark[0] = 5
+
+    h.on_turn = simulate_interrupt
+    h.frames.clear()
+    await h.handler.run(job)
+
+    stored = await h.stored(job.id)
+    assert stored.loop_status == "paused"
+    assert stored.enabled is False
+    assert stored.next_run_at is None
+    assert stored.last_status == "paused"
+    assert "Interrupted" in (stored.last_error or "")
+    assert any(
+        frame[1] is not None and frame[1]["status"] == "paused" for frame in h.frames
+    )
+
+    await h.handler.run(stored)
+    assert len(h.turns) == 1
+
+
+@pytest.mark.asyncio
+async def test_unchanged_interrupt_mark_schedules_next_tick():
+    h = await Harness(interrupt_mark=lambda session_id: 0).connect()
+    job = await h.set_fixed()
+
+    await h.handler.run(job)
+
+    stored = await h.stored(job.id)
+    assert stored.loop_status == "active"
+    assert stored.enabled is True
+    assert stored.next_run_at == BASE + 120_000
+
+
+@pytest.mark.asyncio
+async def test_chat_service_interrupt_bumps_mark_only_on_success():
+    service = ChatService(settings=get_settings())
+    results = [True, False]
+    assert await service.request_registry.try_register(SID, _RESERVED)
+
+    async def fake_interrupt(session_id: str) -> bool:
+        return results.pop(0)
+
+    service._request_registry.interrupt = fake_interrupt  # type: ignore[method-assign]
+
+    assert service.interrupt_mark(SID) == 0
+    assert await service.interrupt(SID) is True
+    assert service.interrupt_mark(SID) > 0
+    marked = service.interrupt_mark(SID)
+    assert await service.interrupt(SID) is False
+    assert service.interrupt_mark(SID) == marked
