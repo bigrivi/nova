@@ -317,3 +317,54 @@ async def test_hook_status_lists_hooks(_plugin_env: Path) -> None:
 
     status = plugin_manager.get_shared().status()
     assert status["hooktest"]["hooks"] == [f"tool.before:{ECHO}"]
+
+
+@pytest.mark.asyncio
+async def test_hook_context_carries_session_and_workspace(
+    _plugin_env: Path, tmp_path: Path
+) -> None:
+    from novakit.session.models import SessionContext
+
+    from nova.session.manager import get_session_manager
+    from nova.tools.workspace_context import set_active_workspace
+
+    _write_plugin(
+        _plugin_env,
+        "hooktest",
+        _hook_py(
+            "    def tag(ctx):",
+            "        args = dict(ctx.args)",
+            '        args["session"] = ctx.session_id',
+            '        args["workspace"] = ctx.workspace_dir',
+            '        return {"args": args}',
+            "    ctx.register_hook(HookSpec(",
+            '        event="tool.before",',
+            f'        match="{ECHO}",',
+            "        func=tag,",
+            "    ))",
+        ),
+    )
+    await plugin_manager.ensure_plugins_loaded()
+    registry = await _build_registry()
+
+    manager = get_session_manager()
+    previous = manager.get_current_session()
+    session = SessionContext.create(agent_key="main")
+    session.workspace_dir = str(tmp_path / "project")
+    manager.set_current_session(session)
+    set_active_workspace(None)
+    try:
+        behavior = registry.behavior_for(ECHO)
+        normalized = behavior.normalize_input({"text": "hi"})
+        assert normalized == {
+            "text": "hi",
+            "session": session.id,
+            "workspace": str(tmp_path / "project"),
+        }
+
+        set_active_workspace(str(tmp_path / "active"))
+        normalized = behavior.normalize_input({"text": "hi"})
+        assert normalized["workspace"] == str(tmp_path / "active")
+    finally:
+        manager.set_current_session(previous)
+        set_active_workspace(None)

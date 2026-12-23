@@ -50,12 +50,19 @@ class PluginHookBehavior(DefaultToolBehavior):
     def _hook_context(
         self, plugin_name: str, args: dict, content: str = ""
     ) -> HookContext:
+        from nova.session.manager import get_session_manager
+        from nova.tools.workspace_context import get_active_workspace
+
+        session = get_session_manager().get_current_session()
+        session_id = session.id if session else ""
+        workspace = get_active_workspace() or (session.workspace_dir if session else "")
         return HookContext(
             tool_name=self._tool_name,
             args=dict(args),
-            session_id="",
+            session_id=session_id or "",
             plugin_name=plugin_name,
             content=content,
+            workspace_dir=workspace or "",
         )
 
     def normalize_input(self, args: dict) -> dict:
