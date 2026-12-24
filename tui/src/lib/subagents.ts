@@ -1,54 +1,33 @@
-/** Subagent tasks for the panel: live-poll the list, keep subagents only. */
-import { useEffect, useState } from "react";
-import { listTasks } from "../api/tasks.ts";
+/** Subagent tasks for the panel: read the pushed task store, keep subagents only. */
+import { useMemo } from "react";
 import type { NovaTask } from "../api/types.ts";
+import { useTaskStore } from "../stores/task-store.ts";
 
-/** Long enough to catch a status change, short enough to feel live. */
-const REFRESH_MS = 2000;
+const EMPTY: NovaTask[] = [];
 
 /** A live subagent row: queued or running. */
 export function isSubagentActive(task: NovaTask): boolean {
     return task.status === "queued" || task.status === "running";
 }
 
-/** Poll the task list while the panel can show it; errors keep the last list. */
+/** The session's subagent tasks from the pushed task store, oldest first. */
 export function useSubagentTasks(
     sessionId: string | null,
     enabled: boolean,
 ): NovaTask[] {
-    const [tasks, setTasks] = useState<NovaTask[]>([]);
-    useEffect(() => {
-        if (!enabled || !sessionId) return;
-        let cancelled = false;
-        const load = (): void => {
-            void listTasks(sessionId)
-                .then((items) => {
-                    if (cancelled) return;
-                    setTasks(
-                        items.filter(
-                            (task) =>
-                                task.kind === "subagent" &&
-                                typeof task.metadata.child_session_id ===
-                                    "string" &&
-                                (
-                                    task.metadata
-                                        .child_session_id as string
-                                ).length > 0,
-                        ),
-                    );
-                })
-                .catch(() => {
-                    // A failed poll keeps the last list on screen.
-                });
-        };
-        load();
-        const timer = setInterval(load, REFRESH_MS);
-        return () => {
-            cancelled = true;
-            clearInterval(timer);
-        };
-    }, [sessionId, enabled]);
-    return tasks;
+    const tasksById = useTaskStore((s) => s.tasksById);
+    return useMemo(() => {
+        if (!sessionId || !enabled) return EMPTY;
+        return Object.values(tasksById)
+            .filter(
+                (task) =>
+                    task.kind === "subagent" &&
+                    task.session_id === sessionId &&
+                    typeof task.metadata?.child_session_id === "string" &&
+                    (task.metadata.child_session_id as string).length > 0,
+            )
+            .sort((a, b) => a.created_at_ms - b.created_at_ms);
+    }, [enabled, sessionId, tasksById]);
 }
 
 /** The row title: explicit task title, delegate label, agent, or fallback. */

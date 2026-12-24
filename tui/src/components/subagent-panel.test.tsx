@@ -12,9 +12,8 @@ const { useSubagentPanelStore } = await import(
     "../stores/subagent-panel-store.ts"
 );
 const { useTabStore } = await import("../stores/tab-store.ts");
+const { useTaskStore } = await import("../stores/task-store.ts");
 import type { NovaTask } from "../api/types.ts";
-
-const originalFetch = globalThis.fetch;
 
 function task(overrides: Partial<NovaTask> & { task_id: string }): NovaTask {
     return {
@@ -64,17 +63,10 @@ const TASKS: NovaTask[] = [
     },
 ];
 
-function stubTasks(): void {
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.includes("/api/tasks")) {
-            return new Response(JSON.stringify({ items: TASKS }), {
-                status: 200,
-                headers: { "content-type": "application/json" },
-            });
-        }
-        return new Response(JSON.stringify({}), { status: 404 });
-    }) as typeof fetch;
+function seedTasks(tasks: NovaTask[] = TASKS): void {
+    useTaskStore.setState({
+        tasksById: Object.fromEntries(tasks.map((t) => [t.task_id, t])),
+    });
 }
 
 async function settle(setup: { flush: () => Promise<void> }): Promise<void> {
@@ -85,14 +77,14 @@ async function settle(setup: { flush: () => Promise<void> }): Promise<void> {
 }
 
 beforeEach(() => {
-    stubTasks();
+    seedTasks();
     const tab = useTabStore.getState().create({ sessionId: "s1" });
     useTabStore.getState().select(tab.id);
     useChatStore.setState({ sessionId: "s1" });
 });
 
 afterEach(() => {
-    globalThis.fetch = originalFetch;
+    useTaskStore.setState({ tasksById: {} });
     useChatStore.setState({ sessionId: null });
     useTabStore.getState().reset();
     useSubagentPanelStore.setState({
@@ -142,11 +134,7 @@ test("toggling the filter reveals the finished runs", async () => {
 });
 
 test("the panel reports an empty session honestly", async () => {
-    globalThis.fetch = (async (_input: RequestInfo | URL) =>
-        new Response(JSON.stringify({ items: [] }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-        })) as unknown as typeof fetch;
+    seedTasks([]);
     const setup = await testRender(<SubagentPanel />, {
         width: 70,
         height: 20,

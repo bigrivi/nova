@@ -1,11 +1,13 @@
 /** Session-state SSE: tail server-initiated turns (background-task wakes)
  *  for every open tab, and keep tab titles in sync. */
 import { sessionEventsUrl } from "../api/nova-api.ts";
+import type { NovaTask } from "../api/types.ts";
 import { getGoal, type Goal } from "../lib/goal.ts";
 import { getLoop, type Loop } from "../lib/loop.ts";
 import { getChatState, sliceForSession } from "../stores/chat-store.ts";
 import { useGoalStore } from "../stores/goal-store.ts";
 import { useLoopStore } from "../stores/loop-store.ts";
+import { useTaskStore } from "../stores/task-store.ts";
 import { tabForSession, useTabStore } from "../stores/tab-store.ts";
 import {
     consumeOwnActive,
@@ -23,7 +25,18 @@ type SessionFrame = {
     active?: unknown;
     goal?: unknown;
     loop?: unknown;
+    tasks?: unknown;
+    task?: unknown;
 };
+
+function isTaskLike(value: unknown): value is NovaTask {
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        !Array.isArray(value) &&
+        typeof (value as { task_id?: unknown }).task_id === "string"
+    );
+}
 
 function tail(sessionId: string, parkWhenBusy: boolean): void {
     const tab = tabForSession(sessionId);
@@ -90,8 +103,19 @@ export function handleFrame(frame: SessionFrame): void {
                 tail(sessionId, false);
             }
         }
+        if (Array.isArray(frame.tasks)) {
+            useTaskStore
+                .getState()
+                .replaceTasks(frame.tasks.filter(isTaskLike));
+        }
         refreshOpenGoal();
         refreshOpenLoop();
+        return;
+    }
+    if (frame.type === "task") {
+        if (isTaskLike(frame.task)) {
+            useTaskStore.getState().upsertTask(frame.task);
+        }
         return;
     }
     if (frame.type === "title") {

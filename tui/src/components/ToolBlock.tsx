@@ -1,8 +1,10 @@
 /** Tool call block: status glyph + verb-tense label, output lines below. */
 import { memo, useCallback, useMemo } from "react";
 import { useTheme } from "../context/theme.tsx";
+import { delegateKind } from "../lib/delegate.ts";
 import type { ToolCallPart as ToolCallPartData } from "../stores/chat-store.ts";
 import { useExpandStore, useExpanded } from "../stores/expand-store.ts";
+import { DelegateBlock } from "./tool-block/DelegateBlock.tsx";
 import { Spinner } from "./tool-block/Spinner.tsx";
 import { errorResult, RESULT_LIMITS, sanitizeOutput } from "./tool-block/format/text.ts";
 import { ResultBlock } from "./tool-block/parts/ResultBlock.tsx";
@@ -21,6 +23,13 @@ export const ToolBlock = memo(function ToolBlock({
 }: {
     part: ToolCallPartData;
 }) {
+    if (delegateKind(part.toolName) !== null) {
+        return <DelegateBlock part={part} />;
+    }
+    return <StandardToolBlock part={part} />;
+});
+
+function StandardToolBlock({ part }: { part: ToolCallPartData }) {
     const { toolName, status, args, outputText, error } = part;
     const expanded = useExpanded(part.toolCallId);
     const toggle = useExpandStore((state) => state.toggle);
@@ -119,4 +128,4 @@ export const ToolBlock = memo(function ToolBlock({
             <ResultBlock view={resultView} expanded={expanded} onToggle={onToggle} />
         </box>
     );
-});
+}
