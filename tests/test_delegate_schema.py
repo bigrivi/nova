@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from novakit.tools.registry import ToolRegistry, _tool_metadata
 from nova.agent.toolset import ToolsetBuilder
 from nova.skills.service import SkillService
 from nova.tools.approval import get_approval_manager
+from nova.tools.delegate import delegate_to_agent
 
 
 class _FakeDataSource:
@@ -94,3 +96,44 @@ async def test_building_does_not_mutate_the_shared_tool_metadata(
         "enum"
         not in _tool_metadata["delegate_to_agent"]["parameters"]["properties"]["target"]
     )
+
+
+@pytest.mark.asyncio
+async def test_description_property_is_optional(monkeypatch, tmp_path) -> None:
+    async def fake_source():
+        return _FakeDataSource(["explorer"])
+
+    monkeypatch.setattr("nova.db.get_default_data_source", fake_source)
+    registry = ToolRegistry()
+    await _builder(registry, "main", tmp_path)._register_delegation()
+
+    tool = registry.get("delegate_to_agent")
+    assert tool is not None
+    schema = tool.params_schema
+    assert schema["properties"]["description"]["type"] == "string"
+    assert "description" not in schema["required"]
+
+
+@pytest.mark.asyncio
+async def test_child_session_id_replaces_injected_session_id(
+    monkeypatch, tmp_path
+) -> None:
+    # novakit injects any parameter named `session_id` with the parent
+    # session, so the model-facing resume parameter must use another name.
+    async def fake_source():
+        return _FakeDataSource(["explorer"])
+
+    monkeypatch.setattr("nova.db.get_default_data_source", fake_source)
+    registry = ToolRegistry()
+    await _builder(registry, "main", tmp_path)._register_delegation()
+
+    tool = registry.get("delegate_to_agent")
+    assert tool is not None
+    properties = tool.params_schema["properties"]
+    assert properties["child_session_id"]["type"] == "string"
+    assert "child_session_id" not in tool.params_schema["required"]
+    assert "session_id" not in properties
+
+    parameters = inspect.signature(delegate_to_agent).parameters
+    assert "child_session_id" in parameters
+    assert "session_id" not in parameters

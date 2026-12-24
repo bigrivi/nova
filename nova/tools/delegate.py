@@ -51,12 +51,19 @@ log = logging.getLogger(__name__)
                 "type": "string",
                 "description": "Additional context or instructions (optional)",
             },
-            "session_id": {
+            "child_session_id": {
                 "type": "string",
                 "description": (
                     "Continue the task on this child session instead of "
                     "starting a new one; it must be one of your sub-agent "
                     "sessions (optional)"
+                ),
+            },
+            "description": {
+                "type": "string",
+                "description": (
+                    "A short 3-5 word label for the task, "
+                    "displayed to the user (optional)"
                 ),
             },
         },
@@ -67,7 +74,8 @@ async def delegate_to_agent(
     target: str,
     task: str,
     context: str | None = None,
-    session_id: str | None = None,
+    child_session_id: str | None = None,
+    description: str | None = None,
 ) -> ToolResult:
     """Fire *task* to sub-agent *target* in the background and return a handle.
 
@@ -75,8 +83,9 @@ async def delegate_to_agent(
         target: Key of the sub-agent to delegate to.
         task: Self-contained task for the sub-agent to execute.
         context: Additional context or instructions (optional).
-        session_id: Existing child session to continue on instead of
+        child_session_id: Existing child session to continue on instead of
             starting a new one (optional).
+        description: Short 3-5 word label displayed to the user (optional).
 
     Returns:
         A tool result with the background task handle, or a refusal.
@@ -147,7 +156,8 @@ async def delegate_to_agent(
                 "depth": child_depth,
                 "workspace": parent_workspace,
                 "parent_session_id": parent_session_id,
-                "resume_session_id": session_id,
+                "resume_session_id": child_session_id,
+                "description": (description or "").strip(),
             },
             session_id=parent_session_id,
             label=f"delegate:{target}",

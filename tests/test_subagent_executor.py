@@ -115,6 +115,32 @@ async def test_completes_and_reports_child_session(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_task_title_uses_collapsed_description(monkeypatch) -> None:
+    agent = _FakeAgent([(AgentEvent.DONE, {"reason": "completed", "content": "ok"})])
+    _wire(monkeypatch, agent, _FakeSessionManager())
+    context = _RecordingContext()
+
+    await SubagentExecutor().execute(
+        _args(description="  Fix   the\nlogin  bug  "), context
+    )
+
+    assert context.metadata["task_title"] == "Fix the login bug"
+
+
+@pytest.mark.asyncio
+async def test_task_title_falls_back_to_task_message(monkeypatch) -> None:
+    agent = _FakeAgent([(AgentEvent.DONE, {"reason": "completed", "content": "ok"})])
+    _wire(monkeypatch, agent, _FakeSessionManager())
+    context = _RecordingContext()
+
+    await SubagentExecutor().execute(
+        _args(task_message="  do   the\nthing  now "), context
+    )
+
+    assert context.metadata["task_title"] == "do the thing now"
+
+
+@pytest.mark.asyncio
 async def test_child_session_is_linked_to_the_parent(monkeypatch) -> None:
     agent = _FakeAgent([(AgentEvent.DONE, {"reason": "completed", "content": "ok"})])
     sessions = _FakeSessionManager()

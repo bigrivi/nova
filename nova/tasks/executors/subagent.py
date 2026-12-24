@@ -49,6 +49,12 @@ class SubagentExecutor(TaskExecutor):
         parent_session_id = str(parent_session_id) if parent_session_id else None
         resume_session_id = arguments.get("resume_session_id")
         resume_session_id = str(resume_session_id) if resume_session_id else None
+        description = arguments.get("description")
+        task_title = ""
+        if isinstance(description, str) and description.strip():
+            task_title = " ".join(description.split())[:80]
+        if not task_title:
+            task_title = " ".join(task_message.split())[:80]
 
         SPAWN_DEPTH.set(depth)
         context.set_metadata("target", target)
@@ -88,7 +94,7 @@ class SubagentExecutor(TaskExecutor):
                 workspace_dir=workspace,
             )
         context.set_metadata("child_session_id", session.id)
-        context.set_metadata("task_title", " ".join(task_message.split())[:80])
+        context.set_metadata("task_title", task_title)
 
         chat_service = get_chat_service()
         if chat_service is not None:
