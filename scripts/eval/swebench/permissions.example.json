@@ -1,0 +1,25 @@
+{
+  "_readme": "SWE-bench pilot permissions for an isolated NOVA_HOME. Copy to $NOVA_HOME/permissions.json (scripts/eval/swebench/run_task.sh does this). Every key is optional; an absent or malformed file falls back to built-in defaults, and malformed values are logged and ignored rather than failing. Rules are read once per process: restart Nova after editing. See README.md in this directory for the rationale of each rule.",
+  "mode": "acceptEdits",
+  "block_reads_outside_workspace": false,
+  "shell": {
+    "_readme": "Command rules, consulted in this order per subcommand of a compound line: block, allow, workspace scope, ask, then allow for anything unrecognised. 'allow' entries are case-insensitive prefix matches anchored at the start of the command ('*' is the only wildcard and matches any run of characters; everything else is literal). 'allow' sits above 'ask' so it can pre-approve flagged commands, and below 'block', so no entry here can allow a hardline command such as 'rm -rf /'. Not pre-approving a prefix is NOT the same as blocking it: a command matching no rule at all is allowed by default. See README.md for the actual allow/ask/block outcome of representative commands.",
+    "allow": [
+      "pytest",
+      "pytest *",
+      "python -m pytest",
+      "python -m pytest *",
+      "python3 -m pytest",
+      "python3 -m pytest *",
+      "git status",
+      "git status *",
+      "git diff",
+      "git diff *",
+      "python -c *",
+      "python3 -c *"
+    ],
+    "ask": [],
+    "disable": []
+  },
+  "tools": {}
+}

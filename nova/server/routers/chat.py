@@ -38,7 +38,12 @@ router = APIRouter()
 async def chat(
     chat_request: ChatRequest, chat_service: ChatService = Depends(get_chat_service)
 ) -> ChatResponse:
-    return await chat_service.chat(chat_request)
+    from nova.server.budget_guard import BudgetExceeded
+
+    try:
+        return await chat_service.chat(chat_request)
+    except BudgetExceeded as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
 
 
 @router.post(
@@ -80,6 +85,7 @@ async def regenerate_session(
             model=body.model,
             reasoning_effort=body.reasoning_effort,
             permission_mode=body.permission_mode,
+            temperature=body.temperature,
         )
     )
 

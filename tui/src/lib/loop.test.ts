@@ -48,6 +48,7 @@ function loopFixture(overrides: Partial<Loop> = {}): Loop {
         max_ticks: 100,
         times_limit: null,
         until_condition: "",
+        until_command: "",
         forever: false,
         status: "active",
         next_run_at: null,
@@ -185,17 +186,53 @@ describe("parseLoopSetArgs", () => {
     test("unset flags are absent from the payload", () => {
         const parsed = parseLoopSetArgs("poll CI");
         expect("until_condition" in parsed).toBe(false);
+        expect("until_command" in parsed).toBe(false);
         expect("forever" in parsed).toBe(false);
         expect("later" in parsed).toBe(false);
     });
 
-    test("--until swallows the rest of the line verbatim", () => {
+    test("--until swallows the rest of the line when no flag follows", () => {
+        const parsed = parseLoopSetArgs("5m poll CI --until CI is green");
+        expect(parsed.until_condition).toBe("CI is green");
+        expect(parsed.times_limit).toBeNull();
+        expect(parsed.prompt).toBe("poll CI");
+    });
+
+    test("--until stops at the next recognized flag", () => {
         const parsed = parseLoopSetArgs(
             "5m poll CI --until CI is green --times 99",
         );
-        expect(parsed.until_condition).toBe("CI is green --times 99");
-        expect(parsed.times_limit).toBeNull();
+        expect(parsed.until_condition).toBe("CI is green");
+        expect(parsed.times_limit).toBe(99);
         expect(parsed.prompt).toBe("poll CI");
+    });
+
+    test("--until-cmd alone sets until_command", () => {
+        const parsed = parseLoopSetArgs("poll CI --until-cmd test -f /tmp/ok");
+        expect(parsed.until_command).toBe("test -f /tmp/ok");
+        expect("until_condition" in parsed).toBe(false);
+        expect(parsed.prompt).toBe("poll CI");
+    });
+
+    test("--until and --until-cmd coexist in either order", () => {
+        const first = parseLoopSetArgs(
+            "poll CI --until CI green --until-cmd make check",
+        );
+        expect(first.until_condition).toBe("CI green");
+        expect(first.until_command).toBe("make check");
+
+        const second = parseLoopSetArgs(
+            "poll CI --until-cmd make check --until CI green",
+        );
+        expect(second.until_command).toBe("make check");
+        expect(second.until_condition).toBe("CI green");
+
+        const withFlag = parseLoopSetArgs(
+            "--until-cmd make check --later poll CI",
+        );
+        expect(withFlag.until_command).toBe("make check");
+        expect(withFlag.later).toBe(true);
+        expect(withFlag.prompt).toBe("poll CI");
     });
 
     test("a missing or non-positive --times value is a usage error", () => {
@@ -205,15 +242,51 @@ describe("parseLoopSetArgs", () => {
         expect(() => parseLoopSetArgs("poll CI --times soon")).toThrow(LOOP_USAGE);
     });
 
-    test("an empty prompt is a usage error", () => {
-        expect(() => parseLoopSetArgs("")).toThrow(LOOP_USAGE);
-        expect(() => parseLoopSetArgs("5m")).toThrow(LOOP_USAGE);
-        expect(() => parseLoopSetArgs("--later")).toThrow(LOOP_USAGE);
+    test("an empty prompt defaults to the default task", () => {
+        expect(parseLoopSetArgs("")).toMatchObject({
+            prompt: "",
+            interval_seconds: null,
+            times_limit: null,
+        });
+        expect(parseLoopSetArgs("5m")).toMatchObject({
+            prompt: "",
+            interval_seconds: 300,
+        });
+        expect(parseLoopSetArgs("--later")).toMatchObject({
+            prompt: "",
+            interval_seconds: null,
+            later: true,
+        });
+    });
+
+    test("only an interval sets a fixed default-task loop", () => {
+        expect(parseLoopSetArgs("5m")).toMatchObject({
+            prompt: "",
+            interval_seconds: 300,
+            times_limit: null,
+        });
+    });
+
+    test("only --times sets a self-paced default-task loop", () => {
+        expect(parseLoopSetArgs("--times 3")).toMatchObject({
+            prompt: "",
+            interval_seconds: null,
+            times_limit: 3,
+        });
     });
 
     test("an empty --until condition is a usage error", () => {
         expect(() => parseLoopSetArgs("poll CI --until")).toThrow(LOOP_USAGE);
         expect(() => parseLoopSetArgs("poll CI --until ")).toThrow(LOOP_USAGE);
+    });
+
+    test("an empty --until-cmd command is a usage error", () => {
+        expect(() => parseLoopSetArgs("poll CI --until-cmd")).toThrow(
+            LOOP_USAGE,
+        );
+        expect(() => parseLoopSetArgs("poll CI --until-cmd --times 3")).toThrow(
+            LOOP_USAGE,
+        );
     });
 });
 
@@ -256,6 +329,22 @@ describe("formatLoop and formatDuration", () => {
         expect(text).toContain("3/∞");
     });
 
+    test("an empty prompt shows as the default task", () => {
+        const text = formatLoop(loopFixture({ prompt: "" }));
+        expect(text).toContain("prompt: (default task)");
+    });
+
+    test("until-cmd shows alongside until", () => {
+        const text = formatLoop(
+            loopFixture({
+                until_condition: "CI is green",
+                until_command: "make check",
+            }),
+        );
+        expect(text).toContain("until: CI is green");
+        expect(text).toContain("until-cmd: make check");
+    });
+
     test("a times limit replaces a zero max_ticks budget", () => {
         const text = formatLoop(
             loopFixture({ max_ticks: 0, times_limit: 30 }),
@@ -265,11 +354,20 @@ describe("formatLoop and formatDuration", () => {
 });
 
 describe("loopOpenSession on a draft tab", () => {
-    test("status and no args report no loop and fetch nothing", async () => {
+    test("status reports no loop and fetches nothing", async () => {
         mockFetch(() => jsonResponse({}));
-        expect(await loopOpenSession("")).toBe("No loop in this session.");
         expect(await loopOpenSession("status")).toBe("No loop in this session.");
-        expect(await loopOpenSession(undefined)).toBe("No loop in this session.");
+        expect(calls).toHaveLength(0);
+    });
+
+    test("bare loop on a draft asks for a message first and fetches nothing", async () => {
+        mockFetch(() => jsonResponse({}));
+        expect(await loopOpenSession("")).toBe(
+            "Send a message first: loops run in a session.",
+        );
+        expect(await loopOpenSession(undefined)).toBe(
+            "Send a message first: loops run in a session.",
+        );
         expect(calls).toHaveLength(0);
     });
 
@@ -306,9 +404,39 @@ describe("loopOpenSession with an open session", () => {
         mockFetch(() => jsonResponse({ loop }));
         useChatStore.setState({ sessionId: "s1" });
 
-        const text = await loopOpenSession("");
+        const text = await loopOpenSession("status");
         expect(text).toContain("fixed 5m");
         expect(useLoopStore.getState().bySession["s1"]).toEqual(loop);
+    });
+
+    test("bare loop sets a self-paced default-task loop", async () => {
+        mockFetch(() =>
+            jsonResponse({
+                loop: loopFixture({ mode: "selfpace", interval_seconds: null }),
+            }),
+        );
+        useChatStore.setState({ sessionId: "s1" });
+
+        expect(await loopOpenSession("")).toBe("Loop self-paced · starting");
+        expect(bodies()[0]).toMatchObject({
+            action: "set",
+            prompt: "",
+            interval_seconds: null,
+            times_limit: null,
+        });
+    });
+
+    test("interval-only loop sets a fixed default-task loop", async () => {
+        mockFetch(() => jsonResponse({ loop: loopFixture() }));
+        useChatStore.setState({ sessionId: "s1" });
+
+        expect(await loopOpenSession("5m")).toBe("Loop 5m · starting");
+        expect(bodies()[0]).toMatchObject({
+            action: "set",
+            prompt: "",
+            interval_seconds: 300,
+            times_limit: null,
+        });
     });
 
     test("set posts the parsed payload and reports the armed interval", async () => {
@@ -368,7 +496,7 @@ describe("loopOpenSession with an open session", () => {
         );
     });
 
-    test("an empty prompt throws usage before any fetch", async () => {
+    test("an invalid flag throws usage before any fetch", async () => {
         mockFetch(() => jsonResponse({ loop: loopFixture() }));
         useChatStore.setState({ sessionId: "s1" });
         // Mounted subscribers from other test files may read on the session
@@ -376,7 +504,9 @@ describe("loopOpenSession with an open session", () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
         const before = calls.length;
 
-        await expect(loopOpenSession("5m")).rejects.toThrow(LOOP_USAGE);
+        await expect(loopOpenSession("5m --until-cmd")).rejects.toThrow(
+            LOOP_USAGE,
+        );
         expect(calls).toHaveLength(before);
     });
 });

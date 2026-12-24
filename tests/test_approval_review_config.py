@@ -100,8 +100,12 @@ async def test_the_flag_reaches_the_tools() -> None:
     await on.register_all_tools()
     behavior = on.tool_registry.behavior_for("shell")
 
-    assert isinstance(behavior, ShellToolBehavior)
-    assert behavior._reviewer is not None, "enabling it must actually build a reviewer"
+    # Repair wraps the shell behaviour innermost; reach through it.
+    shell_behavior = behavior._inner
+    assert isinstance(shell_behavior, ShellToolBehavior)
+    assert shell_behavior._reviewer is not None, (
+        "enabling it must actually build a reviewer"
+    )
 
     # And the reviewer reaches the tool axis too, not just the shell.
     assert isinstance(on.tool_registry.behavior_for("read"), PolicyToolBehavior)

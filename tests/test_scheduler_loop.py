@@ -42,6 +42,9 @@ class Harness:
         self.start_result = True
         self.on_turn = None
         self.judge_verdicts: list[tuple[str, str]] = []
+        self.judge_calls: list[tuple[str, str, str]] = []
+        self.until_calls: list[tuple[str, str]] = []
+        self.until_result = True
         self.pace_delay: tuple[int, str] | None = (120, "soon")
         self.repo = InMemoryRepository()
         self.settings = SimpleNamespace(
@@ -60,6 +63,7 @@ class Harness:
             "judge_pace": self._judge_pace,
             "publish_loop": self._publish,
             "goal_status": self._goal_status,
+            "run_until_command": self._run_until_command,
         }
         overrides.update(handler_overrides)
         chat = SimpleNamespace(
@@ -76,9 +80,14 @@ class Harness:
         return self.start_result
 
     async def _judge_condition(self, prompt, until, evidence):
+        self.judge_calls.append((prompt, until, evidence))
         if self.judge_verdicts:
             return self.judge_verdicts.pop(0)
         return "continue", "not yet"
+
+    async def _run_until_command(self, command, workspace):
+        self.until_calls.append((command, workspace))
+        return self.until_result
 
     async def _judge_pace(self, prompt, last_reply):
         return self.pace_delay
@@ -93,12 +102,15 @@ class Harness:
     def _publish(self, session_id, payload):
         self.frames.append((session_id, payload))
 
-    async def connect(self, *, session: bool = True):
+    async def connect(self, *, session: bool = True, workspace: str = ""):
         await self.repo.connect()
         if session:
 
             async def get_session(session_id):
-                return {"id": session_id}
+                row: dict[str, str] = {"id": session_id}
+                if workspace:
+                    row["workspace_dir"] = workspace
+                return row
 
             self.repo.get_session = get_session  # type: ignore[method-assign]
 
@@ -114,6 +126,7 @@ class Harness:
             "interval_seconds": 120,
             "times_limit": None,
             "until_condition": "",
+            "until_command": "",
             "forever": False,
             "later": False,
         }
@@ -497,3 +510,158 @@ async def test_chat_service_interrupt_bumps_mark_only_on_success():
     marked = service.interrupt_mark(SID)
     assert await service.interrupt(SID) is False
     assert service.interrupt_mark(SID) == marked
+
+
+@pytest.mark.asyncio
+async def test_until_command_pass_without_condition_completes_without_judge():
+    h = await Harness().connect()
+    job = await h.set_fixed(until_command="pytest -q", until_condition="")
+    h.until_result = True
+
+    await h.handler.run(job)
+
+    stored = await h.stored(job.id)
+    assert stored.loop_status == "complete"
+    assert stored.enabled is False
+    assert h.judge_calls == []
+    assert h.until_calls == [("pytest -q", ".")]
+    assert "End condition command: pytest -q" in h.turns[0][1]
+
+
+@pytest.mark.asyncio
+async def test_until_command_failure_skips_judge_and_reschedules():
+    h = await Harness().connect()
+    job = await h.set_fixed(until_command="pytest -q", until_condition="green")
+    h.until_result = False
+    h.judge_verdicts = [("satisfied", "green")]
+
+    await h.handler.run(job)
+
+    stored = await h.stored(job.id)
+    assert stored.loop_status == "active"
+    assert stored.next_run_at == BASE + 120_000
+    assert stored.last_status == "ok"
+    assert stored.last_error == ""
+    assert stored.judge_failures == 0
+    assert h.judge_calls == []
+
+
+@pytest.mark.asyncio
+async def test_until_command_pass_with_condition_uses_judge():
+    h = await Harness().connect()
+    job = await h.set_fixed(until_command="pytest -q", until_condition="green")
+    h.until_result = True
+    h.judge_verdicts = [("satisfied", "green")]
+
+    await h.handler.run(job)
+
+    assert (await h.stored(job.id)).loop_status == "complete"
+    assert len(h.judge_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_until_command_uses_session_workspace(tmp_path):
+    h = await Harness().connect(workspace=str(tmp_path))
+    job = await h.set_fixed(until_command="make check")
+    h.until_result = True
+
+    await h.handler.run(job)
+
+    assert h.until_calls == [("make check", str(tmp_path))]
+
+
+@pytest.mark.asyncio
+async def test_empty_prompt_uses_workspace_loop_md_and_rereads(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOVA_HOME", str(tmp_path / "home"))
+    workspace = tmp_path / "ws"
+    loop_md = workspace / ".nova" / "loop.md"
+    loop_md.parent.mkdir(parents=True)
+    loop_md.write_text("workspace task v1", encoding="utf-8")
+    h = await Harness().connect(workspace=str(workspace))
+    job = await h.set_fixed(prompt="")
+
+    await h.handler.run(job)
+    assert "workspace task v1" in h.turns[0][1]
+
+    loop_md.write_text("workspace task v2", encoding="utf-8")
+    await h.handler.run(await h.stored(job.id))
+    assert "workspace task v2" in h.turns[1][1]
+    assert "workspace task v1" not in h.turns[1][1]
+
+
+@pytest.mark.asyncio
+async def test_empty_prompt_workspace_wins_then_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "loop.md").write_text("home task", encoding="utf-8")
+    monkeypatch.setenv("NOVA_HOME", str(home))
+    workspace = tmp_path / "ws"
+    (workspace / ".nova").mkdir(parents=True)
+    (workspace / ".nova" / "loop.md").write_text("workspace task", encoding="utf-8")
+    h = await Harness().connect(workspace=str(workspace))
+    job = await h.set_fixed(prompt="")
+
+    assert h.handler._resolve_prompt(job, str(workspace)) == "workspace task"
+
+    (workspace / ".nova" / "loop.md").write_text("  \n", encoding="utf-8")
+    assert h.handler._resolve_prompt(job, str(workspace)) == "home task"
+
+
+@pytest.mark.asyncio
+async def test_empty_prompt_without_loop_md_uses_builtin_default(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOVA_HOME", str(tmp_path / "home"))
+    h = await Harness().connect(workspace=str(tmp_path / "ws"))
+    job = await h.set_fixed(prompt="")
+
+    await h.handler.run(job)
+
+    text = h.turns[0][1]
+    assert "unfinished work" in text
+    assert "review" in text
+    assert "quality check" in text
+    assert "unrelated work" in text
+
+
+@pytest.mark.asyncio
+async def test_empty_prompt_until_judge_gets_resolved_task(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOVA_HOME", str(tmp_path / "home"))
+    workspace = tmp_path / "ws"
+    (workspace / ".nova").mkdir(parents=True)
+    (workspace / ".nova" / "loop.md").write_text("workspace task", encoding="utf-8")
+    h = await Harness().connect(workspace=str(workspace))
+    job = await h.set_fixed(prompt="", until_condition="green")
+    h.judge_verdicts = [("satisfied", "green")]
+
+    await h.handler.run(job)
+
+    assert h.judge_calls[0][0] == "workspace task"
+    assert (await h.stored(job.id)).loop_status == "complete"
+
+
+@pytest.mark.asyncio
+async def test_loop_md_truncated_to_25000_bytes(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOVA_HOME", str(tmp_path / "home"))
+    workspace = tmp_path / "ws"
+    (workspace / ".nova").mkdir(parents=True)
+    (workspace / ".nova" / "loop.md").write_bytes("é".encode() * 20_000)
+    h = await Harness().connect(workspace=str(workspace))
+    job = await h.set_fixed(prompt="")
+
+    resolved = h.handler._resolve_prompt(job, str(workspace))
+
+    assert resolved == "é" * 12_500
+
+
+@pytest.mark.asyncio
+async def test_typed_prompt_never_reads_loop_md(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOVA_HOME", str(tmp_path / "home"))
+    workspace = tmp_path / "ws"
+    (workspace / ".nova").mkdir(parents=True)
+    (workspace / ".nova" / "loop.md").write_text("file task", encoding="utf-8")
+    h = await Harness().connect(workspace=str(workspace))
+    job = await h.set_fixed(prompt="explicit task")
+
+    await h.handler.run(job)
+
+    assert "explicit task" in h.turns[0][1]
+    assert "file task" not in h.turns[0][1]

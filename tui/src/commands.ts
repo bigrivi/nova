@@ -1,3 +1,10 @@
+import {
+    describeCustomCommand,
+    findCustomCommand,
+    loadCustomCommands,
+} from "./lib/custom-commands.ts";
+import { findMenuSkill, loadMenuSkills } from "./lib/skill-commands.ts";
+
 /** Slash command table (ported from DEFAULT_COMMAND_SPECS in nova/cli/commands.py) */
 export type CommandSpec = {
     id: string;
@@ -163,6 +170,13 @@ export const COMMANDS: CommandSpec[] = [
         aliases: ["memories"],
     },
     {
+        id: "init",
+        label: "Initialize Project Instructions",
+        description: "Create a starter AGENTS.md in the workspace root",
+        usage: "/init",
+        aliases: [],
+    },
+    {
         id: "fork",
         label: "Fork",
         description: "Copy this conversation into a new session and switch to it",
@@ -184,6 +198,13 @@ export const COMMANDS: CommandSpec[] = [
         aliases: [],
     },
     {
+        id: "context",
+        label: "Context",
+        description: "Show context usage and its breakdown",
+        usage: "/context",
+        aliases: [],
+    },
+    {
         id: "goal",
         label: "Goal",
         description: "Keep working toward an objective across turns",
@@ -191,10 +212,17 @@ export const COMMANDS: CommandSpec[] = [
         aliases: [],
     },
     {
+        id: "worktree",
+        label: "Worktree",
+        description: "List git worktrees, or remove one (create via nova -w)",
+        usage: "/worktree [list] | create <name> | remove <name>",
+        aliases: ["wt"],
+    },
+    {
         id: "loop",
         label: "Loop",
         description: "Repeat a prompt in this session",
-        usage: "/loop [interval] <prompt> [--times N] [--later] [--until <cond>] | status | pause | resume | stop",
+        usage: "/loop [interval] [prompt] [--times N] [--later] [--until <cond>] [--until-cmd <cmd>] | status | pause | resume | stop",
         aliases: [],
     },
     {
@@ -241,7 +269,11 @@ export function resolveCommandId(input: string): string | null {
     const match = COMMANDS.find(
         (cmd) => cmd.id === id || cmd.aliases.includes(id),
     );
-    return match?.id ?? null;
+    if (match) return match.id;
+    const custom = findCustomCommand(id);
+    if (custom) return custom.name;
+    const skill = findMenuSkill(id);
+    return skill ? `skill:${skill.id}` : null;
 }
 
 /** An unknown single-token `/word` command, or null. Paths with another slash
@@ -260,19 +292,72 @@ export function unknownSlashCommand(value: string): string | null {
 export function matchCommands(partial: string): CommandSpec[] {
     const text = partial.trim().toLowerCase();
     if (!text) return [];
-    return COMMANDS.filter(
+    const builtin = COMMANDS.filter(
         (cmd) =>
             cmd.usage.toLowerCase().startsWith(text) ||
             cmd.aliases.some((a) => a.startsWith(text.replace(/^\//, ""))),
     );
+    // Custom commands trail the builtins; a name a builtin already answers
+    // (id or alias) or an id already shown never gets a second row.
+    const taken = new Set<string>(builtin.map((cmd) => cmd.id));
+    const builtinNames = new Set(
+        COMMANDS.flatMap((cmd) => [cmd.id, ...cmd.aliases]),
+    );
+    const customCommands = loadCustomCommands();
+    const customNames = new Set(customCommands.map((cmd) => cmd.name));
+    const custom = customCommands
+        .filter(
+            (cmd) =>
+                !builtinNames.has(cmd.name) &&
+                !taken.has(cmd.name) &&
+                `/${cmd.name}`.startsWith(text),
+        )
+        .map((cmd) => ({
+            id: cmd.name,
+            label: cmd.name,
+            description:
+                cmd.description ||
+                describeCustomCommand(cmd.body) ||
+                "(custom command)",
+            usage: `/${cmd.name}`,
+            aliases: [] as string[],
+        }));
+    // Skills trail custom commands. A skill shadowed by a builtin or custom
+    // command is only reachable through the forced `/skill:<id>` form.
+    const skills = loadMenuSkills()
+        .filter((skill) => {
+            const usage = `/${skill.id}`;
+            const forced = `/skill:${skill.id}`;
+            return usage.startsWith(text) || forced.startsWith(text);
+        })
+        .map((skill) => {
+            const shadowed =
+                builtinNames.has(skill.id) || customNames.has(skill.id);
+            return {
+                id: shadowed ? `skill:${skill.id}` : skill.id,
+                label: skill.name,
+                description: `${skill.description || "(skill)"} ${
+                    shadowed ? "[skill · shadowed]" : "[skill]"
+                }`,
+                usage: shadowed ? `/skill:${skill.id}` : `/${skill.id}`,
+                aliases: [] as string[],
+            };
+        });
+    return [...builtin, ...custom, ...skills];
 }
 
 /** Parse a full command input: /cmd args → { id, args }; returns null for non-commands */
 export function parseCommand(
     input: string,
-): { id: string; args: string } | null {
+): { id: string; args: string; rawArgs: string } | null {
     if (!input.startsWith("/")) return null;
-    const [raw, ...rest] = input.trim().slice(1).split(/\s+/);
+    const body = input.trim().slice(1);
+    const [raw, ...rest] = body.split(/\s+/);
     if (!raw) return null;
-    return { id: raw.toLowerCase(), args: rest.join(" ") };
+    const firstSpace = body.search(/\s/);
+    return {
+        id: raw.toLowerCase(),
+        args: rest.join(" "),
+        rawArgs: firstSpace >= 0 ? body.slice(firstSpace).trim() : "",
+    };
 }

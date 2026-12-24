@@ -174,7 +174,7 @@ async def test_learning_loop_updates_user_model_from_edits(tmp_path):
         await loop.on_turn_completed(turn)
         await asyncio.sleep(0.3)
         profile = await loop._user_model.load("u1")
-        assert profile.preferences == ["prefers terse answers"]
+        assert [p.text for p in profile.preferences] == ["prefers terse answers"]
     finally:
         await loop.stop()
 
@@ -310,9 +310,7 @@ async def test_flagged_user_model_is_dropped(tmp_path):
     await loop.start()
     try:
         async with _agent(loop) as agent:
-            loop._user_model.llm = _MockLLM(
-                '{"preferences": ["' + _INJECTION + '"]}'
-            )  # type: ignore[assignment]
+            loop._user_model.llm = _MockLLM('{"preferences": ["' + _INJECTION + '"]}')  # type: ignore[assignment]
             await loop._user_model.update(
                 agent.agent_key,
                 TurnContext(
@@ -328,7 +326,7 @@ async def test_flagged_user_model_is_dropped(tmp_path):
     finally:
         await loop.stop()
     stored = await loop._user_model.load(agent.agent_key)
-    assert stored.preferences == [_INJECTION]
+    assert [p.text for p in stored.preferences] == [_INJECTION]
     assert text == ""
     assert not any("## User Model" in note for note in notes)
 

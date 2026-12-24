@@ -85,6 +85,7 @@ The server port defaults to `51789` and can be set with `server.port` in `~/.nov
 | `/commit` | Commit this session's changes after showing the message |
 | `/mcp` | Show MCP servers and the tools they loaded |
 | `/memory` | Show and delete stored memories |
+| `/init` | Create a starter `AGENTS.md` in the workspace root (never overwrites) |
 | `/agents`, `/create-agent`, `/delete-agent` | Manage agents |
 | `/quit`, `/q`, `/exit` | Exit the app |
 
@@ -99,6 +100,29 @@ goes to `$NOVA_HOME/credentials.json`: config stays the record of what you chose
 
 If the provider cannot be reached, it is still saved and the toast says why the
 catalogue is missing.
+
+### Custom commands
+
+Drop a Markdown file under `.nova/commands/` in the workspace (project) or
+`$NOVA_HOME/commands/` (user); the filename becomes the command name, so
+`commit.md` is `/commit`. The body is a prompt template: `$ARGUMENTS` is the
+whole argument string, `$1`, `$2`… are quote-aware positional arguments,
+`${2:-main}` supplies a default, and `${@:2}` splices from a position.
+Subdirectories only organise files. A builtin of the same name wins and the
+custom copy stays out of the menu; a project file wins over a user file.
+Changes are picked up on the next TUI start.
+
+### Skills as commands
+
+Installed skills also appear in the `/` menu: a skill under `$NOVA_HOME/skills`
+(usually `~/.nova/skills`) or the workspace's `.nova/skills` — either as a
+`<id>/SKILL.md` directory or a flat `<id>.md` file — shows up as `/<id>`.
+Picking one sends its `SKILL.md` body (frontmatter removed) as your prompt,
+with the same `$1` / `$ARGUMENTS` expansion as custom commands; when the body
+has no placeholder, typed arguments are appended as `Arguments: …`. Project
+skills win over user skills of the same id. Builtin and custom commands win
+over skills, so a shadowed skill is listed as `[skill · shadowed]` and can
+only be forced through `/skill:<id>`.
 
 ## Composer
 
@@ -198,6 +222,21 @@ or an approval), and `130` interrupted. Add `--workspace <dir>` to point the
 tools at a directory other than the current one. Add `--max-turns <n>` to cap
 one request's agent loop (maps to `AgentConfig.max_iterations`, default 100):
 a run that hits the cap ends as an error (exit `1`).
+
+Three more flags shape a scripted run. `--output-format text|json|ndjson`
+(default `text`) selects streamed text, the same single JSON object `--json`
+emits, or NDJSON: one JSON object per line for every stream part, then a final
+`{"type":"result","subtype":...,"status":...,"message":...,"sessionId":...,"durationMs":...,"exitCode":...}`
+line (`subtype` is `success` only on completion; `input_required` and
+`approval_required` are `error` there and exit `2`). When `--output-format
+ndjson` and `--json` are given together, `ndjson` wins. `--config
+key=value` (repeatable) overrides a setting for this run only — dotted paths
+drilled by current value type, e.g. `goals.max_token_budget=1000`,
+`loops.min_interval_seconds=5`, `vision.enabled=true`; nothing is written back
+to `config.json`, and an unknown key or ill-typed value exits `1` before
+anything runs. `--effort <level>` forwards a reasoning level to the model
+(provider-specific levels; the backend drops or rejects ones the model does
+not accept).
 
 ## Diff, MCP and Memory
 

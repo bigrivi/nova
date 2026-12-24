@@ -73,6 +73,7 @@ cd tui && bun install && bun run build
 | `/commit` | 展示提交信息后提交本次会话的改动 |
 | `/mcp` | 显示 MCP 服务及其加载到的工具 |
 | `/memory` | 查看并删除已保存的记忆 |
+| `/init` | 在工作区根目录创建起始 `AGENTS.md`（从不覆盖已有文件） |
 | `/agents`、`/create-agent`、`/delete-agent` | 管理 Agent |
 | `/quit`、`/q`、`/exit` | 退出 |
 
@@ -84,6 +85,26 @@ cd tui && bun install && bun run build
 config 始终只记录你选了什么。
 
 如果连不上提供方，提供方照样会被保存，toast 会说明模型目录为什么是空的。
+
+### 自定义命令 {#custom-commands}
+
+把 Markdown 文件放进工作区的 `.nova/commands/`（项目级）或
+`$NOVA_HOME/commands/`（用户级），文件名即命令名，例如 `commit.md`
+就是 `/commit`。正文是提示模板：`$ARGUMENTS` 是完整参数串，`$1`、`$2`…
+是支持引号分组的位置参数，`${2:-main}` 可给缺省值，`${@:2}` 从指定位置
+起拼接其余参数。子目录只用于组织文件。与内置同名时内置优先，自定义
+那份不出现在菜单里；同名时项目级优先于用户级。修改在下次启动 TUI 时生效。
+
+### Skill 命令 {#skill-commands}
+
+已安装的 skill 也会出现在 `/` 菜单里：`$NOVA_HOME/skills`（通常是
+`~/.nova/skills`）或工作区 `.nova/skills` 下的 skill——无论是 `<id>/SKILL.md`
+目录形还是 `<id>.md` 扁平文件——都会以 `/<id>` 出现。选中后，它的
+`SKILL.md` 正文（去掉 frontmatter）会作为你的提示发出，并与自定义命令使用
+同一套 `$1` / `$ARGUMENTS` 展开；正文里没有占位符时，输入的参数会以
+`Arguments: …` 追加。同 id 时项目级 skill 优先于用户级。内置命令与自定义命令
+优先于 skill，所以被遮蔽的 skill 会标为 `[skill · shadowed]`，只能通过
+`/skill:<id>` 强制调用。
 
 ## 输入区
 
@@ -168,6 +189,18 @@ nova rewind <session> --to <checkpoint>          # 把文件和对话一起回�
 `130` 被打断。加 `--workspace <目录>` 可以让工具指向当前目录以外的地方。
 加 `--max-turns <轮数>` 给单次请求的 agent 循环封顶（对应 `AgentConfig.max_iterations`，
 默认 100）：撞到上限的回合按出错结束（退出码 `1`）。
+
+还有三个 flag 面向脚本化运行。`--output-format text|json|ndjson`（默认
+`text`）选择流式文本、与 `--json` 相同的单个 JSON 对象，或 NDJSON：流里的
+每个 part 一行一个 JSON 对象，最后再来一行
+`{"type":"result","subtype":...,"status":...,"message":...,"sessionId":...,"durationMs":...,"exitCode":...}`
+结果行（`subtype` 仅在完成时为 `success`；`input_required` 与
+`approval_required` 在其中为 `error`，退出码为 `2`）。`--output-format ndjson`
+与 `--json` 同时给出时以 `ndjson` 为准。`--config 键=值`（可重复）只为本次运行
+覆写一项设置——按现值类型下钻的点分路径，如 `goals.max_token_budget=1000`、
+`loops.min_interval_seconds=5`、`vision.enabled=true`；不会回写
+`config.json`，未知键或类型不符的值在运行前以退出码 `1` 拒绝。`--effort <档位>`
+把推理档位原样转发给模型（档位因 provider 而异；模型不接受时由后端丢弃或拒绝）。
 
 ## Diff、MCP 与记忆
 

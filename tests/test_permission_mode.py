@@ -630,8 +630,10 @@ class TestTheConfigReachesTheTools:
         await agent.register_all_tools()
 
         behavior = agent.tool_registry.behavior_for("shell")
-        assert isinstance(behavior, ShellToolBehavior)
-        assert behavior._permission_mode == "dontAsk"
+        # Repair wraps the shell behaviour innermost; reach through it.
+        shell_behavior = behavior._inner
+        assert isinstance(shell_behavior, ShellToolBehavior)
+        assert shell_behavior._permission_mode == "dontAsk"
 
     @pytest.mark.asyncio
     async def test_the_tool_behaviour_carries_the_mode(self) -> None:

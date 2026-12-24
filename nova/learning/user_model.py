@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import difflib
 import json
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from novakit.llm.provider import Done, Error, TextDelta
@@ -21,8 +23,99 @@ log = logging.getLogger(__name__)
 
 MAX_RENDER_CHARS = 500
 
-#: Cap for stored preferences; oldest entries yield to newer ones.
+#: Cap for stored preferences; the lowest (confidence, evidence) entries are
+#: evicted first. This replaces the previous oldest-first policy: a preference
+#: seen repeatedly carries more signal than one glimpsed once, however old.
 MAX_PREFERENCES = 20
+
+#: Deterministic confidence ladder, derived from the evidence count only.
+#: An LLM self-reported confidence would be uncalibrated and incomparable
+#: across models, so it is never trusted here.
+CONFIDENCE_BASE = 0.35
+CONFIDENCE_STEP = 0.15
+CONFIDENCE_MAX = 0.95
+
+#: At or above this confidence a preference renders as enforced; below it the
+#: render marks the line tentative so the model treats it as a hint.
+ENFORCED_CONFIDENCE = 0.65
+
+#: Confidence given to preferences migrated from the legacy plain-string list.
+MIGRATED_CONFIDENCE = 0.5
+
+#: Categories a preference may carry. ``general`` is the fallback class.
+PREFERENCE_CATEGORIES = (
+    "cli",
+    "testing",
+    "style",
+    "architecture",
+    "tools",
+    "workflow",
+    "general",
+)
+
+#: Ordered (category, substrings) heuristic table for ``classify_preference``.
+#: First match wins, so more specific categories precede broader ones
+#: (``pytest`` is testing even when launched through ``uv``).
+_CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "testing",
+        (
+            "pytest",
+            "unittest",
+            "vitest",
+            "jest",
+            "test framework",
+            "assert",
+            "unit test",
+        ),
+    ),
+    (
+        "architecture",
+        (
+            "architect",
+            "decoupl",
+            "layered",
+            "layer",
+            "interface",
+            "modular",
+            "module boundary",
+            "separation of concerns",
+        ),
+    ),
+    (
+        "style",
+        (
+            "indent",
+            "4-space",
+            "tab",
+            "spacing",
+            "naming",
+            "format",
+            "lint",
+            "ruff",
+            "line length",
+        ),
+    ),
+    (
+        "cli",
+        (
+            "pnpm",
+            "npm",
+            "yarn",
+            "cargo",
+            "pip",
+            "uv run",
+            "bun ",
+            "command line",
+            "cli",
+        ),
+    ),
+    ("tools", ("editor", "vscode", "vim", "neovim", "ide ", "tool")),
+    (
+        "workflow",
+        ("workflow", "first", "then", "before merging", "checklist", "step-by-step"),
+    ),
+)
 
 #: Cap for one preference string; the model is asked for short phrases.
 MAX_PREF_CHARS = 200
@@ -48,10 +141,209 @@ when nothing generalizable happened. No prose.
 """
 
 
+@dataclass(frozen=True)
+class Preference:
+    """One structured preference entry with its evidence trail.
+
+    Attributes:
+        text: The preference statement in short-phrase form.
+        category: One of ``PREFERENCE_CATEGORIES``.
+        confidence: Deterministic ladder value in ``[0.35, 0.95]``.
+        evidence: How many times this preference has been observed.
+    """
+
+    text: str
+    category: str = "general"
+    confidence: float = CONFIDENCE_BASE
+    evidence: int = 1
+
+
+def classify_preference(text: str) -> str:
+    """Classify *text* into a preference category by keyword heuristic.
+
+    This is a deterministic substring table (case-insensitive), not a model:
+    the same text always lands in the same category, and unknown text falls
+    back to ``general``.
+
+    Args:
+        text: Preference statement to classify.
+
+    Returns:
+        One of ``PREFERENCE_CATEGORIES``.
+    """
+    lowered = text.lower()
+    for category, keywords in _CATEGORY_KEYWORDS:
+        if any(keyword in lowered for keyword in keywords):
+            return category
+    return "general"
+
+
+def _confidence_for(evidence: int) -> float:
+    """Map an evidence count onto the confidence ladder.
+
+    Args:
+        evidence: Observation count (1-based).
+
+    Returns:
+        ``min(0.95, round(0.35 + 0.15 * (evidence - 1), 2))``.
+    """
+    return min(
+        CONFIDENCE_MAX, round(CONFIDENCE_BASE + CONFIDENCE_STEP * (evidence - 1), 2)
+    )
+
+
+def _preference_key(text: str) -> str:
+    """Normalize *text* for duplicate detection.
+
+    Args:
+        text: Preference statement.
+
+    Returns:
+        Lowercased text with whitespace collapsed and trailing periods cut.
+    """
+    return " ".join(text.lower().split()).rstrip(".").strip()
+
+
+def merge_preference(prefs: list[Preference], text: str) -> list[Preference]:
+    """Merge one observed preference *text* into *prefs*, purely.
+
+    A normalized-key hit bumps that entry's evidence and recomputes its
+    confidence from the ladder, keeping its original text and category.
+    A miss appends a new entry at base confidence.
+
+    Args:
+        prefs: Existing structured preferences (not mutated).
+        text: Newly observed preference statement.
+
+    Returns:
+        A new list with the observation folded in.
+    """
+    cleaned = text.strip()
+    if not cleaned:
+        return list(prefs)
+    key = _preference_key(cleaned)
+    out: list[Preference] = []
+    hit = False
+    for pref in prefs:
+        if _preference_key(pref.text) == key:
+            hit = True
+            evidence = pref.evidence + 1
+            pref = Preference(
+                text=pref.text,
+                category=pref.category,
+                confidence=_confidence_for(evidence),
+                evidence=evidence,
+            )
+        out.append(pref)
+    if not hit:
+        out.append(
+            Preference(
+                text=cleaned,
+                category=classify_preference(cleaned),
+                confidence=CONFIDENCE_BASE,
+                evidence=1,
+            )
+        )
+    return out
+
+
+def trim_preferences(prefs: list[Preference]) -> list[Preference]:
+    """Cap *prefs* at ``MAX_PREFERENCES``, evicting the weakest entries.
+
+    Eviction order is ``(confidence, evidence)`` ascending: the least
+    corroborated preferences go first, regardless of age.
+
+    Args:
+        prefs: Structured preferences, possibly over the cap.
+
+    Returns:
+        At most ``MAX_PREFERENCES`` entries, survivor order preserved.
+    """
+    if len(prefs) <= MAX_PREFERENCES:
+        return list(prefs)
+    ranked = sorted(
+        range(len(prefs)), key=lambda i: (prefs[i].confidence, prefs[i].evidence)
+    )
+    evicted = set(ranked[: len(prefs) - MAX_PREFERENCES])
+    return [p for i, p in enumerate(prefs) if i not in evicted]
+
+
+def _migrate_preference(item: str | dict[str, Any]) -> Preference | None:
+    """Coerce one stored preference item into a ``Preference``.
+
+    Legacy storage held bare strings; those migrate at ``MIGRATED_CONFIDENCE``
+    with their category classified fresh. Dict items are read as stored.
+
+    Args:
+        item: A legacy string or a structured dict from ``profile_json``.
+
+    Returns:
+        The structured entry, or None for items carrying no text.
+    """
+    if isinstance(item, str):
+        text = item.strip()
+        if not text:
+            return None
+        return Preference(
+            text=text,
+            category=classify_preference(text),
+            confidence=MIGRATED_CONFIDENCE,
+            evidence=1,
+        )
+    text = str(item.get("text", "")).strip()
+    if not text:
+        return None
+    category = str(item.get("category") or classify_preference(text))
+    try:
+        confidence = float(item.get("confidence", MIGRATED_CONFIDENCE))
+    except (TypeError, ValueError):
+        confidence = MIGRATED_CONFIDENCE
+    try:
+        evidence = int(item.get("evidence", 1))
+    except (TypeError, ValueError):
+        evidence = 1
+    return Preference(
+        text=text,
+        category=category if category in PREFERENCE_CATEGORIES else "general",
+        confidence=confidence,
+        evidence=max(1, evidence),
+    )
+
+
+def render_taste_markdown(profile: UserProfile) -> str:
+    """Render *profile* as the ``taste.md`` export grouped by category.
+
+    The database is the source of truth; this markdown is a derived,
+    human-readable view exported on every save.
+
+    Args:
+        profile: Profile to render.
+
+    Returns:
+        Markdown text headed ``# Taste``.
+    """
+    lines = ["# Taste", ""]
+    by_category: dict[str, list[Preference]] = {}
+    for pref in profile.preferences:
+        by_category.setdefault(pref.category, []).append(pref)
+    for category in sorted(by_category):
+        lines.append(f"## {category}")
+        lines.append("")
+        for pref in sorted(
+            by_category[category], key=lambda p: (-p.confidence, -p.evidence)
+        ):
+            lines.append(
+                f"- {pref.text} (confidence: {pref.confidence:.2f}, "
+                f"evidence: {pref.evidence})"
+            )
+        lines.append("")
+    return "\n".join(lines)
+
+
 @dataclass
 class UserProfile:
     user_id: str
-    preferences: list[str] = field(default_factory=list)
+    preferences: list[Preference] = field(default_factory=list)
     working_style: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -62,10 +354,13 @@ class UserModel:
         db_path: str,
         llm: LLMProvider | None = None,
         model: str = "",
+        taste_md_path: str = "",
     ) -> None:
         self.db_path = db_path
         self.llm = llm
         self.model = model
+        #: Export view path; empty disables the taste.md side-effect.
+        self.taste_md_path = taste_md_path
         self._conn: aiosqlite.Connection | None = None
 
     async def connect(self) -> None:
@@ -107,9 +402,19 @@ class UserModel:
         if row is None:
             return UserProfile(user_id=user_id)
         data = json.loads(row["profile_json"])
+        stored = data.get("preferences", [])
+        preferences = (
+            [
+                pref
+                for pref in (_migrate_preference(item) for item in stored)
+                if pref is not None
+            ]
+            if isinstance(stored, list)
+            else []
+        )
         return UserProfile(
             user_id=user_id,
-            preferences=data.get("preferences", []),
+            preferences=preferences,
             working_style=data.get("working_style", ""),
             extra=data.get("extra", {}),
         )
@@ -119,8 +424,10 @@ class UserModel:
 
         A no-op when the turn wrote no files or no LLM is configured: there
         is nothing to learn from, and a placeholder string would only pollute
-        the profile. New preferences are appended deduplicated, oldest first,
-        keeping at most ``MAX_PREFERENCES`` entries.
+        the profile. Each extracted phrase is folded in with
+        ``merge_preference`` (repeats raise evidence/confidence); the profile
+        is then capped by evicting the lowest-confidence entries, not the
+        oldest -- a behavior change from the former oldest-first policy.
 
         Args:
             user_id: User the learned preferences belong to.
@@ -142,19 +449,45 @@ class UserModel:
         if not prefs:
             return
         profile = await self.load(user_id)
-        before = len(profile.preferences)
-        known = set(profile.preferences)
+        merged = profile.preferences
         for pref in prefs:
-            if pref not in known:
-                known.add(pref)
-                profile.preferences.append(pref)
-        if len(profile.preferences) == before:
-            return
-        profile.preferences = profile.preferences[-MAX_PREFERENCES:]
+            merged = merge_preference(merged, pref)
+        profile.preferences = trim_preferences(merged)
         await self._save(user_id, profile)
 
+    async def record_preference(self, user_id: str, text: str) -> Preference:
+        """Record one explicitly stated preference and persist it.
+
+        Args:
+            user_id: User the preference belongs to.
+            text: Preference statement, typically the user's own instruction.
+
+        Returns:
+            The resulting entry (new or evidence-bumped), before any
+            cap eviction.
+
+        Raises:
+            ValueError: *text* is empty.
+        """
+        if not text.strip():
+            raise ValueError("preference text must not be empty")
+        profile = await self.load(user_id)
+        profile.preferences = merge_preference(profile.preferences, text)
+        key = _preference_key(text)
+        entry = next(
+            (p for p in profile.preferences if _preference_key(p.text) == key),
+            Preference(text=text.strip(), category=classify_preference(text)),
+        )
+        profile.preferences = trim_preferences(profile.preferences)
+        await self._save(user_id, profile)
+        return entry
+
     async def _save(self, user_id: str, profile: UserProfile) -> None:
-        """Persist *profile* for *user_id*.
+        """Persist *profile* for *user_id* and refresh the taste.md export.
+
+        The database is the source of truth; the markdown file (when
+        ``taste_md_path`` is set) is a derived view, so an export failure is
+        logged and swallowed rather than failing the save.
 
         Args:
             user_id: User the profile belongs to.
@@ -171,7 +504,7 @@ class UserModel:
                 user_id,
                 json.dumps(
                     {
-                        "preferences": profile.preferences,
+                        "preferences": [asdict(p) for p in profile.preferences],
                         "working_style": profile.working_style,
                         "extra": profile.extra,
                     }
@@ -180,6 +513,15 @@ class UserModel:
             ),
         )
         await connection.commit()
+        if self.taste_md_path:
+            try:
+                await asyncio.to_thread(
+                    Path(self.taste_md_path).write_text,
+                    render_taste_markdown(profile),
+                    encoding="utf-8",
+                )
+            except OSError as e:
+                log.warning("taste.md export failed: %s", e)
 
     async def _complete(self, prompt: str, session_id: str) -> str:
         """Run the extraction prompt against the configured LLM.
@@ -216,6 +558,10 @@ class UserModel:
     def render(self, profile: UserProfile) -> str:
         """Render *profile* as prompt context, bounded by ``MAX_RENDER_CHARS``.
 
+        Preferences render strongest first (confidence, then evidence), so
+        truncation keeps the best-supported entries; sub-threshold entries
+        are marked ``(tentative)``.
+
         Args:
             profile: Profile to render.
 
@@ -226,8 +572,12 @@ class UserModel:
         if not profile.preferences and not profile.working_style:
             return ""
         lines = ["[User model]"]
-        for p in profile.preferences:
-            lines.append(f"- {p}")
+        ordered = sorted(
+            profile.preferences, key=lambda p: (-p.confidence, -p.evidence)
+        )
+        for p in ordered:
+            suffix = "" if p.confidence >= ENFORCED_CONFIDENCE else " (tentative)"
+            lines.append(f"- {p.text}{suffix}")
         if profile.working_style:
             lines.append(f"- {profile.working_style}")
         text = "\n".join(lines)

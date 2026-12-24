@@ -69,6 +69,7 @@ export type NovaLoop = {
     max_ticks: number;
     times_limit: number | null;
     until_condition: string;
+    until_command: string;
     forever: boolean;
     status: NovaLoopStatus;
     next_run_at: number | null;

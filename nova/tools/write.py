@@ -2,12 +2,15 @@
 Write tool - write file contents.
 """
 
+import codecs
 import difflib
 
 from novakit.llm import ToolResult
 from novakit.tools.registry import tool
 
 from nova.tools.checkpoints import record_write
+from nova.tools.file_ledger import atomic_write_text, check_overwrite
+from nova.tools.file_ledger import record_write as ledger_record_write
 from nova.tools.file_locks import path_lock
 from nova.tools.workspace_context import resolve_path
 
@@ -75,14 +78,26 @@ async def write(content: str, filePath: str) -> ToolResult:
         try:
             is_new = not p.exists()
 
+            had_bom = False
             if not is_new:
+                refusal = check_overwrite(p)
+                if refusal is not None:
+                    return ToolResult(success=False, content=refusal)
+                had_bom = p.read_bytes().startswith(codecs.BOM_UTF8)
                 old_content = p.read_text(encoding="utf-8", errors="replace")
             else:
                 old_content = ""
 
+            # BOM survives an overwrite; the diff below still compares the
+            # un-BOMMED texts so the marker cannot fake a first-line change.
+            write_content = content
+            if had_bom and not content.startswith("\ufeff"):
+                write_content = "\ufeff" + content
+
             p.parent.mkdir(parents=True, exist_ok=True)
-            record_write(p, None if is_new else old_content, content)
-            p.write_text(content, encoding="utf-8")
+            record_write(p, None if is_new else old_content, write_content)
+            atomic_write_text(p, write_content, encoding="utf-8")
+            ledger_record_write(p, write_content.encode("utf-8"))
 
             if is_new:
                 lc = content.count("\n") + (
@@ -94,8 +109,10 @@ async def write(content: str, filePath: str) -> ToolResult:
                 # model then tells the user it created a file that is not there.
                 return ToolResult(success=True, content=f"Created {p} ({lc} lines)")
 
-            old_lines = old_content.splitlines(keepends=True)
-            new_lines = content.splitlines(keepends=True)
+            diff_old = old_content.removeprefix("\ufeff") if had_bom else old_content
+            diff_new = content.removeprefix("\ufeff") if had_bom else content
+            old_lines = diff_old.splitlines(keepends=True)
+            new_lines = diff_new.splitlines(keepends=True)
 
             if not content.endswith("\n") and new_lines:
                 new_lines[-1] += "\n"

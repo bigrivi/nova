@@ -64,6 +64,7 @@ from nova.agent.compaction.summary import (
     generate_summary,
 )
 from nova.llm.tokenizer import NovaTokenResolver, resolve_context_limit
+from nova.scratchpad import scratchpad_manifest
 from nova.settings import get_settings
 
 if TYPE_CHECKING:
@@ -83,10 +84,10 @@ class _ControllerStore:
     """Late-bound store used by the compatibility controller."""
 
     def __init__(self, store: CompactionStore | None = None) -> None:
-        self._store = store
+        self._store = _with_manifest_store(store) if store is not None else None
 
     def bind(self, store: CompactionStore) -> None:
-        self._store = store
+        self._store = _with_manifest_store(store)
 
     def _delegate(self) -> CompactionStore:
         if self._store is None:
@@ -189,10 +190,74 @@ def _tool_output_sink(session_id: str) -> ToolOutputSink:
     return sink
 
 
+class _ManifestSummaryStore:
+    """CompactionStore wrapper appending the scratchpad manifest at save time.
+
+    Deterministic beats asking the summariser to copy filenames into its
+    prose: every summary novakit writes goes through ``add_summary`` (the
+    one call site in its ``compact``), so appending here covers
+    ``run_compaction_plan``, ``compact`` and the controller alike.
+    """
+
+    def __init__(self, inner: CompactionStore) -> None:
+        """Wrap *inner*, appending the manifest to summaries it persists."""
+        self._inner = inner
+
+    async def update_message_content(self, message_id: str, content: str) -> None:
+        """Delegate a snipped-content rewrite to the wrapped store."""
+        await self._inner.update_message_content(message_id, content)
+
+    async def add_summary(
+        self, session_id: str, content: str, time_created: int
+    ) -> Message:
+        """Append the session scratchpad manifest, then delegate."""
+        return await self._inner.add_summary(
+            session_id, _content_with_manifest(session_id, content), time_created
+        )
+
+    async def mark_messages_compacted_by_ids(
+        self, session_id: str, message_ids: list[str]
+    ) -> None:
+        """Delegate compaction marking to the wrapped store."""
+        await self._inner.mark_messages_compacted_by_ids(session_id, message_ids)
+
+    async def update_session_compacted_at(
+        self, session_id: str, timestamp: int
+    ) -> None:
+        """Delegate the compaction stamp to the wrapped store."""
+        await self._inner.update_session_compacted_at(session_id, timestamp)
+
+    async def get_messages(self, session_id: str) -> list:
+        """Delegate history reads to the wrapped store."""
+        return await self._inner.get_messages(session_id)
+
+
+def _content_with_manifest(session_id: str, content: str) -> str:
+    """Append the scratchpad manifest section to *content*, fail-open."""
+    try:
+        manifest = scratchpad_manifest(session_id)
+    except Exception:
+        log.warning("scratchpad manifest unavailable", exc_info=True)
+        return content
+    if not manifest:
+        return content
+    return (
+        f"{content}\n\n---\nSession scratchpad files (survive compaction):\n"
+        f"{manifest}\n---"
+    )
+
+
+def _with_manifest_store(store: CompactionStore) -> CompactionStore:
+    """Wrap *store* once so summaries carry the scratchpad manifest."""
+    if isinstance(store, _ManifestSummaryStore):
+        return store
+    return _ManifestSummaryStore(store)
+
+
 def _store(db: DataSourceProtocol | None) -> CompactionStore:
     if db is None:
         raise RuntimeError("compaction requires a data source")
-    return DataSourceCompactionStore(db)
+    return _with_manifest_store(DataSourceCompactionStore(db))
 
 
 async def prepare_compaction(

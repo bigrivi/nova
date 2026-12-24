@@ -38,6 +38,7 @@ function loopFixture(overrides: Partial<Loop> = {}): Loop {
         max_ticks: 100,
         times_limit: null,
         until_condition: "",
+        until_command: "",
         forever: false,
         status: "active",
         next_run_at: null,

@@ -35,13 +35,30 @@ class AgentMessaging:
         self.state = state
         self.builder = ctx.prompt_builder
 
+    @staticmethod
+    def _scratchpad_owner(session_ctx: object | None) -> str | None:
+        """Session id owning the scratchpad: a sub-agent child shares its parent's."""
+        if session_ctx is None:
+            return None
+        owner = getattr(session_ctx, "parent_id", None) or getattr(
+            session_ctx, "id", None
+        )
+        return str(owner) if owner else None
+
     def build_system_prompt(self, session_ctx: SessionContext | None = None) -> str:
         ctx = self.ctx
         workspace = self.state.workspace or str(ctx.agent_dir)
+        owner = self._scratchpad_owner(session_ctx)
+        if owner is None:
+            try:
+                owner = self._scratchpad_owner(ctx.session.get_current_session())
+            except Exception:
+                owner = None
         return self.builder.build(
             available_skills=ctx.skill_service.list_skills(),
             workspace_override=self.state.workspace,
             project_instructions=discover_project_instructions(workspace),
+            session_id=owner,
         )
 
     def apply_active_workspace(self, session_ctx: SessionContext | None = None) -> None:
@@ -66,6 +83,22 @@ class AgentMessaging:
             self.state.workspace = effective
             self.state.base_system_prompt = None
         set_active_workspace(effective)
+        try:
+            from nova.scratchpad import ensure_scratchpad, set_current_scratchpad
+
+            owner = self._scratchpad_owner(session_ctx)
+            if owner is None:
+                try:
+                    owner = self._scratchpad_owner(
+                        self.ctx.session.get_current_session()
+                    )
+                except Exception:
+                    owner = None
+            set_current_scratchpad(owner)
+            if owner:
+                ensure_scratchpad(owner)
+        except Exception:
+            log.warning("scratchpad setup failed; continuing without one", exc_info=True)
 
     def convert_to_llm_messages(self, loaded_messages: list) -> list:
         return convert_to_llm_messages(loaded_messages)

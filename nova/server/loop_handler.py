@@ -13,17 +13,21 @@ so the whole state machine is testable without sleeping or a model.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import inspect
 import json
 import logging
+import os
+import signal
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Protocol
 
 from nova.scheduler.models import ScheduledJob
-from nova.settings import LoopSettings
+from nova.settings import LoopSettings, nova_home
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +35,18 @@ _JUDGE_FAILURE_LIMIT = 3
 _TOOL_HEAD_CHARS = 300
 _TOOL_TAIL_CHARS = 500
 _MESSAGE_CHARS = 500
+_UNTIL_COMMAND_TIMEOUT_SECONDS = 300
+_LOOP_MD_MAX_BYTES = 25_000
+
+#: Task for a bare ``/loop`` with no prompt and no ``loop.md`` anywhere.
+DEFAULT_LOOP_PROMPT = (
+    "Continue any unfinished work already in this conversation. "
+    "Otherwise check the current branch for review comments, failing "
+    "checks, and merge conflicts, and address what you find. "
+    "If everything is clear, do one bounded quality check in scope. "
+    "Do not start unrelated work, and do not expand permissions for "
+    "destructive or external actions."
+)
 
 
 class LoopRepository(Protocol):
@@ -66,6 +82,7 @@ JudgePace = Callable[[str, str], Awaitable[tuple[int, str] | None]]
 PublishLoop = Callable[[str, dict | None], object]
 GoalStatus = Callable[[str], Awaitable[str | None]]
 InterruptMark = Callable[[str], int | Awaitable[int]]
+RunUntilCommand = Callable[[str, str], Awaitable[bool]]
 
 
 def loop_payload(job: ScheduledJob) -> dict[str, object]:
@@ -88,6 +105,7 @@ def loop_payload(job: ScheduledJob) -> dict[str, object]:
         "max_ticks": job.max_ticks,
         "times_limit": job.times_limit,
         "until_condition": job.until_condition or "",
+        "until_command": job.until_command or "",
         "forever": bool(job.loop_forever),
         "status": job.loop_status or ("active" if job.enabled else "paused"),
         "next_run_at": job.next_run_at,
@@ -114,12 +132,15 @@ def _cadence(seconds: int) -> str:
     return f"every {seconds}s"
 
 
-def build_wake_text(job: ScheduledJob, ticks: int) -> str:
+def build_wake_text(
+    job: ScheduledJob, ticks: int, prompt_text: str | None = None
+) -> str:
     """Build the prompt one loop tick starts with.
 
     Args:
         job: The loop row being fired.
         ticks: The tick number being claimed (already incremented).
+        prompt_text: Resolved task text; defaults to ``job.prompt``.
 
     Returns:
         Header, prompt, and completion instruction as one message.
@@ -136,7 +157,7 @@ def build_wake_text(job: ScheduledJob, ticks: int) -> str:
         cadence = _cadence(job.interval_seconds)
     lines = [
         f"[loop {ticks}/{limit_label} · {cadence}]",
-        job.prompt,
+        job.prompt if prompt_text is None else prompt_text,
         "",
         "End your reply with LOOP_COMPLETE on its own line ONLY when this "
         "recurring loop no longer needs ANY further checks; do not write it "
@@ -144,7 +165,105 @@ def build_wake_text(job: ScheduledJob, ticks: int) -> str:
     ]
     if job.until_condition:
         lines.append(f"End condition: {job.until_condition}")
+    until_command = getattr(job, "until_command", "") or ""
+    if until_command:
+        lines.append(f"End condition command: {until_command}")
     return "\n".join(lines)
+
+
+def _read_loop_md(path: Path) -> str:
+    """Read at most the first 25000 bytes of *path* as UTF-8 text."""
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(_LOOP_MD_MAX_BYTES)
+    except OSError:
+        log.warning("loop could not read %s", path)
+        return ""
+    return raw.decode("utf-8", errors="ignore").strip()
+
+
+def resolve_loop_prompt(job: ScheduledJob, workspace_dir: str = "") -> str:
+    """Task text for one tick: typed prompt, then ``loop.md``, then default.
+
+    A non-empty typed prompt never touches the filesystem. Otherwise the
+    workspace ``.nova/loop.md`` wins over ``<nova_home>/loop.md``; both are
+    re-read on every call so an edit lands on the next tick.
+
+    Args:
+        job: The loop row being fired.
+        workspace_dir: Session workspace; empty skips the workspace file.
+
+    Returns:
+        The prompt text for this tick.
+    """
+    if job.prompt and job.prompt.strip():
+        return job.prompt
+    candidates: list[Path] = []
+    if workspace_dir and workspace_dir.strip():
+        candidates.append(Path(workspace_dir) / ".nova" / "loop.md")
+    candidates.append(nova_home() / "loop.md")
+    for candidate in candidates:
+        text = _read_loop_md(candidate)
+        if text:
+            return text
+    return DEFAULT_LOOP_PROMPT
+
+
+def _workspace_of(session: object) -> str:
+    """Workspace directory off a session row, or "" when it carries none."""
+    value: object = None
+    if isinstance(session, dict):
+        value = session.get("workspace_dir")
+    elif session is not None:
+        value = getattr(session, "workspace_dir", None)
+    return value.strip() if isinstance(value, str) else ""
+
+
+async def _default_run_until_command(command: str, workspace: str) -> bool:
+    """Run *command* in a shell under *workspace*; True only on exit 0.
+
+    Args:
+        command: Shell command to run.
+        workspace: Working directory; empty means the process cwd.
+
+    Returns:
+        Whether the command exited 0 within the timeout.
+    """
+    try:
+        kwargs: dict[str, object] = {}
+        if os.name == "posix":
+            kwargs["start_new_session"] = True
+        proc = await asyncio.create_subprocess_shell(
+            command,
+            cwd=workspace or ".",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            **kwargs,  # type: ignore[arg-type]
+        )
+    except Exception:
+        log.warning("loop until_command could not start: %s", command, exc_info=True)
+        return False
+    try:
+        await asyncio.wait_for(
+            proc.communicate(), _UNTIL_COMMAND_TIMEOUT_SECONDS
+        )
+    except TimeoutError:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        try:
+            await proc.communicate()
+        except Exception:
+            log.warning("loop until_command kill left output unread", exc_info=True)
+        return False
+    except Exception:
+        log.warning("loop until_command failed: %s", command, exc_info=True)
+        return False
+    return proc.returncode == 0
 
 
 def _message_field(message: object, name: str) -> object:
@@ -236,6 +355,8 @@ class LoopHandler:
         goal_status: Active-goal probe; defaults to ``GoalService``.
         interrupt_mark: Explicit-interrupt probe; defaults to the chat
             service's mark, else 0.
+        run_until_command: Deterministic end-condition probe; defaults
+            to running the command in a shell.
     """
 
     def __init__(
@@ -251,6 +372,7 @@ class LoopHandler:
         publish_loop: PublishLoop | None = None,
         goal_status: GoalStatus | None = None,
         interrupt_mark: InterruptMark | None = None,
+        run_until_command: RunUntilCommand | None = None,
     ) -> None:
         self._repository = repository
         self._chat_service = chat_service
@@ -262,6 +384,7 @@ class LoopHandler:
         self._publish_loop = publish_loop
         self._goal_status_injected = goal_status
         self._interrupt_mark_injected = interrupt_mark
+        self._run_until_command_injected = run_until_command
         self._active_sessions: set[str] = set()
 
     # ── lifecycle used by the HTTP routes ──────────────────────────
@@ -269,6 +392,34 @@ class LoopHandler:
     def is_running(self, session_id: str) -> bool:
         """Whether a loop turn for *session_id* is currently in flight."""
         return session_id in self._active_sessions
+
+    def _resolve_prompt(self, job: ScheduledJob, workspace_dir: str = "") -> str:
+        """Task text for *job* this tick; see :func:`resolve_loop_prompt`."""
+        return resolve_loop_prompt(job, workspace_dir)
+
+    async def _session_workspace_dir(self, session_id: str) -> str:
+        """Session workspace directory, or "" when unset or unreadable."""
+        try:
+            session = await self._repository.get_session(session_id)
+        except Exception:
+            log.warning("loop could not read its session", exc_info=True)
+            return ""
+        return _workspace_of(session)
+
+    async def _session_workspace(self, session_id: str) -> str:
+        """Session workspace for the until-command probe, ``.`` when unset."""
+        return await self._session_workspace_dir(session_id) or "."
+
+    async def _run_until_command(self, command: str, workspace: str) -> bool:
+        """Whether *command* passes under *workspace* (exit 0)."""
+        runner = self._run_until_command_injected
+        if runner is None:
+            return await _default_run_until_command(command, workspace)
+        try:
+            return bool(await runner(command, workspace))
+        except Exception:
+            log.warning("loop until_command failed: %s", command, exc_info=True)
+            return False
 
     def _loops_settings(self) -> LoopSettings:
         """Loop tuning from the injected settings, else the defaults."""
@@ -293,6 +444,7 @@ class LoopHandler:
         until_condition: str,
         forever: bool,
         later: bool,
+        until_command: str = "",
     ) -> ScheduledJob:
         """Replace the session's loop with a fresh one and publish it.
 
@@ -304,6 +456,7 @@ class LoopHandler:
             until_condition: Optional judge-checked end condition.
             forever: Drop the tick ceiling and the lifetime expiry.
             later: Defer the first tick by one cadence instead of now.
+            until_command: Optional deterministic end-condition command.
 
         Returns:
             The stored loop row.
@@ -335,7 +488,7 @@ class LoopHandler:
         job = ScheduledJob(
             id=uuid.uuid4().hex,
             name="loop",
-            prompt=prompt,
+            prompt=(prompt or "").strip(),
             kind="loop",
             session_id=session_id,
             enabled=True,
@@ -349,6 +502,7 @@ class LoopHandler:
             max_ticks=max_ticks,
             times_limit=times_limit,
             until_condition=until_condition,
+            until_command=(until_command or "").strip(),
             loop_status="active",
             expires_at=expires_at,
             loop_forever=1 if forever else 0,
@@ -483,7 +637,11 @@ class LoopHandler:
         ):
             return
         await self._publish(session_id, loop_payload(claimed))
-        text = build_wake_text(claimed, ticks)
+        text = build_wake_text(
+            claimed,
+            ticks,
+            prompt_text=self._resolve_prompt(claimed, _workspace_of(session)),
+        )
         error = ""
         mark_before = await self._read_interrupt_mark(session_id)
         self._active_sessions.add(session_id)
@@ -560,10 +718,30 @@ class LoopHandler:
             self._settle(current, "complete", now)
             await self._save_and_publish(current)
             return
-        if current.until_condition:
+        command = (getattr(current, "until_command", "") or "").strip()
+        command_failed = False
+        workspace_dir: str | None = None
+        if command:
+            workspace_dir = await self._session_workspace_dir(session_id)
+            passed = await self._run_until_command(
+                command, workspace_dir or "."
+            )
+            now = self._now_ms()
+            if not passed:
+                command_failed = True
+            elif not current.until_condition:
+                self._settle(current, "complete", now)
+                await self._save_and_publish(current)
+                return
+        if current.until_condition and not command_failed:
             evidence = await self._transcript(session_id)
+            if workspace_dir is None:
+                workspace_dir = await self._session_workspace_dir(session_id)
             verdict, reason = await self._judge_condition(
-                session_id, current.prompt, current.until_condition, evidence
+                session_id,
+                self._resolve_prompt(current, workspace_dir),
+                current.until_condition,
+                evidence,
             )
             now = self._now_ms()
             if verdict == "satisfied":
@@ -596,7 +774,15 @@ class LoopHandler:
             return
         loops = self._loops_settings()
         if current.loop_mode == "selfpace" or current.interval_seconds is None:
-            await self._schedule_selfpaced(current, content, loops, now)
+            if workspace_dir is None:
+                workspace_dir = await self._session_workspace_dir(session_id)
+            await self._schedule_selfpaced(
+                current,
+                content,
+                loops,
+                now,
+                prompt_text=self._resolve_prompt(current, workspace_dir),
+            )
         else:
             current.next_run_at = now + current.interval_seconds * 1000
         current.last_status = "ok"
@@ -605,12 +791,22 @@ class LoopHandler:
         await self._save_and_publish(current)
 
     async def _schedule_selfpaced(
-        self, job: ScheduledJob, content: str, loops: LoopSettings, now: int
+        self,
+        job: ScheduledJob,
+        content: str,
+        loops: LoopSettings,
+        now: int,
+        *,
+        prompt_text: str | None = None,
     ) -> None:
         """Pick the next self-paced delay, doubling while replies repeat."""
         digest = hashlib.sha256(content.strip().encode("utf-8")).hexdigest()
         quiet = digest == job.last_reply_digest and job.last_reply_digest != ""
-        pace = await self._judge_pace(job.session_id, job.prompt, content)
+        pace = await self._judge_pace(
+            job.session_id,
+            job.prompt if prompt_text is None else prompt_text,
+            content,
+        )
         delay = pace[0] if pace is not None else loops.self_paced_floor_seconds
         delay = max(
             loops.self_paced_floor_seconds,
@@ -801,7 +997,7 @@ class LoopHandler:
             return None
         try:
             return await stream_text_once(
-                llm,  # type: ignore[arg-type]
+                llm,
                 messages=[LLMMessage(role="user", content=prompt)],
                 model=model,
                 session_id=session_id,

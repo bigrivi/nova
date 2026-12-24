@@ -79,6 +79,22 @@ class ScheduledRunExecutor(TaskExecutor):
             await self._mark_schedule(schedule_id, "skipped", reason)
             return TaskExecutionResult(success=True, result=reason)
 
+        # Budget refusal is a terminal schedule outcome, not a skip: the
+        # run never started, and retrying it today cannot succeed.
+        from nova.server.budget_guard import BudgetExceeded, check_daily_budget
+
+        budget_settings = getattr(chat_service, "settings", None)
+        if budget_settings is None:
+            from nova.settings import get_settings
+
+            budget_settings = get_settings()
+        try:
+            await check_daily_budget(budget_settings, repository, entry="cron")
+        except BudgetExceeded as exc:
+            reason = str(exc)[:500]
+            await self._mark_schedule(schedule_id, "budget_exceeded", reason)
+            return TaskExecutionResult(success=False, error=reason)
+
         from nova.server.headless_turn import start_headless_turn
 
         try:

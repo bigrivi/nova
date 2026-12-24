@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from nova.learning.session_search import SessionSearch
 from nova.learning.skill_extractor import SkillExtractor, TurnContext
 from nova.learning.user_model import UserModel
+from nova.settings import nova_home
 
 if TYPE_CHECKING:
     from novakit.llm.provider import LLMProvider
@@ -57,6 +58,8 @@ def get_learning_loop(
         loop.model = model
         loop._user_model.llm = llm
         loop._user_model.model = model
+        loop._skill_extractor.llm = llm
+        loop._skill_extractor.model = model
     return loop
 
 
@@ -76,7 +79,9 @@ class LearningLoop:
         self.model = model
         self._bg_tasks: set[asyncio.Task] = set()
         self._session_search = SessionSearch(db_path)
-        self._user_model = UserModel(db_path, llm, model)
+        self._user_model = UserModel(
+            db_path, llm, model, taste_md_path=str(nova_home() / "taste.md")
+        )
         self._skill_extractor = SkillExtractor(
             skills_dir, settings.skill_extraction_min_tool_calls, llm, model
         )

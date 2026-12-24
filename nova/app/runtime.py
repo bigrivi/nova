@@ -470,6 +470,7 @@ async def build_agent(
     permission_mode: str | None = None,
     max_turns: int | None = None,
     poll_inbox: PollInbox | None = None,
+    temperature: float | None = None,
 ) -> Agent:
     settings = get_settings()
 
@@ -603,6 +604,7 @@ async def build_agent(
         shell_review=review.enabled,
         permission_mode=permission_mode,
         shell_read_only=shell_read_only,
+        temperature=temperature,
     )
     # A per-turn iteration cap from the caller; None keeps the built-in
     # default. The registry cache below holds only toolsets, never this
@@ -610,7 +612,6 @@ async def build_agent(
     # creates a fresh Agent around its own config.
     if max_turns is not None:
         agent_config.max_iterations = max_turns
-
     agent = Agent.create(
         config=agent_config,
         llm_provider=llm,

@@ -52,9 +52,9 @@ class SqliteScheduleMixin(ScheduleStore):
                  last_status, last_error, created_at, updated_at,
                  loop_mode, interval_seconds, ticks, max_ticks, times_limit,
                  until_condition, last_reply_digest, quiet_streak, loop_status,
-                 judge_failures, expires_at, loop_forever)
+                 judge_failures, expires_at, loop_forever, until_command)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     record.id,
                     record.name,
@@ -84,6 +84,7 @@ class SqliteScheduleMixin(ScheduleStore):
                     record.judge_failures,
                     record.expires_at,
                     record.loop_forever,
+                    record.until_command,
                 ),
             )
             await self._db.commit()
@@ -121,7 +122,8 @@ class SqliteScheduleMixin(ScheduleStore):
                 loop_mode = ?, interval_seconds = ?, ticks = ?,
                 max_ticks = ?, times_limit = ?, until_condition = ?,
                 last_reply_digest = ?, quiet_streak = ?, loop_status = ?,
-                judge_failures = ?, expires_at = ?, loop_forever = ?
+                judge_failures = ?, expires_at = ?, loop_forever = ?,
+                until_command = ?
                 WHERE id = ?""",
                 (
                     record.name,
@@ -150,6 +152,7 @@ class SqliteScheduleMixin(ScheduleStore):
                     record.judge_failures,
                     record.expires_at,
                     record.loop_forever,
+                    record.until_command,
                     record.id,
                 ),
             )

@@ -19,13 +19,17 @@ tools entirely, which is a worse outcome than not applying what was asked for.
 
 from __future__ import annotations
 
+import fnmatch
 import logging
 import os
+import re
 from collections.abc import Mapping
+from functools import lru_cache
 from itertools import pairwise
 from pathlib import Path
 from typing import Final, Literal, NamedTuple, cast
 
+from nova.scratchpad import scratchpad_base
 from nova.tools import permissions
 
 log = logging.getLogger(__name__)
@@ -84,8 +88,16 @@ def is_managed_path(target: str | Path) -> bool:
     try:
         home_resolved = home.resolve(strict=False)
         resolved = path.resolve(strict=False)
+        base_resolved = scratchpad_base().resolve(strict=False)
     except OSError:
         return False
+    # The per-session scratchpad base is Nova-managed too: it is the agent's
+    # own throwaway area, outside every workspace by design.
+    try:
+        resolved.relative_to(base_resolved)
+        return True
+    except ValueError:
+        pass
     try:
         resolved.relative_to(home_resolved)
     except ValueError:
@@ -180,6 +192,7 @@ PATH_ARGUMENTS: Final[dict[str, tuple[str, ...]]] = {
     "write": ("filePath",),
     "edit": ("filePath",),
     "read_image": ("file_path",),
+    "describe_image": ("file_path",),
     "grep": ("path",),
     "glob": ("path",),
 }
@@ -202,7 +215,7 @@ PATH_ARGUMENTS: Final[dict[str, tuple[str, ...]]] = {
 #: those agents also asks: a search that reads a credential path has read the
 #: credential, wherever the path sits.
 READ_PATH_ARGUMENTS: Final[frozenset[str]] = frozenset(
-    {"read", "read_image", "grep", "glob"}
+    {"read", "read_image", "describe_image", "grep", "glob"}
 )
 
 #: The mutating half, where the boundary question is the whole point.
@@ -221,6 +234,163 @@ def path_target(tool: str, args: Mapping[str, object]) -> Path | None:
         if isinstance(value, str) and value.strip():
             return Path(value.strip()).expanduser()
     return None
+
+
+#: Tools whose ``command`` argument a ``Shell(...)``/``CodeRun(...)`` spec
+#: matches. Shell specs only ever tighten (deny/ask); an allow spec never
+#: loosens the shell, whose allow path belongs to the shell rules segment.
+SHELL_TOOLS: Final[frozenset[str]] = frozenset({"shell", "code_run"})
+
+#: Friendly spec-name aliases, keyed by the lower-cased name as written.
+#: ``edit`` covers ``write`` because users write ``Edit(...)`` for both file
+#: mutators; ``read`` covers the whole read/search family in PATH_ARGUMENTS.
+_SPEC_ALIASES: Final[dict[str, frozenset[str]]] = {
+    "edit": frozenset({"edit", "write"}),
+    "write": frozenset({"write"}),
+    "read": frozenset({"read", "read_image", "describe_image", "grep", "glob"}),
+    "shell": SHELL_TOOLS,
+    "code_run": frozenset({"code_run"}),
+}
+
+_SPEC_KEY_RE: Final[re.Pattern[str]] = re.compile(r"^([^(]+)\((.*)\)$", re.DOTALL)
+
+# Naive subcommand split: quotes or heredocs containing an operator cut the
+# line wrongly (false deny/ask on quoted "rm -rf" text is the safe direction).
+_SUBCOMMAND_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"&&|\|\||;|\|")
+
+
+def _spec_name_matches(spec_name: str, tool_lower: str) -> bool:
+    """Whether a spec written for *spec_name* applies to *tool_lower*."""
+    targets = _SPEC_ALIASES.get(spec_name)
+    if targets is not None:
+        return tool_lower in targets
+    if "*" in spec_name:
+        return fnmatch.fnmatchcase(tool_lower, spec_name)
+    return spec_name == tool_lower
+
+
+@lru_cache(maxsize=512)
+def _glob_regex(pattern: str) -> re.Pattern[str]:
+    """Compile a path glob: ``**`` crosses ``/``, ``*`` stays in a segment.
+
+    ``/**/`` and a trailing ``/**`` may match zero segments, so ``src/**/a``
+    matches ``src/a`` and ``src/**`` also matches ``src`` itself.
+    """
+    parts: list[str] = []
+    index = 0
+    while index < len(pattern):
+        if pattern.startswith("/**/", index):
+            parts.append(r"/(?:.*/)?")
+            index += 4
+        elif pattern.startswith("/**", index) and index + 3 == len(pattern):
+            parts.append(r"(?:/.*)?")
+            index += 3
+        elif pattern.startswith("**/", index):
+            parts.append(r"(?:.*/)?")
+            index += 3
+        elif pattern.startswith("**", index):
+            parts.append(r".*")
+            index += 2
+        elif pattern[index] == "*":
+            parts.append(r"[^/]*")
+            index += 1
+        elif pattern[index] == "?":
+            parts.append(r".")
+            index += 1
+        else:
+            parts.append(re.escape(pattern[index]))
+            index += 1
+    return re.compile("".join(parts))
+
+
+def _path_candidates(
+    target: Path, workspace: str | Path | None
+) -> tuple[str | None, str | None]:
+    """(workspace-relative posix, absolute posix) candidates for *target*."""
+    target = Path(target).expanduser()
+    if target.is_absolute():
+        resolved = target.resolve(strict=False)
+        relative: str | None = None
+        if workspace is not None:
+            base = Path(workspace).expanduser().resolve(strict=False)
+            try:
+                relative = resolved.relative_to(base).as_posix()
+            except ValueError:
+                relative = None
+        return relative, resolved.as_posix()
+    if workspace is None:
+        return target.as_posix(), None
+    base = Path(workspace).expanduser().resolve(strict=False)
+    joined = (base / target).resolve(strict=False)
+    try:
+        return joined.relative_to(base).as_posix(), joined.as_posix()
+    except ValueError:
+        return None, joined.as_posix()
+
+
+def _matches_path_spec(
+    pattern: str, target: Path, workspace: str | Path | None
+) -> bool:
+    """Whether *pattern* matches *target* under the three anchorings.
+
+    No ``/`` matches any path segment; a leading ``/`` is workspace-root
+    anchored (and also tried against the absolute path); ``~/`` expands to
+    the home directory. Other patterns try the workspace-relative path when
+    inside the workspace and the absolute path otherwise -- either may hit.
+    """
+    pattern = pattern.strip()
+    if not pattern:
+        return False
+    if "/" not in pattern:
+        return any(
+            fnmatch.fnmatchcase(segment, pattern)
+            for segment in target.as_posix().split("/")
+        )
+    relative, absolute = _path_candidates(target, workspace)
+    regex = _glob_regex(pattern)
+    if pattern.startswith("~/"):
+        expanded = Path(pattern).expanduser().resolve(strict=False).as_posix()
+        return (
+            absolute is not None
+            and _glob_regex(expanded).fullmatch(absolute) is not None
+        )
+    if pattern.startswith("/"):
+        if relative is not None and _glob_regex(pattern[1:]).fullmatch(relative):
+            return True
+        return absolute is not None and regex.fullmatch(absolute) is not None
+    if relative is not None and regex.fullmatch(relative):
+        return True
+    return absolute is not None and regex.fullmatch(absolute) is not None
+
+
+def _pattern_names_file(pattern: str, target: Path) -> bool:
+    """Whether *pattern* literally names *target*'s basename.
+
+    This is what lets ``Edit(.env.local)`` clear the sensitive-path ask for
+    that one file while a generic ``Edit(**)`` still asks: the allow named
+    the file on purpose rather than covering it by accident.
+    """
+    return bool(target.name) and target.name in pattern
+
+
+def _matches_shell_spec(pattern: str, args: Mapping[str, object]) -> bool:
+    """Whether a shell spec matches the command, whole or per subcommand.
+
+    Whole-string fnmatch first (no implicit trailing `` *`` is added), then
+    each subcommand split naively on ``&&``, ``||``, ``;`` and ``|`` -- so a
+    spec on a later segment of a compound command still hits.
+    """
+    command = args.get("command")
+    if not isinstance(command, str) or not command.strip():
+        return False
+    pattern = pattern.strip()
+    if fnmatch.fnmatchcase(command.strip(), pattern):
+        return True
+    return any(
+        fnmatch.fnmatchcase(part.strip(), pattern)
+        for part in _SUBCOMMAND_SPLIT_RE.split(command)
+        if part.strip()
+    )
 
 
 def contains(workspace: str | Path, target: str | Path) -> bool:
@@ -286,17 +456,39 @@ class ToolPolicy:
     Args:
         rules: tool name to effect. An exact name is matched whole, a trailing
             ``*`` makes it a namespace prefix (``mcp__github__*``), and a bare
-            ``*`` is the fallback for anything unmatched.
+            ``*`` is the fallback for anything unmatched. A key of the form
+            ``Name(spec)`` is a per-call spec rule instead: it never affects
+            :meth:`effect_for` (spec deny does not unregister the tool), only
+            :meth:`effect_for_call`, and it can only tighten except that a
+            spec ``allow`` skips the workspace-boundary ask (never the
+            name-level effect, and never a shell allow).
     """
 
     def __init__(
         self, rules: dict[str, str] | None = None, *, block_reads: bool = False
     ) -> None:
-        self._rules: dict[str, Effect] = {
-            name: cast("Effect", effect)
-            for name, effect in (rules or {}).items()
-            if effect in _EFFECTS
-        }
+        self._rules: dict[str, Effect] = {}
+        #: Per-call spec rules: (lower-cased name as written, pattern, effect).
+        self._spec_rules: list[tuple[str, str, Effect]] = []
+        for name, effect in (rules or {}).items():
+            if effect not in _EFFECTS:
+                continue
+            match = _SPEC_KEY_RE.match(name)
+            if match and match.group(1).strip() and match.group(2).strip():
+                self._spec_rules.append(
+                    (
+                        match.group(1).strip().lower(),
+                        match.group(2).strip(),
+                        cast("Effect", effect),
+                    )
+                )
+                continue
+            if "(" in name or ")" in name:
+                log.warning(
+                    "keeping malformed tool spec rule %r as a plain name rule",
+                    name,
+                )
+            self._rules[name] = cast("Effect", effect)
         # Whether a read that leaves the workspace is put to the user. Off by
         # default, matching where Codex and Claude Code both land; see
         # READ_PATH_ARGUMENTS. A credential read asks whatever this says.
@@ -340,7 +532,13 @@ class ToolPolicy:
                 continue
             if tool.startswith(pattern[:-1]):
                 return True
-        return "*" in self._rules
+        if "*" in self._rules:
+            return True
+        tool_lower = tool.lower()
+        return any(
+            _spec_name_matches(name, tool_lower)
+            for name, _pattern, _effect in self._spec_rules
+        )
 
     def effect_for_call(
         self,
@@ -365,6 +563,13 @@ class ToolPolicy:
         clearing a user's `ask` for a workspace-local path would mean the
         configuration says something other than it says.
 
+        **Spec rules (``Name(spec)``) resolve first, still tightening only.**
+        A matching spec ``deny`` wins over everything; then a name-level
+        non-allow stands (a spec allow cannot widen it); then a spec ``ask``;
+        then a spec ``allow`` skips the boundary ask -- except for a
+        credential the pattern does not literally name, and except for the
+        shell, where spec allow is ignored entirely.
+
         **Unknown boundary asks.** With no workspace there is nothing to be inside
         of, and the shell's own rule for an undecidable case is the same
         (`shell/scope.py`). Guessing `allow` here would make the exemption depend
@@ -379,9 +584,33 @@ class ToolPolicy:
         Returns:
             `allow`, `ask` or `deny`. Never wider than `effect_for(tool)`.
         """
+        matched = self._matched_specs(tool, args or {}, workspace)
+        if any(effect == "deny" for _p, effect in matched):
+            # A spec deny is per-call only: it beats a name-level allow (and a
+            # spec allow naming the same call), but it does not unregister
+            # the tool -- that stays the name level's job via effect_for.
+            return "deny"
         configured = self.effect_for(tool)
         if configured != "allow":
             return configured
+        if any(effect == "ask" for _p, effect in matched):
+            return "ask"
+        allow_patterns = [p for p, e in matched if e == "allow"]
+        if allow_patterns and tool.lower() not in SHELL_TOOLS:
+            # A spec allow skips the boundary ask -- its whole purpose is
+            # pre-approving a named place outside the workspace. It never
+            # skips a credential ask unless the pattern names that file
+            # literally, and it never applies to the shell at all.
+            if tool.lower() in PATH_ARGUMENTS:
+                named = path_target(tool.lower(), args or {})
+                if named is None:
+                    return "allow"
+                if not is_sensitive_path(named) or any(
+                    _pattern_names_file(p, named) for p in allow_patterns
+                ):
+                    return "allow"
+            else:
+                return "allow"
         if tool not in PATH_ARGUMENTS:
             return "allow"
         target = path_target(tool, args or {})
@@ -422,6 +651,46 @@ class ToolPolicy:
             log.info("%s targets %s, outside %s", tool, target, workspace)
             return "ask"
         return "allow"
+
+    def _matched_specs(
+        self,
+        tool: str,
+        args: Mapping[str, object],
+        workspace: str | Path | None,
+    ) -> list[tuple[str, Effect]]:
+        """Spec rules whose pattern matches this call, as (pattern, effect).
+
+        Path tools match on :func:`path_target`; shell tools on the
+        ``command`` argument; any other tool on its first matching string
+        argument (the MCP case: the spec is matched against the tool's main
+        string parameter values, whole-string fnmatch).
+        """
+        if not self._spec_rules:
+            return []
+        tool_lower = tool.lower()
+        target: Path | None = None
+        path_checked = False
+        matched: list[tuple[str, Effect]] = []
+        for name, pattern, effect in self._spec_rules:
+            if not _spec_name_matches(name, tool_lower):
+                continue
+            if tool_lower in SHELL_TOOLS:
+                hit = _matches_shell_spec(pattern, args)
+            elif tool_lower in PATH_ARGUMENTS:
+                if not path_checked:
+                    target = path_target(tool_lower, args)
+                    path_checked = True
+                hit = target is not None and _matches_path_spec(
+                    pattern, target, workspace
+                )
+            else:
+                hit = any(
+                    isinstance(value, str) and fnmatch.fnmatchcase(value, pattern)
+                    for value in args.values()
+                )
+            if hit:
+                matched.append((pattern, effect))
+        return matched
 
     def _asks_about_boundary(self, tool: str) -> bool:
         """Whether this tool's call is subject to the workspace boundary.
@@ -663,7 +932,7 @@ class ToolPolicy:
         )
 
     def __bool__(self) -> bool:
-        return bool(self._rules)
+        return bool(self._rules or self._spec_rules)
 
 
 def load_tool_policy(path: Path | str | None = None) -> ToolPolicy:

@@ -25,6 +25,13 @@ def _write_then_finish(target: Path, body: str) -> ScriptedProvider:
         [
             [
                 ToolCall(
+                    id="call-0",
+                    name="read",
+                    arguments=json.dumps({"filePath": str(target)}),
+                )
+            ],
+            [
+                ToolCall(
                     id="call-1",
                     name="write",
                     arguments=json.dumps({"content": body, "filePath": str(target)}),

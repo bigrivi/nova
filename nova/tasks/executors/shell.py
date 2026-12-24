@@ -35,6 +35,8 @@ class ShellExecutor(TaskExecutor):
                 success=False,
                 error="Shell command must not be empty",
             )
+        if arguments.get("monitor"):
+            context.set_metadata("monitor", True)
         cwd = normalize_path(
             str(arguments.get("cwd") or get_active_workspace() or os.getcwd())
         )

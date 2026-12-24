@@ -1,0 +1,9 @@
+{
+  "compaction": {
+    "provider": "",
+    "model": "",
+    "snip_max_chars": 12000,
+    "snip_tool_output_token_budget": 120000,
+    "snip_preserve_last_n_messages": 24
+  }
+}

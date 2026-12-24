@@ -112,6 +112,33 @@ def _web_settings(settings: Settings, project_root: Path) -> Settings:
     return replace(settings, frontend_dist_path=dist_dir)
 
 
+def _prepare_cli_worktree(name: str, cwd: Path) -> Path:
+    """Prepare the managed worktree for ``-w`` and return its path.
+
+    Args:
+        name: Worktree name; empty generates a friendly ``wt-<rand4>``.
+        cwd: Launch directory; the repository is discovered from it.
+
+    Returns:
+        The worktree path.
+
+    Raises:
+        SystemExit: With a user-readable message when preparation fails --
+            ``-w`` never silently falls back to the original directory.
+    """
+    from nova.settings import get_settings
+    from nova.tools.worktree_tool import _friendly_name
+    from nova.worktree import WorktreeError, prepare_worktree
+
+    wanted = name.strip() or _friendly_name()
+    try:
+        info = prepare_worktree(cwd, wanted, get_settings().worktree)
+    except WorktreeError as exc:
+        raise SystemExit(f"nova: cannot prepare worktree {wanted!r}: {exc}") from exc
+    print(f"nova: worktree {wanted} at {info.path}", file=sys.stderr)
+    return info.path
+
+
 def _run_tui() -> None:
     """Launch the bundled or locally built OpenTUI client from any caller directory."""
     project_root = Path(__file__).resolve().parent.parent
@@ -263,7 +290,11 @@ def _console_exit_code(args: argparse.Namespace, settings: Settings) -> int:
             provider=args.provider,
             model=args.model,
             max_turns=args.max_turns,
+            permission_mode=args.permission_mode,
             as_json=args.json_output,
+            output_format=args.output_format,
+            effort=args.effort,
+            config_overrides=args.config,
         )
 
     try:
@@ -336,8 +367,19 @@ def main() -> None:
             "websearch-stats",
             "gateway",
         ],
-        default=_default_mode(),
+        default=None,
         help="Run mode: tui (terminal client; the default when there is a terminal, otherwise serve), serve (HTTP backend), web (backend + browser UI), desktop (GUI window), run (one non-interactive turn), sessions (list sessions), delete (delete a session), plugins (manage plugins: list|install|remove|reload|disable|enable|validate|new), profiles (switch orchestration profiles: list|use), websearch-stats (summarise web_search backend usage), gateway (messaging gateway for Telegram/Feishu/QQ)",
+    )
+    parser.add_argument(
+        "-w",
+        "--worktree",
+        nargs="?",
+        const="",
+        default=None,
+        dest="worktree",
+        metavar="NAME",
+        help="[tui] prepare a managed worktree (NAME optional) and start "
+        "the TUI rooted in it; the only mode -w supports",
     )
     parser.add_argument(
         "target",
@@ -477,6 +519,40 @@ def main() -> None:
         default=None,
         help="[run] cap agent loop iterations for this turn",
     )
+    parser.add_argument(
+        "--permission-mode",
+        dest="permission_mode",
+        choices=["ask", "dontAsk", "acceptEdits"],
+        default="dontAsk",
+        help="[run] permission mode for this turn: ask (wait for a human), "
+        "dontAsk (default; refuse instead of waiting), or acceptEdits "
+        "(ask about everything except in-workspace edits)",
+    )
+    parser.add_argument(
+        "--output-format",
+        dest="output_format",
+        choices=["text", "json", "ndjson"],
+        default="text",
+        help="[run] output format: streamed text (default), one JSON object "
+        "(like --json), or streamed NDJSON events plus a final result line "
+        "(wins over --json when both are given)",
+    )
+    parser.add_argument(
+        "--config",
+        dest="config",
+        action="append",
+        default=None,
+        metavar="KEY=VALUE",
+        help="[run] override a setting for this run only, e.g. "
+        "goals.max_token_budget=1000; repeat for several (never written back)",
+    )
+    parser.add_argument(
+        "--effort",
+        dest="effort",
+        default=None,
+        metavar="LEVEL",
+        help="[run] reasoning effort level for this turn (provider-specific)",
+    )
     from nova.constants import DEFAULT_AGENT_KEY
 
     parser.add_argument(
@@ -509,11 +585,25 @@ def main() -> None:
         ),
     )
     args = parser.parse_args()
+    if args.mode is None:
+        # `-w` names a TUI launch explicitly, so it resolves the bare
+        # invocation to tui even without a terminal; an explicit mode
+        # (serve/run/...) combined with -w is rejected below.
+        args.mode = "tui" if args.worktree is not None else _default_mode()
+    if args.worktree is not None and args.mode != "tui":
+        parser.error("--worktree/-w is only supported for the tui mode")
     if args.port is not None and not 1 <= args.port <= 65535:
         # A port of zero would let two shared backends boot against the same
         # database instead of the second one backing off to the first.
         parser.error("--port must be between 1 and 65535")
     if args.mode == "tui":
+        if args.worktree is not None:
+            # Set before _run_tui: its setdefault for NOVA_WORKSPACE_DIR
+            # respects an existing value, and the TUI prefers the env over
+            # its cwd after the chdir to the bundle directory.
+            os.environ["NOVA_WORKSPACE_DIR"] = str(
+                _prepare_cli_worktree(args.worktree, Path.cwd())
+            )
         # The TUI client starts (or reuses) the backend itself: loading the
         # Python settings and configuring logging here would only slow down
         # the exec into bun.

@@ -18,6 +18,7 @@ from novakit.tools.registry import Tool, ToolRegistry
 
 from nova.mcp.manager import MCPManager
 from nova.tools.approval import ApprovalManager
+from nova.tools.repair import RepairToolBehavior, wrap_tool_func
 
 # Types only. `ToolPolicy` and `PolicyToolBehavior` are deliberately imported
 # inside the methods that use them, so this block must not pull them in eagerly
@@ -48,7 +49,9 @@ _DISPATCH_TOOL_NAMES = frozenset({"delegate_to_agent", "message_subagent"})
 
 # plan_write replaces the whole shared plan; only the primary agent may do
 # that. Children tick their own steps off with plan_update instead.
-_PRIMARY_ONLY_TOOL_NAMES = frozenset({"plan_write"})
+# enter/exit_worktree rewrite the owning session's workspace; a sub-agent
+# must never move its parent's session.
+_PRIMARY_ONLY_TOOL_NAMES = frozenset({"plan_write", "enter_worktree", "exit_worktree"})
 
 # Tools that must never overlap another call in the same response: they run
 # arbitrary code, mutate shared session state (plan, memory, sub-agent
@@ -63,12 +66,17 @@ _SERIAL_TOOL_NAMES = frozenset(
         "code_run",
         "delegate_to_agent",
         "delete_memory",
+        "enter_worktree",
+        "exit_worktree",
         "install_skill",
+        "kill_process",
         "message_subagent",
+        "monitor_command",
         "plan_update",
         "plan_write",
         "save_memory",
         "shell",
+        "sleep",
     }
 )
 
@@ -174,10 +182,12 @@ class ToolsetBuilder:
             await self._register_mcp_tools()
         await self._register_plugin_tools()
         self._register_behaviors()
+        self._register_repair_behaviors()
         self._register_plugin_hooks()
         self._register_script_hooks()
         self._register_tool_policies()
         self._register_code_mode()
+        self._wrap_tool_funcs()
         apply_concurrency_policy(self._registry)
 
     def _apply_tool_policy(self, name: str, tool: Tool, policy: ToolPolicy) -> None:
@@ -300,10 +310,16 @@ class ToolsetBuilder:
             return
         from nova.learning.tools import LearningTools
 
-        self.learning_tools = LearningTools(learning_loop=self._learning_loop)
+        self.learning_tools = LearningTools(
+            learning_loop=self._learning_loop, agent_key=self._agent_key or ""
+        )
         if self._allows("session_search"):
             self._registry.register(
                 self.learning_tools.session_search, name="session_search"
+            )
+        if self._allows("record_preference"):
+            self._registry.register(
+                self.learning_tools.record_preference, name="record_preference"
             )
 
     def _register_builtin_tools(self) -> None:
@@ -566,9 +582,7 @@ class ToolsetBuilder:
             return
         if not hooks.enabled:
             return
-        if not hooks.events.get("PreToolUse") and not hooks.events.get(
-            "PostToolUse"
-        ):
+        if not hooks.events.get("PreToolUse") and not hooks.events.get("PostToolUse"):
             return
         for tool in list(self._registry.list_tools()):
             inner = (
@@ -576,9 +590,7 @@ class ToolsetBuilder:
                 if self._registry.has_behavior(tool.name)
                 else None
             )
-            self._registry.set_behavior(
-                tool.name, ScriptHookBehavior(tool.name, inner)
-            )
+            self._registry.set_behavior(tool.name, ScriptHookBehavior(tool.name, inner))
 
     def _register_behaviors(self) -> None:
         from nova.tools.ask_user import AskUserToolBehavior
@@ -597,6 +609,49 @@ class ToolsetBuilder:
                 shell_read_only=self._shell_read_only,
             ),
         )
+        # monitor_command runs an arbitrary shell command, so it takes the
+        # shell's own behaviour: same command rules, approval and read-only
+        # posture, keyed on its command/description arguments.
+        self._registry.set_behavior(
+            "monitor_command",
+            ShellToolBehavior(
+                self._approval,
+                is_sub_agent=self._is_sub_agent,
+                reviewer=self._reviewer,
+                permission_mode=self._permission_mode,
+                shell_read_only=self._shell_read_only,
+            ),
+        )
         self._registry.set_behavior("read_image", ImageReturningToolBehavior())
         self._registry.set_behavior("browser_use", ImageReturningToolBehavior())
         self._registry.set_behavior("ask_user", AskUserToolBehavior())
+
+    def _register_repair_behaviors(self) -> None:
+        """Wrap each tool's own behaviour with schema-driven arg repair.
+
+        Innermost on purpose: repair runs after the tool's specific
+        behaviour setup is in place but before plugin/script hooks and
+        the policy behaviour wrap it, and ``normalize_input`` repairs
+        before novakit's executor checks required fields.
+        """
+        for tool in list(self._registry.list_tools()):
+            inner = (
+                self._registry.behavior_for(tool.name)
+                if self._registry.has_behavior(tool.name)
+                else None
+            )
+            if isinstance(inner, RepairToolBehavior):
+                continue
+            self._registry.set_behavior(
+                tool.name, RepairToolBehavior(tool.params_schema, inner)
+            )
+
+    def _wrap_tool_funcs(self) -> None:
+        """Wrap every registered tool function with argument repair.
+
+        Runs last, after Code Mode registration, so every tool --
+        built-in, MCP, plugin, delegation, Code Mode -- is wrapped
+        exactly once, closest to the tool function itself.
+        """
+        for tool in self._registry.list_tools():
+            tool.func = wrap_tool_func(tool.func, tool.params_schema)

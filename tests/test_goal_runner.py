@@ -1216,6 +1216,9 @@ async def test_blocked_user_reply_recovers_the_goal() -> None:
     assert await service.settle("s1", goal, "blocked", "need creds") is True
     blocked = await service.get("s1")
     assert blocked is not None
+    # Let the wall clock move past the settled baseline so this message is
+    # counted once, then the resumed judge loop does not count it again.
+    await asyncio.sleep(0.01)
     await repository.add_message(
         NewMessage(
             session_id="s1",
@@ -1223,12 +1226,22 @@ async def test_blocked_user_reply_recovers_the_goal() -> None:
             content="here are the creds",
             tokens_input=30,
             tokens_output=0,
-            time_created=int(time.time() * 1000) + 1000,
+            time_created=int(time.time() * 1000),
         )
     )
     reports: list[str] = []
     resumed: list[bool] = []
-    runner = GoalRunner(SimpleNamespace(), data_source=repository)
+    judged: list[str] = []
+
+    async def fake_judge(session_id: str, goal: object) -> Verdict:
+        judged.append(session_id)
+        return Verdict(verdict="done", reason="continuation finished the goal")
+
+    runner = GoalRunner(
+        SimpleNamespace(),
+        data_source=repository,
+        judge=fake_judge,  # type: ignore[arg-type]
+    )
 
     async def fake_cleared(
         session_id: str, goal: object, report: str
@@ -1247,8 +1260,9 @@ async def test_blocked_user_reply_recovers_the_goal() -> None:
 
     assert reports == ["here are the creds"]
     assert resumed == [True]
+    assert judged == ["s1"]
     current = await service.get("s1")
-    assert current is not None and current.status == "active"
+    assert current is not None and current.status == "complete"
     assert current.tokens_used == 30
 
 

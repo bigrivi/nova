@@ -350,6 +350,28 @@ class ChatStreamOrchestrator:
                 },
             )
 
+        # HTTP-visible budget refusal: raised before the stream starts, so
+        # the client hears why instead of an empty producer failure. The
+        # turn-level re-check in ChatService stays as the backstop for
+        # headless entry points that never come through here.
+        budget_settings = getattr(chat_service, "settings", None)
+        budget = getattr(budget_settings, "budget", None)
+        if (
+            budget_settings is not None
+            and budget is not None
+            and (budget.daily_token_limit or budget.daily_cost_usd)
+        ):
+            from nova.server.budget_guard import BudgetExceeded, check_daily_budget
+
+            get_source = getattr(chat_service, "_get_data_source", None)
+            if get_source is not None:
+                try:
+                    await check_daily_budget(
+                        budget_settings, await get_source(), entry="chat"
+                    )
+                except BudgetExceeded as error:
+                    raise HTTPException(status_code=429, detail=str(error)) from error
+
         if chat_request.session_id and registry is not None:
             taken = await registry.try_register(chat_request.session_id, _RESERVED)
             if not taken:

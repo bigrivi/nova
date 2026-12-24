@@ -5,6 +5,7 @@ Read tool - file reader.
 from novakit.llm import ToolResult
 from novakit.tools.registry import tool
 
+from nova.tools.file_ledger import record_read
 from nova.tools.workspace_context import resolve_path
 
 
@@ -42,7 +43,10 @@ async def read(
         return ToolResult(success=False, content=f"Path is a directory: {filePath}")
 
     try:
-        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        data = p.read_bytes()
+        complete = (offset is None or offset == 1) and limit is None
+        record_read(p, data, complete=complete)
+        lines = data.decode("utf-8", errors="replace").splitlines()
 
         start = (offset - 1) if offset else 0
         chunk = lines[start : start + limit] if limit else lines[start:]

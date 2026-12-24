@@ -1,0 +1,10 @@
+# BuildKit reads this file when the Dockerfile is passed with -f from
+# the repository root (docker build -f scripts/eval/swebench/Dockerfile .).
+.git
+.venv
+**/node_modules
+dist
+build
+site
+**/__pycache__
+*.egg-info

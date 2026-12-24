@@ -85,6 +85,42 @@ async def test_run_prompt_streams_deltas(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_run_prompt_forwards_permission_mode(monkeypatch):
+    service = _StubService([{"type": "finish"}])
+    _install(monkeypatch, service)
+
+    code = await console.run_prompt(
+        "hi",
+        settings=object(),
+        permission_mode="acceptEdits",
+        out=io.StringIO(),
+        err=io.StringIO(),
+    )
+
+    assert code == console.EXIT_OK
+    assert service.request.permission_mode == "acceptEdits"
+
+
+@pytest.mark.asyncio
+async def test_run_prompt_rejects_unknown_permission_mode(monkeypatch):
+    service = _StubService([{"type": "finish"}])
+    _install(monkeypatch, service)
+    err = io.StringIO()
+
+    code = await console.run_prompt(
+        "hi",
+        settings=object(),
+        permission_mode="bogus",
+        out=io.StringIO(),
+        err=err,
+    )
+
+    assert code == console.EXIT_ERROR
+    assert "--permission-mode" in err.getvalue()
+    assert service.request is None
+
+
+@pytest.mark.asyncio
 async def test_run_prompt_json_emits_one_object(monkeypatch):
     service = _StubService(
         [
@@ -307,3 +343,58 @@ def test_run_without_a_provider_flag_leaves_it_to_the_agent(monkeypatch):
 
     assert captured["provider"] is None
     assert captured["model"] is None
+
+
+def _capture_run_prompt(monkeypatch):
+    captured: dict = {}
+
+    def fake_run_prompt(prompt, **kwargs):
+        captured.update(prompt=prompt, **kwargs)
+
+        async def noop() -> int:
+            return console.EXIT_OK
+
+        return noop()
+
+    monkeypatch.setattr(console, "run_prompt", fake_run_prompt)
+    monkeypatch.setattr(
+        nova_main.os, "_exit", lambda code: (_ for _ in ()).throw(SystemExit(code))
+    )
+    return captured
+
+
+def test_main_defaults_permission_mode_to_dont_ask(monkeypatch):
+    captured = _capture_run_prompt(monkeypatch)
+    monkeypatch.setattr(nova_main.sys, "argv", ["nova", "run", "hi"])
+
+    with pytest.raises(SystemExit):
+        nova_main.main()
+
+    assert captured["permission_mode"] == "dontAsk"
+
+
+def test_main_forwards_permission_mode_to_run_prompt(monkeypatch):
+    captured = _capture_run_prompt(monkeypatch)
+    monkeypatch.setattr(
+        nova_main.sys,
+        "argv",
+        ["nova", "run", "hi", "--permission-mode", "acceptEdits"],
+    )
+
+    with pytest.raises(SystemExit):
+        nova_main.main()
+
+    assert captured["permission_mode"] == "acceptEdits"
+
+
+def test_main_rejects_unknown_permission_mode(monkeypatch):
+    monkeypatch.setattr(
+        nova_main.sys,
+        "argv",
+        ["nova", "run", "hi", "--permission-mode", "bogus"],
+    )
+
+    with pytest.raises(SystemExit) as exit_info:
+        nova_main.main()
+
+    assert exit_info.value.code == 2

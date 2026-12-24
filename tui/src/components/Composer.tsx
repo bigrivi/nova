@@ -147,7 +147,7 @@ export function Composer({
             const parsed = parseCommand(item.usage);
             if (parsed) {
                 clearComposer();
-                onCommand(parsed.id, parsed.args);
+                onCommand(parsed.id, parsed.args, parsed.rawArgs ?? parsed.args);
             }
         },
     });

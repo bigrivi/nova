@@ -105,6 +105,7 @@ function loop(overrides: Partial<NovaLoop> = {}): NovaLoop {
         max_ticks: 100,
         times_limit: null,
         until_condition: "",
+        until_command: "",
         forever: false,
         status: "active",
         next_run_at: 1761100000000,
@@ -651,6 +652,26 @@ describe("SchedulesManagerContent loops", () => {
         expect(screen.getByText("0/∞")).toBeTruthy();
         expect(screen.getByText("已暂停")).toBeTruthy();
         expect(listLoopsMock).toHaveBeenCalled();
+    });
+
+    it("shows the default task label for an empty prompt loop", async () => {
+        listLoopsMock.mockResolvedValue([loop({ prompt: "  " })]);
+        render(<SchedulesManagerContent agents={agents} />);
+
+        expect(await screen.findByText("（默认任务）")).toBeTruthy();
+    });
+
+    it("shows until_command alongside until_condition", async () => {
+        listLoopsMock.mockResolvedValue([
+            loop({
+                until_condition: "构建通过",
+                until_command: "make test",
+            }),
+        ]);
+        render(<SchedulesManagerContent agents={agents} />);
+
+        expect(await screen.findByText("停止命令：make test")).toBeTruthy();
+        expect(screen.getByText("直到：构建通过")).toBeTruthy();
     });
 
     it("pauses through updateLoop and updates the status", async () => {

@@ -10,8 +10,8 @@
 ## 用法 {#usage}
 
 ```
-/loop [interval] <prompt> [--times N] [--later] [--forever] [--until <condition>]
-/loop [status]
+/loop [interval] [<prompt>] [--times N] [--later] [--forever] [--until <condition>] [--until-cmd <command>]
+/loop status
 /loop pause | resume | stop
 ```
 
@@ -22,6 +22,9 @@
 /loop 5m watch the queue --until queue depth reaches zero
 /loop 30m check the inbox and flag anything urgent --forever
 /loop poll CI
+/loop 2m 检查本地健康接口 --until-cmd "curl -sf http://127.0.0.1:8080/health"
+/loop
+/loop 15m
 ```
 
 - 间隔写法有 `30s`、`5m`、`2h`、`1d`、`1h30m`、`90sec`、`10min`、
@@ -29,11 +32,15 @@
   `every <duration>`。最小间隔由 `loops.min_interval_seconds` 决定
   （默认 30 秒）。
 - 默认首轮立刻执行；`--later` 让首轮等一个间隔（自节奏时等 floor）。
-- flags 可以放在 prompt 前后，但 `--until <condition>` 例外：它吞掉该行
-  剩余全部文本，所以要放最后，或把整体用引号括起来。
+- flags 可以放在 prompt 前后。`--until <condition>` 与
+  `--until-cmd <command>` 各取一段文本（直到下一个 flag 或行尾），顺序
+  任意，值不能为空；值里含类 flag 文本时用引号括起来。
 - 没有 interval 时是自节奏（见下文）：`/loop poll CI`。
+- 完全不给 prompt 时——裸 `/loop`、只给 interval（如 `/loop 15m`）或只给
+  flags——启动默认任务的 loop（见[默认任务](#default-task)），不再显示
+  状态。
 
-`/loop` 不带参数（或 `/loop status`）显示 loop 的详情。`pause` 停掉后续
+`/loop status` 显示 loop 的详情（裸 `/loop` 不再显示）。`pause` 停掉后续
 唤醒，但不会打断正在跑的那一轮；`resume` 立即重新排期。`stop` 立即删除
 loop，若该会话正有一轮 loop 唤醒在跑，会打断它。又写一条新的 `/loop`
 会替换该会话的旧 loop。
@@ -45,6 +52,16 @@ loop，若该会话正有一轮 loop 唤醒在跑，会打断它。又写一条�
 - **`--until <condition>`。** 每轮之后由辅助 judge 判断条件：满足则
   complete；判为不可能则 paused 并附原因；judge 输出坏（或连续 3 次失败）
   则 paused 并提示检查 judge 配置；单次失败 fail-open，继续跑。
+- **`--until-cmd <shell command>`。** 确定性停止检查（也可经 API 以
+  `until_command` 字段设置）。每轮唤醒轮结束后，在会话 workspace（session
+  的 `workspace_dir`，否则当前目录）用 shell 执行该命令，默认超时 300
+  秒，超时视为未满足；退出码 0 即满足。与 `--until` 同时给时是 AND
+  关系：先跑命令——退出 0 且没有 `--until` 时直接 complete；退出 0 且有
+  `--until` 时再请 judge 判定条件；非 0 或超时则本轮不判 judge、也不
+  complete，直接排下一轮。用途是把不稳定的 LLM 判定换成确定检查，如
+  `--until-cmd "curl -sf http://127.0.0.1:8080/health"` 或
+  `--until-cmd "test -f done.txt"`。唤醒文本里会带
+  `End condition command: <cmd>`。
 - **`max_ticks`（默认 100）。** 达到后以 exhausted 结束。`--forever`
   解除这个上限（同时豁免下面的 30 天过期）；给 `--forever` 的 loop 加
   `--times N` 仍可封顶。
@@ -56,9 +73,9 @@ loop，若该会话正有一轮 loop 唤醒在跑，会打断它。又写一条�
   而不是你自己发消息）会把 loop 置为 paused 而不是排下一轮，`/loop resume`
   可恢复；你自己发消息不会暂停 loop——它只是先执行，之后 loop 照常继续。
 
-没有 `LOOP_COMPLETE`、`--until`、`--times` 或任何上限时，loop 不会自己
-知道目标完成了——`LOOP_COMPLETE` 与 `--until` 是"任务做完了、自动停"这
-件事的两种说法。
+没有 `LOOP_COMPLETE`、`--until`、`--until-cmd`、`--times` 或任何上限时，
+loop 不会自己知道目标完成了——`LOOP_COMPLETE`、`--until` 与
+`--until-cmd` 是"任务做完了、自动停"这件事的说法。
 
 ## 自节奏 {#self-paced}
 
@@ -67,6 +84,26 @@ loop，若该会话正有一轮 loop 唤醒在跑，会打断它。又写一条�
 在 60s–900s 之间选下次延迟。若本轮回复与上轮相同（按 digest 比较），
 延迟指数退避：每次翻倍，封顶 `self_paced_ceiling_seconds`；回复变了就
 重置退避。
+
+## 默认任务 {#default-task}
+
+不带 prompt 的 `/loop`——裸 `/loop`、只给 interval（如 `/loop 15m`）或只给
+flags——启动默认任务的 loop（自节奏或按给定 interval），不再显示状态；
+查看详情用 `/loop status`。带了 typed prompt 的 `/loop 5m poll CI` 永远
+按 typed prompt 执行，从不读 `loop.md`。
+
+默认任务每次唤醒时现读文件（不缓存）：先看
+`<session workspace>/.nova/loop.md`，否则 `<NOVA_HOME>/loop.md`（默认
+`~/.nova/loop.md`），都没有时用内置维护任务。空白/空文件与读取失败都
+忽略；内容截取前 25000 字节。每次迭代都会重新读，编辑下一轮即生效。
+
+内置默认任务的语义：先续做当前会话里未完成的工作；否则检查当前分支的
+review 意见、失败的检查或冲突（能处理的就处理）；若都没事，对已经在
+范围内的工作做一次有限的质量检查。它不开始无关工作，也不为破坏性/外部
+操作扩大权限。
+
+Loop JSON 的 `prompt` 为空串表示默认任务；`/loop status` 与 TUI 显示
+`prompt: (default task)`，Web 显示 `（默认任务）`。
 
 ## 什么时候触发 {#timing}
 
@@ -124,7 +161,7 @@ loops 专用 judge。
 |---|---------|---------|---------------|
 | 触发 | 计时器（固定间隔，或自节奏时由 judge 选延迟） | 每轮后由 judge 判定 | cron 表达式、间隔或单次 |
 | 作用域 | 每会话一个 loop | 每会话一个 goal | 全局任务 |
-| 结束方式 | `LOOP_COMPLETE`、`--until` judge、`--times`、tick/存活上限或手动停 | judge 用证据确认目标达成 | 跑到被暂停或删除为止 |
+| 结束方式 | `LOOP_COMPLETE`、`--until` judge、`--until-cmd` 确定性检查、`--times`、tick/存活上限或手动停 | judge 用证据确认目标达成 | 跑到被暂停或删除为止 |
 | 适合场景 | 轮询 CI、盯队列、定期查收件箱 | 有明确终点的多轮活 | 跨会话的周期性无人值守任务 |
 
 judge 驱动的场景见[目标模式](goal.md)，loop 在终端里怎么看见见

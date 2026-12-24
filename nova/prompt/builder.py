@@ -19,6 +19,7 @@ from novakit.prompt.composition import (
 
 from nova.prompt.project_instructions import ProjectInstructions
 from nova.prompt.threat_patterns import has_threats
+from nova.scratchpad import ensure_scratchpad
 from nova.settings import get_settings
 from nova.tools.shell_utils import get_shell_label
 
@@ -189,6 +190,7 @@ class PromptBuilder:
         project_instructions: ProjectInstructions | None = None,
         user_model_content: str | None = None,
         nudge_reminder: str | None = None,
+        session_id: str | None = None,
     ) -> str:
         """Render the system prompt.
 
@@ -226,6 +228,10 @@ class PromptBuilder:
         terminal_section = self._build_terminal_backend_section(settings)
         if terminal_section:
             parts.append(terminal_section)
+
+        scratchpad_section = self._build_scratchpad_section(session_id)
+        if scratchpad_section:
+            parts.append(scratchpad_section)
 
         project_section = render_project_instructions(project_instructions)
         if project_section is not None:
@@ -294,6 +300,27 @@ class PromptBuilder:
             parts.append(nudge_reminder)
 
         return join_sections(*parts)
+
+    @staticmethod
+    def _build_scratchpad_section(session_id: str | None) -> str:
+        """Advertise the session scratchpad, or "" when none is available."""
+        if not session_id:
+            return ""
+        try:
+            directory = ensure_scratchpad(session_id)
+        except Exception:
+            log.warning("scratchpad section unavailable", exc_info=True)
+            return ""
+        if directory is None:
+            return ""
+        return (
+            "## Scratchpad\n\n"
+            f"Your per-session scratchpad is `{directory}` (also exported to "
+            "shell commands as `$NOVA_SCRATCHPAD`). Use it for throwaway "
+            "scripts and intermediate files; durable deliverables belong in "
+            "the project. It needs no approval, is shared with sub-agents of "
+            "this conversation, and is deleted with the session."
+        )
 
     def _get_platform(self) -> str:
         import platform

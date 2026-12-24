@@ -9,7 +9,7 @@ import { useChatStore } from "../stores/chat-store.ts";
 import { useLoopStore } from "../stores/loop-store.ts";
 
 export const LOOP_USAGE =
-    "Usage: /loop [interval] <prompt> [--times N] [--later] [--forever] [--until <condition>]";
+    "Usage: /loop [interval] [prompt] [--times N] [--later] [--forever] [--until <condition>] [--until-cmd <command>]";
 
 export type LoopMode = "fixed" | "selfpace";
 export type LoopStatus = "active" | "paused" | "complete" | "exhausted" | "expired";
@@ -24,6 +24,7 @@ export type Loop = {
     max_ticks: number;
     times_limit: number | null;
     until_condition: string;
+    until_command: string;
     forever: boolean;
     status: LoopStatus;
     next_run_at: number | null;
@@ -44,6 +45,7 @@ export type LoopSetPayload = {
     interval_seconds: number | null;
     times_limit: number | null;
     until_condition?: string;
+    until_command?: string;
     forever?: boolean;
     later?: boolean;
 };
@@ -135,28 +137,46 @@ function consumeDurationTokens(
     return null;
 }
 
+const LOOP_FLAG_TOKENS = new Set([
+    "--times",
+    "--later",
+    "--forever",
+    "--until",
+    "--until-cmd",
+]);
+
+function isKnownLoopFlag(token: string): boolean {
+    const lowered = token.toLowerCase();
+    return LOOP_FLAG_TOKENS.has(lowered) || lowered.startsWith("--times=");
+}
+
 /** Parse `/loop` set arguments into the POST body; throws `LOOP_USAGE`. */
 export function parseLoopSetArgs(rawArgs: string): LoopSetPayload {
-    let preUntil = rawArgs;
-    let untilCondition = "";
-    const untilMatch = /(?:^|\s)--until(?:\s+|$)/i.exec(rawArgs);
-    if (untilMatch) {
-        untilCondition = rawArgs
-            .slice(untilMatch.index + untilMatch[0].length)
-            .trim();
-        if (!untilCondition) throw new Error(LOOP_USAGE);
-        preUntil = rawArgs.slice(0, untilMatch.index);
-    }
-
     let timesLimit: number | null = null;
     let later = false;
     let forever = false;
+    let untilCondition = "";
+    let untilCommand = "";
     const rest: string[] = [];
-    const tokens = preUntil.split(/\s+/).filter(Boolean);
+    const tokens = rawArgs.split(/\s+/).filter(Boolean);
     for (let i = 0; i < tokens.length; i++) {
         const token = tokens[i]!;
         const lowered = token.toLowerCase();
-        if (lowered === "--times") {
+        if (lowered === "--until" || lowered === "--until-cmd") {
+            const start = i + 1;
+            let end = start;
+            while (end < tokens.length && !isKnownLoopFlag(tokens[end]!)) {
+                end++;
+            }
+            const value = tokens.slice(start, end).join(" ").trim();
+            if (!value) throw new Error(LOOP_USAGE);
+            if (lowered === "--until") {
+                untilCondition = value;
+            } else {
+                untilCommand = value;
+            }
+            i = end - 1;
+        } else if (lowered === "--times") {
             const next = tokens[i + 1];
             if (next === undefined || !/^\d+$/.test(next) || Number(next) <= 0) {
                 throw new Error(LOOP_USAGE);
@@ -207,7 +227,6 @@ export function parseLoopSetArgs(rawArgs: string): LoopSetPayload {
     }
 
     const prompt = promptTokens.join(" ").trim();
-    if (!prompt) throw new Error(LOOP_USAGE);
 
     const payload: LoopSetPayload = {
         action: "set",
@@ -216,6 +235,7 @@ export function parseLoopSetArgs(rawArgs: string): LoopSetPayload {
         times_limit: timesLimit,
     };
     if (untilCondition) payload.until_condition = untilCondition;
+    if (untilCommand) payload.until_command = untilCommand;
     if (forever) payload.forever = true;
     if (later) payload.later = true;
     return payload;
@@ -254,8 +274,12 @@ export function formatLoop(loop: Loop): string {
         );
         parts.push(`next in ${formatDuration(remaining)}`);
     }
-    const lines = [parts.join(" · "), `prompt: ${loop.prompt}`];
+    const lines = [
+        parts.join(" · "),
+        `prompt: ${loop.prompt || "(default task)"}`,
+    ];
     if (loop.until_condition) lines.push(`until: ${loop.until_condition}`);
+    if (loop.until_command) lines.push(`until-cmd: ${loop.until_command}`);
     if (loop.last_status || loop.last_error) {
         lines.push(
             `last: ${loop.last_status || "-"}${loop.last_error ? ` · ${loop.last_error}` : ""}`,
@@ -280,14 +304,14 @@ export async function loopOpenSession(
     const lowered = args.toLowerCase();
 
     if (!sessionId) {
-        if (!args || lowered === "status") return "No loop in this session.";
+        if (lowered === "status") return "No loop in this session.";
         if (lowered === "pause" || lowered === "resume" || lowered === "stop") {
             return `Nothing to ${lowered}: no loop in this session.`;
         }
         return "Send a message first: loops run in a session.";
     }
 
-    if (!args || lowered === "status") {
+    if (lowered === "status") {
         const { loop } = await getLoop(sessionId);
         useLoopStore.getState().setLoop(sessionId, loop);
         return loop ? formatLoop(loop) : "No loop in this session.";

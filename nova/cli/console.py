@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from dataclasses import fields, is_dataclass, replace
 from pathlib import Path
 from typing import TextIO
 
@@ -19,6 +20,7 @@ from nova.server.chat_service import ChatService
 from nova.server.schemas import ChatRequest
 from nova.server.session_service import SessionService
 from nova.settings import Settings
+from nova.tools.permissions import PermissionMode
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -49,6 +51,80 @@ def _field(part: dict[str, object], path: str) -> str:
     return str(value or "")
 
 
+def _coerce_override(raw: str, current: object, key: str) -> object:
+    """Coerce *raw* to the type of the field it overrides.
+
+    Raises:
+        ValueError: When the value does not parse as the field's type, or the
+            field holds a type ``--config`` cannot express (a path, a mapping,
+            ``None``, ...).
+    """
+    if isinstance(current, bool):
+        lowered = raw.strip().lower()
+        if lowered == "true":
+            return True
+        if lowered == "false":
+            return False
+        raise ValueError(f"{key}: expected true/false, got {raw!r}")
+    if isinstance(current, int):
+        try:
+            return int(raw)
+        except ValueError:
+            raise ValueError(f"{key}: expected an integer, got {raw!r}") from None
+    if isinstance(current, float):
+        try:
+            return float(raw)
+        except ValueError:
+            raise ValueError(f"{key}: expected a number, got {raw!r}") from None
+    if isinstance(current, str):
+        return raw
+    raise ValueError(
+        f"{key}: a {type(current).__name__} field cannot be overridden via --config"
+    )
+
+
+def _apply_at[T](obj: T, parts: list[str], raw: str, key: str) -> T:
+    """Replace the leaf named by *parts* on the frozen dataclass *obj*."""
+    if not is_dataclass(obj) or isinstance(obj, type):
+        raise ValueError(f"{key}: {parts[0]!r} is not a settings block")
+    name = parts[0]
+    if name not in {field.name for field in fields(obj)}:
+        raise ValueError(f"{key}: unknown setting")
+    if len(parts) == 1:
+        return replace(obj, **{name: _coerce_override(raw, getattr(obj, name), key)})
+    return replace(obj, **{name: _apply_at(getattr(obj, name), parts[1:], raw, key)})
+
+
+def _apply_config_overrides(settings: Settings, pairs: list[str]) -> Settings:
+    """Apply ``key=value`` *pairs* to *settings*, returning a new object.
+
+    Keys are dotted paths drilled through frozen dataclass fields by current
+    value type, e.g. ``goals.max_token_budget=1000`` or ``vision.enabled=true``.
+    The override lives only in the returned object: nothing is written back to
+    ``config.json``, so a headless run changes this run and no later one.
+
+    Args:
+        settings: Settings to override.
+        pairs: ``key=value`` strings from repeated ``--config`` flags.
+
+    Returns:
+        A settings object with every override applied, in order.
+
+    Raises:
+        ValueError: On a malformed pair, an unknown key or path, or a value
+            that does not parse as the target field's type.
+    """
+    result = settings
+    for pair in pairs:
+        key, separator, raw = pair.partition("=")
+        key = key.strip()
+        parts = key.split(".")
+        if not separator or not key or any(not part for part in parts):
+            raise ValueError(f"{pair!r}: expected key=value")
+        result = _apply_at(result, parts, raw, key)
+    return result
+
+
 _TITLE_WIDTH = 60
 
 
@@ -62,7 +138,11 @@ async def run_prompt(
     provider: str | None = None,
     model: str | None = None,
     max_turns: int | None = None,
+    permission_mode: PermissionMode = "dontAsk",
     as_json: bool = False,
+    output_format: str = "text",
+    effort: str | None = None,
+    config_overrides: list[str] | None = None,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
@@ -78,16 +158,34 @@ async def run_prompt(
         model: Model override for this turn.
         max_turns: Cap on agent loop iterations for this turn (maps to
             ``AgentConfig.max_iterations``); None keeps the built-in default.
+        permission_mode: Permission mode for this turn. Defaults to
+            ``dontAsk`` because nobody is at the keyboard to answer an
+            approval prompt; ``ask`` and ``acceptEdits`` are available for
+            callers that can handle the ``ask`` outcome.
         as_json: Emit one JSON object instead of streaming text to *out*.
+        output_format: ``text`` (streamed deltas), ``json`` (one object, the
+            same shape *as_json* emits) or ``ndjson`` (one JSON object per
+            line: every stream part as its own line, then a final ``result``
+            line). ``ndjson`` wins when both it and ``json``/``as_json`` are
+            given. In ``ndjson`` the result line's ``subtype`` is ``success``
+            only for a completed turn; every other outcome -- including
+            ``input_required``/``approval_required``, which ``exitCode`` ``2``
+            distinguishes -- is ``error``.
+        effort: Reasoning level for this turn, forwarded untouched; levels a
+            model does not accept are the backend's to drop or reject.
+        config_overrides: ``key=value`` overrides applied to *settings* for
+            this run only; nothing is written back to ``config.json``.
         out: Stream for the answer, defaults to stdout.
         err: Stream for diagnostics, defaults to stderr.
 
     Returns:
         ``0`` completed, ``1`` error or cancellation, ``2`` the turn needs a
         human (input or approval), ``130`` interrupted. A non-positive
-        *max_turns* is rejected with ``1`` before anything runs, and a turn
-        stopped by the cap surfaces as an ``error`` frame, so it also exits
-        ``1`` rather than growing a new code.
+        *max_turns*, an empty *effort*, an unknown *output_format*, an unknown
+        *permission_mode* or an invalid entry in *config_overrides* is
+        rejected with ``1`` before
+        anything runs, and a turn stopped by the cap surfaces as an ``error``
+        frame, so it also exits ``1`` rather than growing a new code.
     """
     out = out or sys.stdout
     err = err or sys.stderr
@@ -96,18 +194,42 @@ async def run_prompt(
             f"nova run: --max-turns must be a positive integer, got {max_turns}\n"
         )
         return EXIT_ERROR
+    if permission_mode not in ("ask", "dontAsk", "acceptEdits"):
+        err.write(
+            f"nova run: --permission-mode must be ask, dontAsk or acceptEdits, "
+            f"got {permission_mode!r}\n"
+        )
+        return EXIT_ERROR
+    if output_format not in ("text", "json", "ndjson"):
+        err.write(
+            f"nova run: --output-format must be text, json or ndjson, "
+            f"got {output_format!r}\n"
+        )
+        return EXIT_ERROR
+    if effort is not None and not effort.strip():
+        err.write("nova run: --effort must not be empty\n")
+        return EXIT_ERROR
+    if config_overrides:
+        try:
+            settings = _apply_config_overrides(settings, config_overrides)
+        except ValueError as error:
+            err.write(f"nova run: --config: {error}\n")
+            return EXIT_ERROR
+    # ndjson wins over --json when both are given: the caller asked to stream,
+    # and a single trailing object would silently drop every frame before it.
+    is_ndjson = output_format == "ndjson"
+    json_output = as_json or output_format == "json"
     service = ChatService(settings=settings)
     request = ChatRequest(
         session_id=session_id,
         message=prompt,
         provider=provider,
         model=model,
+        reasoning_effort=effort,
         max_turns=max_turns,
         agent_key=agent_key,
         workspace_dir=workspace_dir or str(Path.cwd()),
-        # Nobody is at the keyboard, so a rule that would ask is refused instead
-        # of waiting for an approval that can never arrive.
-        permission_mode="dontAsk",
+        permission_mode=permission_mode,
     )
 
     stream = service.chat_stream_ai_sdk(request)
@@ -116,9 +238,20 @@ async def run_prompt(
     status = "error"
     final = ""
     streamed: list[str] = []
+    usage: object = None
+    has_usage = False
+    started = time.monotonic()
     try:
         async for part in iter_parts(stream):
             kind = str(part.get("type") or "")
+            if "usage" in part:
+                usage = part["usage"]
+                has_usage = True
+            if is_ndjson:
+                event = dict(part)
+                event["type"] = kind
+                out.write(json.dumps(event, ensure_ascii=False) + "\n")
+                out.flush()
             if kind == "data-nova-session":
                 data = part.get("data")
                 if isinstance(data, dict):
@@ -127,7 +260,7 @@ async def run_prompt(
             if kind == "text-delta":
                 delta = str(part.get("delta") or "")
                 streamed.append(delta)
-                if not as_json:
+                if not json_output and not is_ndjson:
                     out.write(delta)
                     out.flush()
                 continue
@@ -142,7 +275,20 @@ async def run_prompt(
         # what stops the agent from waiting on an answer no one will send.
         await stream.aclose()
 
-    if as_json:
+    if is_ndjson:
+        result: dict[str, object] = {
+            "type": "result",
+            "subtype": "success" if exit_code == EXIT_OK else "error",
+            "status": status,
+            "message": final or "".join(streamed),
+            "sessionId": resolved_session,
+            "durationMs": int((time.monotonic() - started) * 1000),
+            "exitCode": exit_code,
+        }
+        if has_usage:
+            result["usage"] = usage
+        out.write(json.dumps(result, ensure_ascii=False) + "\n")
+    elif json_output:
         out.write(
             json.dumps(
                 {

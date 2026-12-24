@@ -157,7 +157,9 @@ def register(ctx: PluginContext) -> None:
     import nova.tools as tools_module
 
     assert registry.get("edit") is not None
-    assert registry.get("edit").func is tools_module.edit
+    # The repair wrapper preserves the wrapped function as __wrapped__.
+    edit_func = registry.get("edit").func
+    assert getattr(edit_func, "__wrapped__", edit_func) is tools_module.edit
     # Namespaced instead of skipped: it coexists without shadowing.
     assert "plugin__shadow__edit" in registry.tools
 

@@ -173,7 +173,8 @@ CREATE TABLE IF NOT EXISTS scheduled_jobs (
     loop_status TEXT DEFAULT '',
     judge_failures INTEGER NOT NULL DEFAULT 0,
     expires_at INTEGER,
-    loop_forever INTEGER NOT NULL DEFAULT 0
+    loop_forever INTEGER NOT NULL DEFAULT 0,
+    until_command TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_due
@@ -420,6 +421,7 @@ class SqliteRepository(
                 "judge_failures": "INTEGER NOT NULL DEFAULT 0",
                 "expires_at": "INTEGER",
                 "loop_forever": "INTEGER NOT NULL DEFAULT 0",
+                "until_command": "TEXT NOT NULL DEFAULT ''",
             },
             "scheduler_leases": {
                 "owner": "TEXT NOT NULL",

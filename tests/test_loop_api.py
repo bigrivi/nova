@@ -93,6 +93,7 @@ async def test_set_returns_loop_shape_and_replaces(app_client, repository):  # t
         "max_ticks",
         "times_limit",
         "until_condition",
+        "until_command",
         "forever",
         "status",
         "next_run_at",
@@ -112,6 +113,7 @@ async def test_set_returns_loop_shape_and_replaces(app_client, repository):  # t
     assert loop["max_ticks"] == 100
     assert loop["times_limit"] is None
     assert loop["until_condition"] == ""
+    assert loop["until_command"] == ""
     assert loop["forever"] is False
     assert loop["status"] == "active"
     assert loop["next_run_at"] is not None and loop["next_run_at"] >= before
@@ -138,10 +140,8 @@ async def test_set_validation_rejects_bad_bodies(app_client, repository):  # typ
     _, client = app_client
     await _make_session(repository, "s1")
     bad_bodies = [
-        _set_body(prompt=""),
-        _set_body(prompt="   "),
+        _set_body(prompt=123),
         _set_body(prompt="x" * 4001),
-        _set_body(prompt=None),
         _set_body(interval_seconds=10),  # below the 30s minimum
         _set_body(interval_seconds=120.5),
         _set_body(interval_seconds=True),
@@ -150,6 +150,8 @@ async def test_set_validation_rejects_bad_bodies(app_client, repository):  # typ
         _set_body(times_limit="3"),
         _set_body(until_condition=42),
         _set_body(until_condition="x" * 2001),
+        _set_body(until_command=42),
+        _set_body(until_command="x" * 2001),
         _set_body(forever="yes"),
         _set_body(later=1),
         {"action": "bogus"},
@@ -274,6 +276,7 @@ async def test_loop_row_round_trips_through_sqlite(repository):  # type: ignore[
         max_ticks=100,
         times_limit=10,
         until_condition="green",
+        until_command="pytest -q",
         last_reply_digest="abc",
         quiet_streak=2,
         loop_status="active",
@@ -290,6 +293,7 @@ async def test_loop_row_round_trips_through_sqlite(repository):  # type: ignore[
     assert stored.max_ticks == 100
     assert stored.times_limit == 10
     assert stored.until_condition == "green"
+    assert stored.until_command == "pytest -q"
     assert stored.last_reply_digest == "abc"
     assert stored.quiet_streak == 2
     assert stored.loop_status == "active"
@@ -298,5 +302,29 @@ async def test_loop_row_round_trips_through_sqlite(repository):  # type: ignore[
     assert stored.loop_forever == 1
 
     stored.ticks = 4
+    stored.until_command = "make check"
     assert await repository.update_schedule(stored) is True
-    assert (await repository.get_schedule("loop-1")).ticks == 4
+    updated = await repository.get_schedule("loop-1")
+    assert updated is not None
+    assert updated.ticks == 4
+    assert updated.until_command == "make check"
+
+
+@pytest.mark.asyncio
+async def test_set_empty_prompt_and_until_command_passthrough(app_client, repository):  # type: ignore[no-untyped-def]
+    _, client = app_client
+    await _make_session(repository, "s1")
+
+    for prompt in ("", None, "   "):
+        response = client.post(
+            "/api/sessions/s1/loop",
+            json=_set_body(prompt=prompt, until_command="  pytest -q  "),
+        )
+        assert response.status_code == 200, response.text
+        loop = response.json()["loop"]
+        assert loop["prompt"] == ""
+        assert loop["until_command"] == "pytest -q"
+
+    fetched = client.get("/api/sessions/s1/loop").json()["loop"]
+    assert fetched["prompt"] == ""
+    assert fetched["until_command"] == "pytest -q"

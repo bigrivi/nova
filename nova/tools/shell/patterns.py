@@ -298,9 +298,14 @@ HARDLINE_PATTERNS: list[tuple[re.Pattern, str]] = [
 # ── Dangerous patterns (require user approval) ─────────────────────
 DANGEROUS_PATTERNS: list[tuple[re.Pattern, str]] = [
     # Recursive rm on absolute/home paths (not relative paths like "rm -r build/")
+    # The absolute operand may sit anywhere in the argument list, not only right
+    # after the flags: `rm -rf build /etc/hosts` asked about neither operand --
+    # the exemption declined the outside path and this rule read only the first
+    # operand, so the fall-through allowed the line.
     (
         re.compile(
-            _CMDPOS + r"rm\s+(?:-[^\s]*r[^\s]*\s+)+(?:[\"']?(?:/|~|\$HOME|\$\{HOME\}))",
+            _CMDPOS + r"rm\s+(?:[^\s;&|]+\s+)*?-[^\s]*r[^\s]*\s+(?:[^\s;&|]+\s+)*"
+            r"[\"']?(?:/|~|\$HOME|\$\{HOME\})",
             re.IGNORECASE,
         ),
         "recursive delete of absolute path",
@@ -313,9 +318,8 @@ DANGEROUS_PATTERNS: list[tuple[re.Pattern, str]] = [
     # ordinary work, and a prompt is the right price for not being sure.
     (
         re.compile(
-            _CMDPOS
-            + r"rm\s+(?:-[^\s]*r[^\s]*\s+)+[\"']?\.\.(?:/[^\s;&|]*)?[\"']?"
-            + r"(?=\s|$|[;&|)])",
+            _CMDPOS + r"rm\s+(?:[^\s;&|]+\s+)*?-[^\s]*r[^\s]*\s+(?:[^\s;&|]+\s+)*"
+            r"[\"']?\.\.(?:/[^\s;&|]*)?[\"']?" + r"(?=\s|$|[;&|)])",
             re.IGNORECASE,
         ),
         "recursive delete through a relative path",
@@ -590,10 +594,12 @@ DANGEROUS_PATTERNS: list[tuple[re.Pattern, str]] = [
     # prompt, because the rule above anchors the path to the command tail.
     # Shell rc files are excluded deliberately -- backing up `~/.bashrc` is
     # ordinary work and the pinned allow-list says so -- so this covers the
-    # SSH and credential files, which are secrets wherever they are going.
+    # SSH and credential files, which are secrets wherever they are going. The
+    # path set is the readers' own (_SECRET_READ plus the credential files):
+    # `cp .env /tmp/x` read as "copy" rather than "read" and matched nothing.
     (
         re.compile(
-            rf"\b(cp|mv)\b[^\n;&|]*\s[\"']?(?:{_SSH_PATH}|{_CRED_FILES})"
+            rf"\b(cp|mv)\b[^\n;&|]*(?:{_SECRET_READ}|{_CRED_FILES})"
             rf"(?![^\s\"']*\.pub\b)[^\s\"']*\s+\S",
             re.IGNORECASE,
         ),

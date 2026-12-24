@@ -466,5 +466,7 @@
     "schedules.loopsClear": "Clear",
     "schedules.loopsSelfPaced": "Self-paced",
     "schedules.loopsEvery": "Every {{interval}}",
-    "schedules.loopsUntil": "Until: {{condition}}"
+    "schedules.loopsUntil": "Until: {{condition}}",
+    "schedules.loopsUntilCommand": "Until command: {{command}}",
+    "schedules.loopsDefaultPrompt": "(default task)"
 }

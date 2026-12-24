@@ -194,6 +194,7 @@ cd frontend && npm run dev -- --host
   "web_search": {},
   "learning": {},
   "approval_review": {},
+  "vision": {"enabled": false},
   "code_mode": {"enabled": false},
   "terminal": {},
   "server": {"host": "127.0.0.1", "port": 51789, "log_level": "INFO"}
@@ -215,6 +216,8 @@ cd frontend && npm run dev -- --host
 * `transcription`：配置语音转文字的对象。见下面[语音转文字](#voice-to-text)。
 * `approval_review`：配置对被标记动作的模型二次意见（默认关闭）。见
   [工具权限](../tools/shell.md#model-review)。
+* `vision`：配置 `describe_image` 视觉侧调用的对象（默认关闭）。见下面
+  [视觉侧调用](#vision)。
 * `loops`：配置 `/loop` 的对象（最小间隔、tick 与存活上限、自节奏上下界）。见
   [循环](loop.md#configuration)。
 * `code_mode`：带 `enabled`（默认 `false`）的对象。为 `true` 且安装了 `nova[codemode]`
@@ -285,6 +288,33 @@ cd frontend && npm run dev -- --host
 当前的加载器两个键都不读。它们没有效果。如果你照抄了那个结构，删掉这两个顶层字段，改为在
 `providers.<alias>.models` 里配置模型。Agent 的模型选择按 Agent 存在数据库里（见
 `PATCH /api/agents/{key}`），不在配置文件里。
+
+## 视觉侧调用 { #vision }
+
+没有视觉能力的主模型用不了 `read_image`：图片只会以 base64 文本到达它那里而无法解读。
+`describe_image` 补上这个缺口——把图片发给单独配置的视觉模型，再把它的描述以纯文本返回。
+它默认关闭，因为每次调用多消耗一轮模型往返；能看图的主模型应优先用 `read_image`。
+
+```json
+{
+  "vision": {
+    "enabled": true,
+    "provider": "openai",
+    "model": "gpt-4o-mini"
+  }
+}
+```
+
+| 键 | 默认值 | 说明 |
+| --- | --- | --- |
+| `enabled` | `false` | 总开关。关闭时 `describe_image` 立即失败、不调用任何模型，并告诉 agent 如何开启。 |
+| `provider` | `""` | 视觉模型的提供方别名。为空时用 `build_llm` 的默认提供方选择。 |
+| `model` | `""` | 视觉模型 id。为空时用该提供方配置的第一个模型。 |
+
+工具参数为 `file_path` 和可选的 `question`。超过 32 MB 的图片会被拒绝。
+Pillow 可用时，最长边超过 1200px 的图片会先降采样（带透明通道的保持 PNG，其余转 JPEG），
+结果里会报告原始与新尺寸；没有 Pillow 时发送原图字节，结果中会注明。
+模型报错、超时（120 秒）或空回复都会以携带原因的工具失败返回，会话不会因此中断。
 
 ## 工作区解析
 

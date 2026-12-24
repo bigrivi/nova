@@ -162,6 +162,21 @@ class ApprovalReviewSettings:
 
 
 @dataclass(frozen=True)
+class VisionSettings:
+    """Vision side-call for ``describe_image``, overridable via ``vision`` block.
+
+    Off by default: enabling it spends one extra model call per image, and a
+    vision-capable main model should look at the picture itself instead. Point
+    ``provider``/``model`` at a vision model when the main route has none; an
+    empty value falls back to ``build_llm``'s default provider/model choice.
+    """
+
+    enabled: bool = False
+    provider: str = ""
+    model: str = ""
+
+
+@dataclass(frozen=True)
 class GoalSettings:
     """Goal loop tuning, overridable via config.json ``goals`` block.
 
@@ -175,6 +190,9 @@ class GoalSettings:
     judge_provider: str = ""
     judge_model: str = ""
     max_token_budget: int = 0
+    blocker_recheck_seconds: tuple[float, ...] = (120.0, 300.0, 600.0)
+    wait_poll_seconds: float = 5.0
+    wait_max_seconds: float = 1800.0
 
 
 @dataclass(frozen=True)
@@ -205,10 +223,38 @@ class CodeModeSettings:
 
 
 @dataclass(frozen=True)
+class BudgetSettings:
+    """Daily usage ceilings, overridable via config.json ``budget`` block.
+
+    A limit of 0 disables that axis. The token limit is hard for every
+    model, priced or not; the cost limit counts unpriced usage as $0
+    (fail-open on cost, fail-hard on tokens) and logs it.
+    """
+
+    daily_token_limit: int = 0
+    daily_cost_usd: float = 0.0
+
+
+@dataclass(frozen=True)
+class ScratchpadSettings:
+    """Per-session scratchpad, overridable via config.json ``scratchpad`` block.
+
+    ``warn_bytes`` is a soft warning only, not a hard cap: a cap would stop
+    file tools but shell writes would sail past it, so it would mislead rather
+    than bound. 0 disables the warning.
+    """
+
+    enabled: bool = True
+    warn_bytes: int = 1_000_000_000
+
+
+@dataclass(frozen=True)
 class LearningSettings:
     """Closed learning loop configuration, overridable via config.json ``learning`` block.
 
     Off by default except session search, which is cheap and high-value.
+    Empty ``provider``/``model`` fall back to the agent's own route; point
+    them at a smaller model to keep background extraction off the main budget.
     """
 
     enabled: bool = False
@@ -216,6 +262,22 @@ class LearningSettings:
     skill_extraction_min_tool_calls: int = 4
     user_model_enabled: bool = False
     session_search_enabled: bool = True
+    provider: str = ""
+    model: str = ""
+
+
+@dataclass(frozen=True)
+class WorktreeSettings:
+    """Managed git worktrees, overridable via config.json ``worktree`` block.
+
+    ``base_dir`` is configurable only through this block (no env override):
+    an empty value means ``<nova_home>/worktrees`` at use time. ``base_ref``
+    is ``fresh`` (branch from the remote default branch after a best-effort
+    fetch) or ``head`` (branch from the local ``HEAD``).
+    """
+
+    base_ref: str = "fresh"
+    base_dir: str = ""
 
 
 @dataclass(frozen=True)
@@ -276,8 +338,14 @@ class HooksSettings:
 
 @dataclass(frozen=True)
 class CompactionSettings:
-    """Context compaction thresholds, overridable via config.json ``compaction`` block."""
+    """Context compaction thresholds, overridable via config.json ``compaction`` block.
 
+    Empty ``provider``/``model`` summarise with the agent's own route; point
+    them at a smaller model when the agent runs a large one.
+    """
+
+    provider: str = ""
+    model: str = ""
     output_reserve_tokens: int = 16000  # room kept for the current reply
     summary_reserve_tokens: int = 8000  # room kept for the summarisation request itself
     snip_max_chars: int = 2000  # Layer 1: trim tool results longer than this
@@ -733,6 +801,27 @@ def _parse_approval_review_config(raw: object) -> ApprovalReviewSettings:
     )
 
 
+def _parse_vision_config(raw: object) -> VisionSettings:
+    if raw is None:
+        return VisionSettings()
+    if not isinstance(raw, dict):
+        raise ValueError("Invalid Nova config: 'vision' must be an object")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("Invalid Nova config: 'vision.enabled' must be a boolean")
+    provider = raw.get("provider", "")
+    model = raw.get("model", "")
+    if not isinstance(provider, str):
+        raise ValueError("Invalid Nova config: 'vision.provider' must be a string")
+    if not isinstance(model, str):
+        raise ValueError("Invalid Nova config: 'vision.model' must be a string")
+    return VisionSettings(
+        enabled=enabled,
+        provider=provider.strip(),
+        model=model.strip(),
+    )
+
+
 def _parse_goals_config(raw: object) -> GoalSettings:
     if raw is None:
         return GoalSettings()
@@ -741,9 +830,7 @@ def _parse_goals_config(raw: object) -> GoalSettings:
     judge_provider = raw.get("judge_provider", "")
     judge_model = raw.get("judge_model", "")
     if not isinstance(judge_provider, str):
-        raise ValueError(
-            "Invalid Nova config: 'goals.judge_provider' must be a string"
-        )
+        raise ValueError("Invalid Nova config: 'goals.judge_provider' must be a string")
     if not isinstance(judge_model, str):
         raise ValueError("Invalid Nova config: 'goals.judge_model' must be a string")
     max_token_budget = raw.get("max_token_budget", 0)
@@ -756,10 +843,43 @@ def _parse_goals_config(raw: object) -> GoalSettings:
             "Invalid Nova config: 'goals.max_token_budget' must be a "
             "non-negative integer"
         )
+    blocker_recheck_seconds: tuple[float, ...] = (120.0, 300.0, 600.0)
+    if "blocker_recheck_seconds" in raw:
+        delays = raw["blocker_recheck_seconds"]
+        if (
+            not isinstance(delays, list)
+            or not 1 <= len(delays) <= 10
+            or any(
+                isinstance(delay, bool)
+                or not isinstance(delay, (int, float))
+                or not 0 < float(delay) < float("inf")
+                for delay in delays
+            )
+        ):
+            raise ValueError(
+                "Invalid Nova config: 'goals.blocker_recheck_seconds' must be "
+                "a list of 1 to 10 positive numbers"
+            )
+        blocker_recheck_seconds = tuple(float(delay) for delay in delays)
+    timing: dict[str, float] = {}
+    for name, default in (("wait_poll_seconds", 5.0), ("wait_max_seconds", 1800.0)):
+        value = raw.get(name, default)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not 0 < float(value) < float("inf")
+        ):
+            raise ValueError(
+                f"Invalid Nova config: 'goals.{name}' must be a positive number"
+            )
+        timing[name] = float(value)
     return GoalSettings(
         judge_provider=judge_provider.strip(),
         judge_model=judge_model.strip(),
         max_token_budget=max_token_budget,
+        blocker_recheck_seconds=blocker_recheck_seconds,
+        wait_poll_seconds=timing["wait_poll_seconds"],
+        wait_max_seconds=timing["wait_max_seconds"],
     )
 
 
@@ -793,8 +913,7 @@ def _parse_loops_config(raw: object) -> LoopSettings:
         value = raw.get(name, getattr(defaults, name))
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise ValueError(
-                f"Invalid Nova config: 'loops.{name}' must be a "
-                "non-negative integer"
+                f"Invalid Nova config: 'loops.{name}' must be a non-negative integer"
             )
         values[name] = value
     if values["self_paced_floor_seconds"] < 1:
@@ -835,6 +954,100 @@ def _parse_learning_config(raw: object) -> LearningSettings:
         skill_extraction_min_tool_calls=min_tools_val,
         user_model_enabled=bool(raw.get("user_model_enabled", False)),
         session_search_enabled=bool(raw.get("session_search_enabled", True)),
+        provider=str(raw.get("provider", "")).strip(),
+        model=str(raw.get("model", "")).strip(),
+    )
+
+
+def _parse_budget_config(raw: object) -> BudgetSettings:
+    """Parse the ``budget`` block; a bad field falls back to 0 (unlimited).
+
+    Unlike ``goals``, a typo here must not stop Nova starting: the guard
+    failing open on a malformed ceiling is safer than no Nova at all, and
+    the warning names the dropped value.
+
+    Args:
+        raw: The raw ``budget`` value from config.json, or None when absent.
+
+    Returns:
+        The parsed budget settings, each field defaulting independently.
+    """
+    if raw is None:
+        return BudgetSettings()
+    if not isinstance(raw, dict):
+        logging.getLogger(__name__).warning(
+            "Invalid Nova config: 'budget' must be an object; ignoring it"
+        )
+        return BudgetSettings()
+    token_raw = raw.get("daily_token_limit", 0)
+    if isinstance(token_raw, bool) or not isinstance(token_raw, int) or token_raw < 0:
+        logging.getLogger(__name__).warning(
+            "Invalid Nova config: 'budget.daily_token_limit' must be a "
+            "non-negative integer, got %r; treating it as unlimited",
+            token_raw,
+        )
+        token_raw = 0
+    cost_raw = raw.get("daily_cost_usd", 0.0)
+    if (
+        isinstance(cost_raw, bool)
+        or not isinstance(cost_raw, (int, float))
+        or not cost_raw >= 0
+    ):
+        logging.getLogger(__name__).warning(
+            "Invalid Nova config: 'budget.daily_cost_usd' must be a "
+            "non-negative number, got %r; treating it as unlimited",
+            cost_raw,
+        )
+        cost_raw = 0.0
+    return BudgetSettings(daily_token_limit=token_raw, daily_cost_usd=float(cost_raw))
+
+
+def _parse_scratchpad_config(raw: object) -> ScratchpadSettings:
+    """Parse the ``scratchpad`` block; ``enabled`` must be a real bool.
+
+    Args:
+        raw: The raw ``scratchpad`` value from config.json, or None when absent.
+
+    Returns:
+        The parsed scratchpad settings.
+
+    Raises:
+        ValueError: When the block is not an object, ``enabled`` is not a
+            bool, or ``warn_bytes`` is not a non-negative int.
+    """
+    if raw is None:
+        return ScratchpadSettings()
+    if not isinstance(raw, dict):
+        raise ValueError("Invalid Nova config: 'scratchpad' must be an object")
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ValueError("Invalid Nova config: 'scratchpad.enabled' must be a boolean")
+    warn_bytes = raw.get("warn_bytes", ScratchpadSettings.warn_bytes)
+    if (
+        isinstance(warn_bytes, bool)
+        or not isinstance(warn_bytes, int)
+        or warn_bytes < 0
+    ):
+        raise ValueError(
+            "Invalid Nova config: 'scratchpad.warn_bytes' must be a "
+            "non-negative integer"
+        )
+    return ScratchpadSettings(enabled=enabled, warn_bytes=warn_bytes)
+
+
+def _parse_worktree_config(raw: object) -> WorktreeSettings:
+    if raw is None:
+        return WorktreeSettings()
+    if not isinstance(raw, dict):
+        raise ValueError("Invalid Nova config: 'worktree' must be an object")
+    base_ref = str(raw.get("base_ref", "fresh")).strip() or "fresh"
+    if base_ref not in ("fresh", "head"):
+        raise ValueError(
+            "Invalid Nova config: 'worktree.base_ref' must be 'fresh' or 'head'"
+        )
+    return WorktreeSettings(
+        base_ref=base_ref,
+        base_dir=str(raw.get("base_dir", "")).strip(),
     )
 
 
@@ -868,6 +1081,8 @@ def _parse_compaction_config(raw: object) -> CompactionSettings:
         raise ValueError("Invalid Nova config: 'compaction' must be an object")
     default_window = int(raw.get("default_context_window", 128000))
     return CompactionSettings(
+        provider=str(raw.get("provider", "")).strip(),
+        model=str(raw.get("model", "")).strip(),
         output_reserve_tokens=int(raw.get("output_reserve_tokens", 16000)),
         summary_reserve_tokens=int(raw.get("summary_reserve_tokens", 8000)),
         snip_max_chars=int(raw.get("snip_max_chars", 2000)),
@@ -1115,6 +1330,9 @@ class Settings:
         default_factory=ApprovalReviewSettings
     )
 
+    # Vision side-call behind describe_image. Off unless configured.
+    vision: VisionSettings = field(default_factory=VisionSettings)
+
     # Goal loop tuning: judge model override and token budget ceiling.
     goals: GoalSettings = field(default_factory=GoalSettings)
 
@@ -1124,11 +1342,20 @@ class Settings:
     # Closed learning loop. Off unless configured.
     learning: LearningSettings = field(default_factory=LearningSettings)
 
+    # Daily usage ceilings. Unlimited unless configured.
+    budget: BudgetSettings = field(default_factory=BudgetSettings)
+
+    # Per-session scratchpad. Enabled with a soft size warning by default.
+    scratchpad: ScratchpadSettings = field(default_factory=ScratchpadSettings)
+
     # Code Mode execution. Off unless explicitly enabled.
     code_mode: CodeModeSettings = field(default_factory=CodeModeSettings)
 
     # Shell execution backend (local / ssh / docker).
     terminal: TerminalSettings = field(default_factory=TerminalSettings)
+
+    # Managed git worktrees (created under <home>/worktrees by default).
+    worktree: WorktreeSettings = field(default_factory=WorktreeSettings)
 
     # Orchestration profiles: named agent_key -> "provider/model" batches.
     orchestration_profiles: OrchestrationProfiles = field(
@@ -1186,11 +1413,15 @@ class Settings:
         approval_review = _parse_approval_review_config(
             config_payload.get("approval_review")
         )
+        vision = _parse_vision_config(config_payload.get("vision"))
         goals = _parse_goals_config(config_payload.get("goals"))
         loops = _parse_loops_config(config_payload.get("loops"))
         code_mode = _parse_code_mode_config(config_payload.get("code_mode"))
         learning = _parse_learning_config(config_payload.get("learning"))
+        budget = _parse_budget_config(config_payload.get("budget"))
+        scratchpad = _parse_scratchpad_config(config_payload.get("scratchpad"))
         terminal = _parse_terminal_config(config_payload.get("terminal"))
+        worktree = _parse_worktree_config(config_payload.get("worktree"))
         compaction = _parse_compaction_config(config_payload.get("compaction"))
         # Support both the legacy flat layout (``transcription`` = STT,
         # top-level ``tts``) and the new nested layout where both live under
@@ -1236,11 +1467,15 @@ class Settings:
             tts=tts,
             web_search=web_search,
             approval_review=approval_review,
+            vision=vision,
             goals=goals,
             loops=loops,
             code_mode=code_mode,
             learning=learning,
+            budget=budget,
+            scratchpad=scratchpad,
             terminal=terminal,
+            worktree=worktree,
             auth_user=auth_user,
             auth_password=auth_password,
             fs_roots=fs_roots,

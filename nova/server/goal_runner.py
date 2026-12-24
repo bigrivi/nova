@@ -501,7 +501,10 @@ class GoalRunner:
                     session_id, reset_budget=False
                 ):
                     await self._notify_goal_changed(session_id)
-                    await self._start_with_retry(session_id)
+                    # This drive loop owns the session, so the resumed turn's
+                    # on_turn_end is ignored; continue here to judge it.
+                    if await self._start_with_retry(session_id):
+                        continue
                 return
             if goal.status != "active":
                 return

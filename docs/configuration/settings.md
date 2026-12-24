@@ -162,6 +162,7 @@ cd frontend && npm run dev -- --host
   "web_search": {},
   "learning": {},
   "approval_review": {},
+  "vision": {"enabled": false},
   "code_mode": {"enabled": false},
   "terminal": {},
   "server": {
@@ -179,6 +180,7 @@ cd frontend && npm run dev -- --host
 * `compaction`: object with tuning keys. See `docs/advanced/compaction.md` for the real keys and defaults.
 * `transcription`: object configuring voice-to-text. See [Voice to Text](#voice-to-text) below.
 * `approval_review`: object configuring the model second opinion on flagged actions (off by default). See [Tool permissions](../tools/shell.md#model-review).
+* `vision`: object configuring the `describe_image` side-call (off by default). See [Vision Side-Call](#vision) below.
 * `loops`: object configuring `/loop` (minimum interval, tick and lifetime caps, self-paced bounds). See [Loops](loop.md#configuration).
 * `code_mode`: object with `enabled` (default `false`). When `true` and the `nova[codemode]` runtime is installed, the `code_mode` tool is registered; otherwise it stays unregistered. With the switch on, MCP servers follow it by default: their tools enter the Code Mode guest catalog with no explicit permission rule (a deny still excludes them), unless the server sets `codemode: false`.
 * `web_search`: object configuring search backends and optional keys. See [Web Tools](../tools/web.md).
@@ -230,6 +232,28 @@ Older documentation and examples showed a top-level `model` and `model_provider`
 ```
 
 The current loader does not read either key. They have no effect. If you copied that shape, remove the two top-level fields and configure models inside `providers.<alias>.models` instead. Agent model selection is stored per-agent in the database (see `PATCH /api/agents/{key}`), not in the config file.
+
+## Vision Side-Call { #vision }
+
+A main model without vision cannot use `read_image`: the picture reaches it as base64 text it cannot interpret. `describe_image` covers that gap by sending the image to a separately configured vision model and returning its description as plain text. It is opt-in, because every call costs one extra model round-trip; a vision-capable main model should prefer `read_image`.
+
+```json
+{
+  "vision": {
+    "enabled": true,
+    "provider": "openai",
+    "model": "gpt-4o-mini"
+  }
+}
+```
+
+| Key | Default | Notes |
+| --- | --- | --- |
+| `enabled` | `false` | Master switch. While off, `describe_image` fails immediately without calling any model and tells the agent how to enable it. |
+| `provider` | `""` | Provider alias for the vision model. Empty uses `build_llm`'s default provider selection. |
+| `model` | `""` | Vision model id. Empty uses the provider's first configured model. |
+
+The tool takes `file_path` and an optional `question`. Images over 32 MB are refused. When Pillow is available, an image whose longest edge exceeds 1200px is downscaled first (alpha images stay PNG, the rest become JPEG) and the result reports the original and new dimensions; without Pillow the original bytes are sent and the result says so. A model error, timeout (120s), or empty reply comes back as a tool failure carrying the reason, so the session continues instead of losing the turn.
 
 ## Workspace Resolution
 

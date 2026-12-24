@@ -22,6 +22,7 @@ describe("rename command", () => {
         expect(parseCommand("/rename My session")).toEqual({
             id: "rename",
             args: "My session",
+            rawArgs: "My session",
         });
     });
 

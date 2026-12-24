@@ -112,7 +112,15 @@ class ChatService:
         self._on_goal_changed = on_goal_changed
         from nova.server.goal_runner import GoalRunner
 
-        self._goal_runner = GoalRunner(self)
+        goals = getattr(self._settings, "goals", None)
+        self._goal_runner = GoalRunner(
+            self,
+            blocker_delays=getattr(
+                goals, "blocker_recheck_seconds", (120.0, 300.0, 600.0)
+            ),
+            wait_poll_seconds=getattr(goals, "wait_poll_seconds", 5.0),
+            wait_max_seconds=getattr(goals, "wait_max_seconds", 1800.0),
+        )
         # The approval wait asks this per heartbeat whether a headless turn
         # is watched. Bound as a getter over the current registry (not the
         # instance) so tests that swap the registry keep working; the
@@ -472,6 +480,21 @@ class ChatService:
         origin: str = "user",
     ) -> AsyncGenerator[bytes, None]:
         """Drive one turn; split out so the UNATTENDED scope above stays flat."""
+        # Budget pre-check before anything is armed or built: a refusal here
+        # is terminal, so no frame is buffered and no agent is constructed.
+        budget = getattr(self._settings, "budget", None)
+        if budget is not None and (budget.daily_token_limit or budget.daily_cost_usd):
+            from nova.server.budget_guard import check_daily_budget
+
+            if origin == "user":
+                entry = "chat"
+            elif request.metadata.get("scheduled_run"):
+                entry = "cron"
+            else:
+                entry = "headless"
+            await check_daily_budget(
+                self._settings, await self._get_data_source(), entry=entry
+            )
         adapter = AISDKStreamAdapter(
             wake_variant=_injected_message_variant(request),
             wake_text=request.message,
@@ -579,6 +602,7 @@ class ChatService:
             reasoning_effort=request.reasoning_effort,
             permission_mode=request.permission_mode,
             max_turns=request.max_turns,
+            temperature=getattr(request, "temperature", None),
             is_sub_agent=is_sub_agent,
             depth=spawn_depth,
             poll_inbox=self._steer_inbox.drain,

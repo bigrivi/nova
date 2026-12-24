@@ -18,7 +18,8 @@ the built-in list flags. A block stays above both: a rule that exists because
 nothing may undo it must not be reachably waived.
 
 Two steps sit between them rather than in a list, because neither is a pattern:
-the workspace exemption runs after ``allow`` and before ``ask``, and a command
+the workspace exemption runs after ``allow`` and before ``ask`` -- except a
+credential match, which skips it and falls to ``ask`` -- and a command
 matching nothing at all is allowed. So the full order is block, allow, workspace,
 ask, allow -- see :meth:`RuleSet.classify`.
 
@@ -376,7 +377,14 @@ class RuleSet:
                 # Carries the rule the way an ask does: a caller reporting what
                 # happened should not have to guess which list answered.
                 return Decision("allow", rule.description, rule.description)
-        if is_bounded(segment, workspace):
+        # A credential match is exempt from the exemption: `cp .env /tmp/ws/x`
+        # stays inside the workspace and is still copying a secret out.
+        credential = any(
+            rule.matches(text)
+            for rule in self.ask
+            if rule.description in CREDENTIAL_RULES
+        )
+        if is_bounded(segment, workspace) and not credential:
             # Scoped to the mutator, not to a rule: an allowed decision carries
             # no rule, because there is no pattern to grant -- the bound came
             # from where the paths pointed.
@@ -386,6 +394,7 @@ class RuleSet:
                 if (
                     mode == "acceptEdits"
                     and rule.description not in CREDENTIAL_RULES
+                    and not credential
                     and is_bounded(segment, workspace, MODE_MUTATORS)
                 ):
                     # Same width as the exemption above, reached from an ask

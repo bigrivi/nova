@@ -57,6 +57,11 @@ class AgentDependencies:
     is_sub_agent: bool
     allowed_tools: frozenset[str] | None
     poll_inbox: PollInbox | None = None
+    #: Cheap compaction route: provider serving summary calls, or None to
+    #: summarise with ``llm``; ``compaction_model`` is the model it is asked
+    #: for (empty keeps the main model name).
+    compaction_llm: LLMProvider | None = None
+    compaction_model: str = ""
 
 
 @dataclass(frozen=True)

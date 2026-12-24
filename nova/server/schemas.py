@@ -59,6 +59,11 @@ class ChatRequest(BaseModel):
     # a value overrides AgentConfig.max_iterations for this turn only.
     # `nova run --max-turns` sets this so CI can bound one request's turns.
     max_turns: int | None = None
+    # Per-turn sampling temperature for the main model only. None keeps the
+    # provider's configured behaviour byte-for-byte; a value (e.g. 0 from an
+    # unattended eval harness) pins this turn's main calls without touching
+    # compaction/learning summary routes.
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     # SSE resume cursor: replay buffered frames after this sequence number, then
     # live-tail while the stream is in flight. None = start a new turn.
     # Unknown cursors replay the full in-flight buffer with resync
@@ -77,6 +82,7 @@ class RegenerateRequest(BaseModel):
     model: str | None = None
     reasoning_effort: str | None = None
     permission_mode: str | None = None
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
 
 
 class ChatResponse(BaseModel):

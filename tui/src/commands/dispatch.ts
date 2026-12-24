@@ -4,10 +4,18 @@ import { resolveCommandId } from "../commands.ts";
 import type { ComposerCommandHandler } from "../components/Composer.tsx";
 import { loadModels } from "../lib/catalog.ts";
 import { compactOpenSession } from "../lib/compact-session.ts";
+import { contextOpenSession } from "../lib/context-session.ts";
 import { goalOpenSession } from "../lib/goal.ts";
 import { loopOpenSession } from "../lib/loop.ts";
+import { worktreeOpenSession } from "../lib/worktree.ts";
 import { errorText } from "../lib/errors.ts";
 import { forkOpenSession } from "../lib/fork-session.ts";
+import { initMemoryOpenSession } from "../lib/init-memory.ts";
+import {
+    expandCustomCommand,
+    findCustomCommand,
+} from "../lib/custom-commands.ts";
+import { findMenuSkill } from "../lib/skill-commands.ts";
 import { renameOpenSession } from "../lib/rename-session.ts";
 import { closeTab, openDraftTab, reopenLastClosed } from "../lib/tab-actions.ts";
 import { useChatStore } from "../stores/chat-store.ts";
@@ -16,7 +24,10 @@ import { useScreenStore, type Screen } from "../stores/screen-store.ts";
 import { useSidebarStore } from "../stores/sidebar-store.ts";
 import { useTabStore } from "../stores/tab-store.ts";
 import { useToastStore } from "../stores/toast-store.ts";
-import { regenerateLastAnswer } from "../stream/chat-stream.ts";
+import {
+    regenerateLastAnswer,
+    runChatStream,
+} from "../stream/chat-stream.ts";
 
 /** Arguments that followed the command id on the composer line */
 export type Args = Parameters<ComposerCommandHandler>[1];
@@ -156,6 +167,7 @@ const COMMAND_TABLE = new Map<string, CommandHandler>([
     ["commit", openScreen({ kind: "commit" })],
     ["mcp", openScreen({ kind: "mcp" })],
     ["memory", openScreen({ kind: "memory" })],
+    ["init", runWithToast("Init", initMemoryOpenSession)],
     ["fork", runWithToast("Fork", forkOpenSession)],
     [
         "regenerate",
@@ -164,6 +176,7 @@ const COMMAND_TABLE = new Map<string, CommandHandler>([
         },
     ],
     ["compact", runWithToast("Compact", compactOpenSession)],
+    ["context", runWithToast("Context", contextOpenSession)],
     [
         "goal",
         (_ctx, args) =>
@@ -173,6 +186,14 @@ const COMMAND_TABLE = new Map<string, CommandHandler>([
         "loop",
         (_ctx, args) =>
             runWithToast("Loop", () => loopOpenSession(args))(_ctx, args),
+    ],
+    [
+        "worktree",
+        (_ctx, args) =>
+            runWithToast("Worktree", async () => worktreeOpenSession(args))(
+                _ctx,
+                args,
+            ),
     ],
     [
         "rename",
@@ -190,13 +211,44 @@ export function dispatchCommand(
     rawId: string,
     args: Args,
     ctx: CommandContext,
+    rawArgs?: string,
 ): void {
     const id = resolveCommandId(rawId) ?? rawId;
     const run = COMMAND_TABLE.get(id);
     if (!run) {
-        useToastStore
-            .getState()
-            .show(`Unknown command /${rawId} — nothing sent`, 3000);
+        const custom = findCustomCommand(id);
+        if (custom) {
+            const message = expandCustomCommand(
+                custom.body,
+                rawArgs ?? args ?? "",
+            );
+            // Plain runChatStream, not submitGoalTurn: a custom command is an
+            // ordinary turn, not a goal-tagged one.
+            void runChatStream({ message }).catch((err: unknown) => {
+                useToastStore
+                    .getState()
+                    .show(`Custom command failed: ${errorText(err)}`, 4000);
+            });
+            return;
+        }
+        const skill = findMenuSkill(id);
+        if (!skill) {
+            useToastStore
+                .getState()
+                .show(`Unknown command /${rawId} — nothing sent`, 3000);
+            return;
+        }
+        const raw = rawArgs ?? args ?? "";
+        const expanded = expandCustomCommand(skill.body, raw);
+        const message =
+            expanded === skill.body && raw.trim()
+                ? `${expanded}\n\nArguments: ${raw.trim()}`
+                : expanded;
+        void runChatStream({ message }).catch((err: unknown) => {
+            useToastStore
+                .getState()
+                .show(`Skill command failed: ${errorText(err)}`, 4000);
+        });
         return;
     }
     run(ctx, args);

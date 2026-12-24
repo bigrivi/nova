@@ -12,8 +12,8 @@ session (at most one per session).
 ## Usage {#usage}
 
 ```
-/loop [interval] <prompt> [--times N] [--later] [--forever] [--until <condition>]
-/loop [status]
+/loop [interval] [<prompt>] [--times N] [--later] [--forever] [--until <condition>] [--until-cmd <command>]
+/loop status
 /loop pause | resume | stop
 ```
 
@@ -24,6 +24,9 @@ Examples:
 /loop 5m watch the queue --until queue depth reaches zero
 /loop 30m check the inbox and flag anything urgent --forever
 /loop poll CI
+/loop 2m check the local health endpoint --until-cmd "curl -sf http://127.0.0.1:8080/health"
+/loop
+/loop 15m
 ```
 
 - The interval accepts `30s`, `5m`, `2h`, `1d`, `1h30m`, `90sec`,
@@ -32,12 +35,16 @@ Examples:
   `loops.min_interval_seconds` (default 30 seconds).
 - The first tick runs immediately by default; `--later` waits one interval
   before the first tick (the self-paced floor when there is no interval).
-- Flags may come before or after the prompt, except `--until <condition>`,
-  which consumes the rest of the line — put it last, or quote the whole
-  value.
+- Flags may come before or after the prompt. `--until <condition>` and
+  `--until-cmd <command>` each take their value up to the next flag or the
+  end of the line, in either order, and the value must not be empty. Quote
+  a value that itself contains flag-like text.
 - With no interval the loop is self-paced (see below): `/loop poll CI`.
+- With no prompt at all — bare `/loop`, an interval only (`/loop 15m`), or
+  flags only — the loop runs the default task (see
+  [Default task](#default-task)) instead of showing status.
 
-`/loop` with no arguments (or `/loop status`) shows the loop's detail.
+`/loop status` shows the loop's detail (bare `/loop` no longer does).
 `pause` stops future wake-ups without interrupting a turn already running;
 `resume` re-arms it immediately. `stop` deletes the loop at once and
 interrupts a loop wake-up turn currently running in the session. Starting a
@@ -53,6 +60,19 @@ new `/loop` replaces the session's previous loop.
   judge output (or three failures in a row) pauses it with a note to check
   the judge configuration. A single judge failure fails open — the loop
   continues.
+- **`--until-cmd <shell command>`.** A deterministic stop check (also
+  settable as `until_command` via the API). After each tick's wake-up turn,
+  the command runs in the session workspace (the session's `workspace_dir`,
+  else the current directory) under a shell, with a 300-second timeout; a
+  timeout counts as unsatisfied. Exit code 0 means satisfied. Combined
+  with `--until` the two are ANDed: the command runs first — exit 0 with no
+  `--until` completes the loop immediately; exit 0 with `--until` then
+  asks the judge about the condition; a non-zero exit (or timeout) skips
+  the judge entirely and schedules the next tick. Use it to replace a
+  flaky LLM verdict with a certain check, e.g.
+  `--until-cmd "curl -sf http://127.0.0.1:8080/health"` or
+  `--until-cmd "test -f done.txt"`. The wake-up prompt carries the command
+  as `End condition command: <cmd>`.
 - **`max_ticks` (default 100).** Reaching it ends the loop as exhausted.
   `--forever` removes this cap (and the 30-day expiry below); `--times N`
   can still cap a `--forever` loop.
@@ -66,9 +86,9 @@ new `/loop` replaces the session's previous loop.
   back up. A message you send yourself does not pause the loop — it just
   runs first and the loop continues afterwards.
 
-Without `LOOP_COMPLETE`, `--until`, `--times`, or a cap, a loop cannot know
-it is done — `LOOP_COMPLETE` and `--until` are the two ways to say "the
-task is finished, stop on its own".
+Without `LOOP_COMPLETE`, `--until`, `--until-cmd`, `--times`, or a cap, a
+loop cannot know it is done — `LOOP_COMPLETE`, `--until`, and
+`--until-cmd` are the ways to say "the task is finished, stop on its own".
 
 ## Self-paced {#self-paced}
 
@@ -78,6 +98,32 @@ own model when empty) choosing the next delay between 60s and 900s. If the
 reply is the same as the previous one (by digest), the delay backs off
 exponentially — doubling each time, capped at
 `self_paced_ceiling_seconds`. A changed reply resets the backoff.
+
+## Default task {#default-task}
+
+A `/loop` with no prompt — bare `/loop`, an interval only (`/loop 15m`), or
+flags only — starts a loop on the default task (self-paced, or at the given
+interval) instead of showing status; use `/loop status` for the detail. A
+typed prompt (`/loop 5m poll CI`) always runs as typed and never reads
+`loop.md`.
+
+On every wake-up the default task text is read fresh (never cached): first
+`<session workspace>/.nova/loop.md`, else `<NOVA_HOME>/loop.md` (default
+`~/.nova/loop.md`), else the built-in maintenance task. Blank or empty
+files and read failures are ignored; the content is truncated to its first
+25000 bytes. Because the file is re-read on each iteration, edits take
+effect from the next round.
+
+The built-in task first continues any unfinished work in the current
+session; otherwise it checks the current branch for review comments,
+failing checks, or conflicts (handling what it can); if all is well, it
+makes one bounded quality pass over work already in scope. It does not
+start unrelated work or expand its permissions for destructive or external
+operations.
+
+In the loop's JSON the `prompt` is the empty string for a default-task
+loop; `/loop status` and the TUI show `prompt: (default task)`, and the
+Web shows `(default task)`.
 
 ## When it fires {#timing}
 
@@ -144,7 +190,7 @@ no separate loops judge setting.
 |---|---------|---------|---------------|
 | Trigger | Timer (fixed interval, or a judge-chosen delay when self-paced) | Judge verdict after each turn | Cron expression, interval, or once |
 | Scope | One loop per session | One goal per session | Global jobs |
-| How it ends | `LOOP_COMPLETE`, `--until` judge, `--times`, tick/lifetime caps, or manual stop | Judge confirms the objective with evidence | Runs until paused or deleted |
+| How it ends | `LOOP_COMPLETE`, `--until` judge, `--until-cmd` deterministic check, `--times`, tick/lifetime caps, or manual stop | Judge confirms the objective with evidence | Runs until paused or deleted |
 | Best for | Polling CI, watching a queue, periodic inbox checks | Multi-round work with a checkable finish line | Recurring unattended jobs across sessions |
 
 See [Goal Mode](goal.md) for the judge-driven case and the

@@ -1,6 +1,6 @@
 # Tool Overview
 
-Nova ships with 28 built-in tools. The LLM decides which tools to call based on
+Nova ships with 30 built-in tools. The LLM decides which tools to call based on
 your request. You don't need to invoke them manually -- just describe what you
 want, and Nova handles the rest.
 
@@ -74,3 +74,29 @@ tools nor `delegate_to_agent`.
 | `background_task_status` | Check a task's current state |
 | `background_task_logs` | Read a task's output |
 | `background_task_cancel` | Stop a task |
+
+## Worktrees {#worktrees}
+
+Nova manages git worktrees under `~/.nova/worktrees/<repo-slug>-<hash>/<name>`
+(branch `worktree-<name>`; a `/` in the name is a namespace and flattens to
+`+`). The base ref defaults to `fresh` — a best-effort `git fetch origin`,
+then the branch `origin/HEAD` points at, falling back to local `HEAD` — and
+`worktree.base_ref: "head"` in `config.json` switches to the local `HEAD`.
+An optional `worktree.base_dir` in the config moves the managed root.
+
+- `enter_worktree(name?)` moves the current session's workspace into a
+  managed worktree so later tools run there; `exit_worktree(action="keep")`
+  moves back and keeps the worktree, while `action="remove"` deletes it.
+  Removal is fail-closed: it refuses dirty worktrees, new commits beyond
+  the entry baseline, or an unverifiable state unless `discard_changes=true`.
+  The baseline is kept in memory, so after a server restart `exit_worktree`
+  refuses and the workspace must be restored manually. Both tools are
+  primary-agent only (no read-only posture, no sub-agents).
+- `nova -w [name]` prepares a worktree from the launch directory and
+  starts the TUI rooted in it; it is rejected for `serve`/`run` modes.
+- TUI `/worktree [list] | create <name> | remove <name>` lists worktrees
+  and removes clean ones; `create` only prints the `nova -w <name>` command
+  because the TUI workspace is process-level and cannot switch in-page.
+- A repo-root `.worktreeinclude` file lists one fnmatch pattern per line;
+  matching files that git ignores (e.g. `.env`) are copied into new
+  worktrees at the same relative path. Tracked files are never copied.

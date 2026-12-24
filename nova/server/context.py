@@ -178,6 +178,11 @@ def _wire_task_autowake(context: AppContext) -> None:
             target = record.metadata.get("target", "?")
             return f"[subagent:{target} status={'done' if done else 'error'}]\n{body}"
         exit_note = f" exit={record.exit_code}" if record.exit_code is not None else ""
+        if record.metadata.get("monitor"):
+            return (
+                f"[monitor task_id={record.task_id} label={record.label} "
+                f"status={record.status}{exit_note}]\n{body}"
+            )
         return f"[background {record.label} status={record.status}{exit_note}]\n{body}"
 
     def _on_complete(record: TaskRecord) -> None:

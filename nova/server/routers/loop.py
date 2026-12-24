@@ -49,8 +49,9 @@ def _validate_set(body: dict[str, Any], minimum_interval: int) -> dict[str, Any]
         The normalized fields ``LoopHandler.set_loop`` consumes.
     """
     prompt = body.get("prompt")
-    if not isinstance(prompt, str) or not prompt.strip():
-        raise HTTPException(status_code=400, detail="prompt must not be empty")
+    if prompt is not None and not isinstance(prompt, str):
+        raise HTTPException(status_code=400, detail="prompt must be a string")
+    prompt = (prompt or "").strip()
     if len(prompt) > _MAX_PROMPT_CHARS:
         raise HTTPException(
             status_code=400,
@@ -78,6 +79,13 @@ def _validate_set(body: dict[str, Any], minimum_interval: int) -> dict[str, Any]
         raise HTTPException(
             status_code=400, detail="times_limit must be null or a positive integer"
         )
+    until_command = body.get("until_command", "")
+    if not isinstance(until_command, str) or len(until_command.strip()) > 2000:
+        raise HTTPException(
+            status_code=400,
+            detail="until_command must be a string of at most 2000 characters",
+        )
+    until_command = until_command.strip()
     until = body.get("until_condition", "")
     if not isinstance(until, str) or len(until) > _MAX_UNTIL_CHARS:
         raise HTTPException(
@@ -94,10 +102,11 @@ def _validate_set(body: dict[str, Any], minimum_interval: int) -> dict[str, Any]
     if not isinstance(later, bool):
         raise HTTPException(status_code=400, detail="later must be a boolean")
     return {
-        "prompt": prompt.strip(),
+        "prompt": prompt,
         "interval_seconds": interval,
         "times_limit": times_limit,
         "until_condition": until,
+        "until_command": until_command,
         "forever": forever,
         "later": later,
     }

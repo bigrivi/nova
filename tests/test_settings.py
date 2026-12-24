@@ -900,6 +900,9 @@ def test_goals_defaults_to_unlimited_and_session_route(monkeypatch, tmp_path):
     assert settings.goals.judge_provider == ""
     assert settings.goals.judge_model == ""
     assert settings.goals.max_token_budget == 0
+    assert settings.goals.blocker_recheck_seconds == (120.0, 300.0, 600.0)
+    assert settings.goals.wait_poll_seconds == 5.0
+    assert settings.goals.wait_max_seconds == 1800.0
 
 
 def test_goals_parses_judge_override_and_ceiling(monkeypatch, tmp_path):
@@ -932,6 +935,73 @@ def test_goals_rejects_malformed_blocks(payload):
 
     with pytest.raises(ValueError, match="goals"):
         _parse_goals_config(payload)
+
+
+def test_goals_parses_timing_fields():
+    from nova.settings import _parse_goals_config
+
+    parsed = _parse_goals_config(
+        {
+            "blocker_recheck_seconds": [1, 2.5],
+            "wait_poll_seconds": 2,
+            "wait_max_seconds": 60.5,
+        }
+    )
+
+    assert parsed.blocker_recheck_seconds == (1.0, 2.5)
+    assert all(isinstance(delay, float) for delay in parsed.blocker_recheck_seconds)
+    assert parsed.wait_poll_seconds == 2.0
+    assert parsed.wait_max_seconds == 60.5
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"blocker_recheck_seconds": "120"},
+        {"blocker_recheck_seconds": []},
+        {"blocker_recheck_seconds": [1] * 11},
+        {"blocker_recheck_seconds": [True]},
+        {"blocker_recheck_seconds": [0]},
+        {"blocker_recheck_seconds": [-1.0]},
+        {"blocker_recheck_seconds": ["120"]},
+        {"wait_poll_seconds": True},
+        {"wait_poll_seconds": 0},
+        {"wait_poll_seconds": -1},
+        {"wait_poll_seconds": "5"},
+        {"wait_max_seconds": False},
+        {"wait_max_seconds": 0.0},
+        {"wait_max_seconds": -5},
+        {"wait_max_seconds": [60]},
+    ],
+)
+def test_goals_rejects_bad_timing_fields(payload):
+    from nova.settings import _parse_goals_config
+
+    with pytest.raises(ValueError, match="goals"):
+        _parse_goals_config(payload)
+
+
+def test_chat_service_passes_goals_timing_to_goal_runner(monkeypatch, tmp_path):
+    from nova.server.chat_service import ChatService
+
+    home = tmp_path / "nova-goals-timing"
+    _write_config(
+        home,
+        {
+            "providers": {},
+            "goals": {
+                "blocker_recheck_seconds": [7, 8],
+                "wait_poll_seconds": 3,
+                "wait_max_seconds": 44,
+            },
+        },
+    )
+    monkeypatch.setenv("NOVA_HOME", str(home))
+    service = ChatService(settings=Settings.load_config())
+
+    assert service._goal_runner._blocker_delays == (7.0, 8.0)
+    assert service._goal_runner._wait_poll_seconds == 3.0
+    assert service._goal_runner._wait_max_seconds == 44.0
 
 
 @pytest.mark.parametrize("budget", [-1, True, False, "500", 1.5])
@@ -995,3 +1065,44 @@ def test_loops_rejects_malformed_blocks(payload):
 
     with pytest.raises(ValueError, match="loops"):
         _parse_loops_config(payload)
+
+
+def test_scratchpad_defaults_enabled(monkeypatch, tmp_path):
+    from nova.settings import ScratchpadSettings, _parse_scratchpad_config
+
+    assert _parse_scratchpad_config(None) == ScratchpadSettings()
+    assert _parse_scratchpad_config({}) == ScratchpadSettings()
+    monkeypatch.setenv("NOVA_HOME", str(tmp_path / "nova-scratch-default"))
+    assert Settings.load_config().scratchpad == ScratchpadSettings()
+
+
+def test_scratchpad_from_config(monkeypatch, tmp_path):
+    home = tmp_path / "nova-scratch-config"
+    _write_config(
+        home,
+        {
+            "providers": {},
+            "scratchpad": {"enabled": False, "warn_bytes": 42},
+        },
+    )
+    monkeypatch.setenv("NOVA_HOME", str(home))
+    settings = Settings.load_config()
+
+    assert settings.scratchpad.enabled is False
+    assert settings.scratchpad.warn_bytes == 42
+
+
+@pytest.mark.parametrize("enabled", [0, 1, "false", None])
+def test_scratchpad_rejects_non_boolean_enabled(enabled):
+    from nova.settings import _parse_scratchpad_config
+
+    with pytest.raises(ValueError, match=r"scratchpad\.enabled"):
+        _parse_scratchpad_config({"enabled": enabled})
+
+
+@pytest.mark.parametrize("warn_bytes", [-1, True, "1024", 1.5])
+def test_scratchpad_rejects_bad_warn_bytes(warn_bytes):
+    from nova.settings import _parse_scratchpad_config
+
+    with pytest.raises(ValueError, match=r"scratchpad\.warn_bytes"):
+        _parse_scratchpad_config({"warn_bytes": warn_bytes})

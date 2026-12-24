@@ -465,5 +465,7 @@
     "schedules.loopsClear": "清除",
     "schedules.loopsSelfPaced": "自定步调",
     "schedules.loopsEvery": "每 {{interval}}",
-    "schedules.loopsUntil": "直到：{{condition}}"
+    "schedules.loopsUntil": "直到：{{condition}}",
+    "schedules.loopsUntilCommand": "停止命令：{{command}}",
+    "schedules.loopsDefaultPrompt": "（默认任务）"
 }

@@ -328,15 +328,35 @@ export async function listMessages(
     return payload.items;
 }
 
+export type NovaContextBreakdown = {
+    messages_tokens: number;
+    prompt_overhead_tokens: number;
+    by_role?: Record<string, { count: number; tokens: number }>;
+    image_messages?: number;
+};
+
+/** Session context usage; `used`/`limit`/`percent` are against the compaction threshold. Newer fields are optional so older backends degrade gracefully. */
+export type NovaSessionContext = {
+    used: number;
+    limit: number;
+    percent: number;
+    message_count: number;
+    prompt_tokens?: number | null;
+    cached_tokens?: number | null;
+    hit_rate?: number | null;
+    provider?: string | null;
+    model?: string | null;
+    window_limit?: number | null;
+    distance_to_compaction_tokens?: number | null;
+    breakdown?: NovaContextBreakdown | null;
+};
+
 export async function getSessionContext(
     sessionId: string,
-): Promise<{ used: number; limit: number; percent: number; message_count: number }> {
-    return request<{
-        used: number;
-        limit: number;
-        percent: number;
-        message_count: number;
-    }>(`/api/sessions/${encodeURIComponent(sessionId)}/context`);
+): Promise<NovaSessionContext> {
+    return request<NovaSessionContext>(
+        `/api/sessions/${encodeURIComponent(sessionId)}/context`,
+    );
 }
 
 /** Server-side state of a session's current turn, for deciding whether to reattach. */

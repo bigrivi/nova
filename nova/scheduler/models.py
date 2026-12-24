@@ -47,6 +47,7 @@ class ScheduledJob:
     judge_failures: int = 0
     expires_at: int | None = None
     loop_forever: int = 0
+    until_command: str = ""
 
     def __post_init__(self) -> None:
         if self.kind not in _VALID_KINDS:
@@ -84,6 +85,7 @@ class ScheduledJob:
             judge_failures=int(row.get("judge_failures") or 0),
             expires_at=row.get("expires_at"),
             loop_forever=int(row.get("loop_forever") or 0),
+            until_command=str(row.get("until_command") or ""),
         )
 
     def settle_past_once(self) -> bool:
@@ -134,4 +136,5 @@ class ScheduledJob:
             "judge_failures": self.judge_failures,
             "expires_at": self.expires_at,
             "loop_forever": self.loop_forever,
+            "until_command": self.until_command,
         }

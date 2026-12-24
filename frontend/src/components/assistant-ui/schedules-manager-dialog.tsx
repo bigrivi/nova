@@ -454,7 +454,9 @@ function LoopRow({
                         </span>
                     </div>
                     <p className="mt-1 line-clamp-2 text-[13px] break-words text-muted-foreground">
-                        {loop.prompt}
+                        {loop.prompt.trim()
+                            ? loop.prompt
+                            : t("schedules.loopsDefaultPrompt")}
                     </p>
                     <p className="mt-0.5 truncate text-xs text-muted-foreground/70">
                         {t("schedules.nextRun", {
@@ -465,6 +467,13 @@ function LoopRow({
                         <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground/70">
                             {t("schedules.loopsUntil", {
                                 condition: loop.until_condition,
+                            })}
+                        </p>
+                    ) : null}
+                    {loop.until_command ? (
+                        <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground/70">
+                            {t("schedules.loopsUntilCommand", {
+                                command: loop.until_command,
                             })}
                         </p>
                     ) : null}

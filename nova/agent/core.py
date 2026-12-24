@@ -90,6 +90,8 @@ class Agent(CoreAgent):
         compactor = NovaCompactor(
             dependencies.compaction,
             dependencies.data_source,
+            llm=dependencies.compaction_llm,
+            model=dependencies.compaction_model,
         )
         session_service = AgentSession(
             AgentSessionContext(
@@ -145,7 +147,7 @@ class Agent(CoreAgent):
     # CoreAgent.create docstring calls a host subclass with its own create
     # unaffected, so the signature mismatch is sanctioned, not an oversight.
     @classmethod
-    def create(  # type: ignore[override]
+    def create(
         cls,
         config: AgentConfig | None = None,
         llm_provider: LLMProvider | None = None,

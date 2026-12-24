@@ -101,8 +101,8 @@ export function App({ onExit }: { onExit: ExitHandler }) {
 
     useGlobalKeys({ onExit });
 
-    const handleCommand: ComposerCommandHandler = (id, args) =>
-        dispatchCommand(id, args, { onExit });
+    const handleCommand: ComposerCommandHandler = (id, args, rawArgs) =>
+        dispatchCommand(id, args, { onExit }, rawArgs);
 
     return (
         <box

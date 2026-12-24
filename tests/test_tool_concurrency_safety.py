@@ -9,7 +9,7 @@ from novakit.tools.registry import Tool, ToolRegistry
 
 from nova.agent.toolset import _SERIAL_TOOL_NAMES, apply_concurrency_policy
 from nova.plugins.context import ToolSpec
-from nova.tools import ask_user, code_run, delegate_to_agent, edit, shell, write
+from nova.tools import ask_user, code_run, delegate_to_agent, edit, read, shell, write
 from nova.tools.file_locks import path_lock
 
 
@@ -30,6 +30,7 @@ def test_path_lock_is_shared_per_resolved_path(tmp_path) -> None:
 async def test_write_waits_for_same_path_lock(tmp_path) -> None:
     target = tmp_path / "file.txt"
     target.write_text("before\n", encoding="utf-8")
+    await read(filePath=str(target))
     lock = path_lock(target)
     await lock.acquire()
     task = asyncio.create_task(write(content="after\n", filePath=str(target)))

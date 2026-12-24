@@ -1,7 +1,7 @@
 import pytest
 
 from nova.learning.skill_extractor import EditSignal, TurnContext
-from nova.learning.user_model import UserModel, UserProfile
+from nova.learning.user_model import Preference, UserModel, UserProfile
 
 
 class _MockLLM:
@@ -76,7 +76,10 @@ async def test_update_persists_llm_preferences(tmp_path):
     await um.connect()
     await um.update("u1", _turn())
     profile = await um.load("u1")
-    assert profile.preferences == ["uses tabs", "dislikes added comments"]
+    assert [p.text for p in profile.preferences] == [
+        "uses tabs",
+        "dislikes added comments",
+    ]
     await um.close()
 
 
@@ -86,11 +89,13 @@ async def test_update_dedupes_against_stored(tmp_path):
     um = UserModel(str(tmp_path / "test.db"), llm=llm)  # type: ignore[arg-type]
     await um.connect()
     first = await um.load("u1")
-    first.preferences = ["uses tabs"]
+    first.preferences = [Preference(text="uses tabs")]
     await um._save("u1", first)
     await um.update("u1", _turn())
     profile = await um.load("u1")
-    assert profile.preferences == ["uses tabs", "new pref"]
+    assert [p.text for p in profile.preferences] == ["uses tabs", "new pref"]
+    # The repeat observation raised evidence rather than duplicating.
+    assert profile.preferences[0].evidence == 2
     await um.close()
 
 
@@ -118,7 +123,7 @@ async def test_update_empty_preferences_is_noop(tmp_path):
 @pytest.mark.asyncio
 async def test_render_bounded(tmp_path):
     um = UserModel(str(tmp_path / "test.db"))
-    profile = UserProfile(user_id="u1", preferences=["a" * 600])
+    profile = UserProfile(user_id="u1", preferences=[Preference(text="a" * 600)])
     text = um.render(profile)
     assert len(text) <= 500
 
@@ -127,7 +132,10 @@ def test_render_includes_preferences():
     from nova.learning.user_model import UserModel, UserProfile
 
     um = UserModel(":memory:")
-    profile = UserProfile(user_id="u1", preferences=["Python", "pandas"])
+    profile = UserProfile(
+        user_id="u1",
+        preferences=[Preference(text="Python"), Preference(text="pandas")],
+    )
     text = um.render(profile)
     assert "Python" in text
     assert "pandas" in text

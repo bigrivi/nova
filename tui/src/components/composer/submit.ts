@@ -127,7 +127,7 @@ export async function submitComposer(
         const resolved = parsed ? resolveCommandId(parsed.id) : null;
         if (parsed && resolved) {
             clearComposer();
-            onCommand(resolved, parsed.args);
+            onCommand(resolved, parsed.args, parsed.rawArgs ?? parsed.args);
             return;
         }
     }
@@ -159,7 +159,7 @@ export async function submitComposer(
             const parsed = parseCommand(item.usage);
             if (parsed) {
                 clearComposer();
-                onCommand(parsed.id, parsed.args);
+                onCommand(parsed.id, parsed.args, parsed.rawArgs ?? parsed.args);
             }
         }
         return;

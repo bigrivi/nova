@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import shutil
 import time
 
 from novakit.session.models import decode_display_text
@@ -35,6 +36,32 @@ async def _turn_is_running(registry: RequestRegistry, session_id: str) -> bool:
     a live writer, which is what ``active``/``detached`` mean.
     """
     return await registry.slot_state(session_id) in (ACTIVE, DETACHED)
+
+
+def _copy_scratchpad(source_id: str, target_id: str) -> None:
+    """Copy a forked source's scratchpad to the fork, best-effort.
+
+    The fork's database result is authoritative: a failed copy logs a
+    warning and never rolls the fork back. A mid-fork snapshot of files
+    still being written is not attempted (the busy guard covers live turns).
+    """
+    if not target_id:
+        return
+    from nova.scratchpad import scratchpad_dir
+
+    source = scratchpad_dir(source_id)
+    target = scratchpad_dir(target_id)
+    if source is None or target is None or not source.is_dir():
+        return
+    try:
+        shutil.copytree(source, target, dirs_exist_ok=True)
+    except (OSError, shutil.Error):
+        log.warning(
+            "scratchpad copy failed for fork %s -> %s",
+            source_id,
+            target_id,
+            exc_info=True,
+        )
 
 
 def normalize_workspace_dir(workspace_dir: str | None) -> str | None:
@@ -229,6 +256,14 @@ class SessionService:
                 await data_source.delete_goal(session_id)
             except Exception:
                 log.exception("delete_session goal cleanup failed for %s", session_id)
+            try:
+                from nova.scratchpad import delete_scratchpad
+
+                delete_scratchpad(session_id)
+            except Exception:
+                log.exception(
+                    "delete_session scratchpad cleanup failed for %s", session_id
+                )
             from nova.tools.checkpoints import remove_session
 
             remove_session(session_id)
@@ -542,9 +577,11 @@ class SessionService:
             raise SessionBusy(session_id, "fork")
 
         data_source = await self._get_data_source()
-        return await fork_session(
+        result = await fork_session(
             data_source, session_id, message_id=message_id, title=title
         )
+        _copy_scratchpad(session_id, str(result.get("session_id") or ""))
+        return result
 
     async def list_messages(self, session_id: str) -> MessageListResponse:
         data_source = await self._get_data_source()
@@ -622,9 +659,34 @@ class SessionService:
     async def get_context(
         self, session_id: str, provider: str | None = None, model: str | None = None
     ) -> dict:
+        """Return context usage for a session, with a per-message breakdown.
+
+        ``used``/``limit``/``percent`` keep the compaction-threshold semantics
+        the streaming meter relies on. The breakdown is an estimate, not
+        provider accounting: each message is sized with ``estimate_tokens``
+        (the same character/tokenizer estimate ``estimate_context_tokens``
+        falls back on), so ``messages_tokens`` is the sum of the stored
+        message bodies and ``prompt_overhead_tokens`` is the residual of
+        ``used`` over that sum (system prompt, tool schemas, memory, plus
+        the error of the estimate). A message counts as carrying an image
+        when its persisted ``images`` field is non-empty or its content is a
+        list containing an ``image``-type block; anything else -- including
+        plain string content -- is not counted.
+
+        Args:
+            session_id: Session to measure.
+            provider: Explicit provider override, winning over the session.
+            model: Explicit model override, winning over the session.
+
+        Returns:
+            Usage payload with the legacy fields plus ``provider``,
+            ``model``, ``window_limit``, ``distance_to_compaction_tokens``
+            and ``breakdown``.
+        """
         from nova.agent.compaction import (
             compaction_threshold,
             estimate_context_tokens,
+            estimate_tokens,
             get_context_limit,
         )
 
@@ -681,10 +743,56 @@ class SessionService:
         # Dividing one by the window and the other by the threshold made the
         # percentage jump the moment a turn started -- 62% on open, 76% in the
         # stream, for the same history -- and changed what `limit` meant too.
-        limit = compaction_threshold(
-            get_context_limit(model or "unknown", provider or "ollama")
-        )
+        window_limit = get_context_limit(model or "unknown", provider or "ollama")
+        limit = compaction_threshold(window_limit)
         percent = int(used / limit * 100) if limit else 0
+        # Breakdown: per-message estimate_tokens is additive (the total is a
+        # loop over the same per-message estimator), so by_role sums to
+        # messages_tokens by construction. Any failure degrades to the zero
+        # structure rather than failing the endpoint.
+        try:
+            by_role: dict[str, dict[str, int]] = {}
+            messages_tokens = 0
+            image_messages = 0
+            for message in raw_messages:
+                tokens = estimate_tokens([message], model or "unknown")
+                role = (
+                    message.get("role")
+                    if isinstance(message, dict)
+                    else getattr(message, "role", None)
+                ) or "unknown"
+                bucket = by_role.setdefault(role, {"count": 0, "tokens": 0})
+                bucket["count"] += 1
+                bucket["tokens"] += tokens
+                messages_tokens += tokens
+                images = (
+                    message.get("images")
+                    if isinstance(message, dict)
+                    else getattr(message, "images", None)
+                )
+                content = (
+                    message.get("content")
+                    if isinstance(message, dict)
+                    else getattr(message, "content", None)
+                )
+                if images or (
+                    isinstance(content, list)
+                    and any(
+                        isinstance(block, dict) and block.get("type") == "image"
+                        for block in content
+                    )
+                ):
+                    image_messages += 1
+        except Exception:
+            by_role = {}
+            messages_tokens = 0
+            image_messages = 0
+        breakdown = {
+            "messages_tokens": messages_tokens,
+            "prompt_overhead_tokens": max(used - messages_tokens, 0),
+            "by_role": by_role,
+            "image_messages": image_messages,
+        }
         # Cache accounting comes from what the provider charged, never from
         # `used`: that one is anchored on a real prompt size but its tail is a
         # character estimate, and a ratio mixing the two is a ratio of nothing.
@@ -706,6 +814,11 @@ class SessionService:
             "limit": limit,
             "percent": percent,
             "message_count": len(raw_messages),
+            "provider": provider or "ollama",
+            "model": model or "unknown",
+            "window_limit": window_limit,
+            "distance_to_compaction_tokens": max(limit - used, 0),
+            "breakdown": breakdown,
             "prompt_tokens": prompt_tokens,
             "cached_tokens": cached_tokens,
             "hit_rate": (

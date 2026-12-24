@@ -1,0 +1,36 @@
+{
+  "dataset_version": "v1",
+  "seed": 20261224,
+  "compaction": {
+    "total": 132,
+    "dev": 108,
+    "holdout": 24,
+    "tiers": {
+      "short": 40,
+      "medium": 52,
+      "long": 40
+    },
+    "needle_types": {
+      "region": 102,
+      "email": 102,
+      "error_code": 102,
+      "date": 102,
+      "amount": 102,
+      "person": 90,
+      "version": 90,
+      "device": 102
+    }
+  },
+  "memory": {
+    "total": 132,
+    "dev": 108,
+    "holdout": 24,
+    "categories": {
+      "preference": 42,
+      "decision": 30,
+      "fact": 30,
+      "context": 30
+    }
+  },
+  "split_rule": "sha256(id) order within stratum, first 20% holdout; manual seeds forced dev"
+}
