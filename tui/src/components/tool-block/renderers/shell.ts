@@ -59,6 +59,7 @@ function result(ctx: RenderCtx<ShellArgs>): ResultView {
 export const shellRenderer: ToolRenderer<ShellArgs> = {
     parseArgs,
     verbs: { running: "Running", done: "Ran", error: "Failed to run" },
+    sourceOnExpandOnly: true,
     subject,
     // A one-line command is already the header; a script needs the body.
     source: (args) =>
@@ -83,6 +84,7 @@ function codeLead(code: string): string {
 
 export const codeRunRenderer: ToolRenderer<CodeRunArgs> = {
     ...shellRenderer,
+    sourceOnExpandOnly: false,
     verbs: { running: "Running", done: "Ran", error: "Failed to run" },
     subject: (args) => {
         const description =

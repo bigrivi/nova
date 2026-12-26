@@ -25,6 +25,8 @@ export interface ToolRenderer<A = unknown> {
     subject(args: A): string;
     /** Lines the call executes, shown above the result; null when there are none. */
     source?(args: A): string[] | null;
+    /** Source lines are only rendered while the block is expanded (default false). */
+    sourceOnExpandOnly?: boolean;
     meta?(ctx: RenderCtx<A>): string | undefined;
     result?(ctx: RenderCtx<A>): ResultView;
     blockedTitle?(args: A): string;

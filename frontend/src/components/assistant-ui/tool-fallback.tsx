@@ -104,7 +104,14 @@ function ToolFallbackRoot({
     );
 }
 
-function getParamSummary(argsText?: string): string | null {
+function collapseSummary(value: string): string {
+    const trimmed = value.trim();
+    if (!trimmed.includes("\n")) return trimmed;
+    const first = trimmed.split(/\r?\n/).find((line) => line.trim())?.trim();
+    return first ? `${first}…` : trimmed;
+}
+
+export function getParamSummary(argsText?: string): string | null {
     if (!argsText) return null;
     const trimmed = argsText.trim();
     if (!trimmed) return null;
@@ -125,20 +132,20 @@ function getParamSummary(argsText?: string): string | null {
             for (const k of candidates) {
             const v = (parsed as Record<string, unknown>)[k];
                 if (typeof v === "string" && v.trim()) {
-                    return v.trim();
+                    return collapseSummary(v);
                 }
             }
             for (const v of Object.values(parsed)) {
                 if (typeof v === "string" && v.trim()) {
-                    return v.trim();
+                    return collapseSummary(v);
                 }
             }
-            return trimmed;
+            return collapseSummary(trimmed);
         }
     } catch {
-        return trimmed;
+        return collapseSummary(trimmed);
     }
-    return trimmed;
+    return collapseSummary(trimmed);
 }
 
 function ToolFallbackTrigger({

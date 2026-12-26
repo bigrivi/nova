@@ -1,4 +1,5 @@
 /** Tool call block: status glyph + verb-tense label, output lines below. */
+import { useTerminalDimensions } from "@opentui/react";
 import { memo, useCallback, useMemo } from "react";
 import { useTheme } from "../context/theme.tsx";
 import { delegateKind } from "../lib/delegate.ts";
@@ -6,7 +7,13 @@ import type { ToolCallPart as ToolCallPartData } from "../stores/chat-store.ts";
 import { useExpandStore, useExpanded } from "../stores/expand-store.ts";
 import { DelegateBlock } from "./tool-block/DelegateBlock.tsx";
 import { Spinner } from "./tool-block/Spinner.tsx";
-import { errorResult, RESULT_LIMITS, sanitizeOutput } from "./tool-block/format/text.ts";
+import {
+    displayWidth,
+    errorResult,
+    RESULT_LIMITS,
+    sanitizeOutput,
+    truncateToWidth,
+} from "./tool-block/format/text.ts";
 import { ResultBlock } from "./tool-block/parts/ResultBlock.tsx";
 import { getRenderer } from "./tool-block/registry.ts";
 import { createFallbackRenderer } from "./tool-block/renderers/fallback.ts";
@@ -33,6 +40,7 @@ function StandardToolBlock({ part }: { part: ToolCallPartData }) {
     const { toolName, status, args, outputText, error } = part;
     const expanded = useExpanded(part.toolCallId);
     const toggle = useExpandStore((state) => state.toggle);
+    const dimensions = useTerminalDimensions();
 
     const renderer = getRenderer(toolName);
     const theme = useTheme();
@@ -81,6 +89,14 @@ function StandardToolBlock({ part }: { part: ToolCallPartData }) {
         return meta ? `${base} · ${meta}` : base;
     }, [status, activeRenderer, ctxArgs, ctx]);
 
+    const displayTitle = useMemo(() => {
+        if (expanded) return title;
+        const columns = dimensions.width > 0 ? dimensions.width : 80;
+        const maxWidth = Math.max(20, columns - 3) * 2;
+        if (displayWidth(title) <= maxWidth) return title;
+        return truncateToWidth(title, maxWidth);
+    }, [title, expanded, dimensions.width]);
+
     const resultView = useMemo(() => {
         if (status === "error") return errorResult(ctx);
         return activeRenderer.result?.(ctx) ?? { kind: "none" as const };
@@ -92,6 +108,9 @@ function StandardToolBlock({ part }: { part: ToolCallPartData }) {
     );
 
     const sourceView = useMemo(() => {
+        if (activeRenderer.sourceOnExpandOnly && !expanded) {
+            return { kind: "none" as const };
+        }
         const lines = activeRenderer.source?.(ctxArgs);
         if (!lines || lines.length === 0) return { kind: "none" as const };
         return {
@@ -100,7 +119,7 @@ function StandardToolBlock({ part }: { part: ToolCallPartData }) {
             hiddenAt: "bottom" as const,
             limit: RESULT_LIMITS.codePreview,
         };
-    }, [activeRenderer, ctxArgs]);
+    }, [activeRenderer, ctxArgs, expanded]);
 
     const glyph =
         status === "running" ? null : GLYPH[status as Exclude<ToolStatus, "running">];
@@ -117,7 +136,13 @@ function StandardToolBlock({ part }: { part: ToolCallPartData }) {
                 ) : (
                     <text fg={GLYPH_COLOR[status]} content={`${glyph}`} flexShrink={0} />
                 )}
-                <text fg={theme.text.base} content={title} flexShrink={1} minWidth={0} wrapMode="word" />
+                <text
+                    fg={theme.text.base}
+                    content={displayTitle}
+                    flexShrink={1}
+                    minWidth={0}
+                    wrapMode={expanded ? "word" : "char"}
+                />
             </box>
             <ResultBlock
                 view={sourceView}
