@@ -2,7 +2,7 @@
 
 Long sessions eventually exceed the model's context window. Nova handles this with two layers that run inside the agent loop, before every model call. Layer 1 is cheap and local. Layer 2 calls the model to summarise. Both are driven by the same token estimates the `GET /api/sessions/{id}/context` endpoint reports, so the numbers you see in the TUI and frontend match the decision the agent makes.
 
-Source files: `nova/settings.py:_parse_compaction_config`, and the
+Source files: `nova/settings/parsers.py:_parse_compaction_config`, and the
 `nova/agent/compaction/` package: `policy.py` (estimates, split point, Layer 1),
 `summary.py` (the summarisation prompt and model call) and `orchestrator.py`
 (`compact`, `prepare_compaction`, and the circuit breaker).
@@ -56,7 +56,7 @@ The summarisation request itself costs tokens, which is why `summary_reserve_tok
 
 ## Tuning Keys
 
-All keys live under `compaction` in `~/.nova/config.json`. They are parsed by `_parse_compaction_config` in `nova/settings.py`. Unknown keys are ignored.
+All keys live under `compaction` in `~/.nova/config.json`. They are parsed by `_parse_compaction_config` in `nova/settings/`. Unknown keys are ignored.
 
 ```json
 {

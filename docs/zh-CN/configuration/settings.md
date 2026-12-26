@@ -1,6 +1,6 @@
 # 设置
 
-运行路径、环境变量，以及 `config.json` 的结构。以下内容直接来自 `nova/settings.py` 和
+运行路径、环境变量，以及 `config.json` 的结构。以下内容直接来自 `nova/settings/` 和
 `nova/server/app.py`。
 
 ## Nova 根目录及其派生路径
@@ -34,7 +34,7 @@ chmod 到 `0600`，因为配置里有提供方 API key 和局域网认证密码�
 
 ## 日志
 
-默认只写文件。`nova/settings.py:configure_logging` 挂上一个
+默认只写文件。`nova/logging_setup.py:configure_logging` 挂上一个
 `TimedRotatingFileHandler`：
 
 * 文件：`~/.nova/logs/nova.log`（或 `$NOVA_HOME/logs/nova.log`）。
@@ -54,19 +54,19 @@ chmod 到 `0600`，因为配置里有提供方 API key 和局域网认证密码�
 
 | 变量 | 默认值 | 读取位置 | 作用 |
 |----------|---------|-------------------|--------------|
-| `NOVA_HOME` | `~/.nova` | `nova/settings.py:Settings.load_config` | 覆盖根目录。TUI 后端也用它的日志路径并从中读取服务端口。 |
-| `NOVA_FRONTEND_DIST` | _（空）_ | `nova/settings.py:Settings.load_config` 和 `nova/desktop/entry.py` | 指向一个存在的目录时，FastAPI 通过 `app.frontend()` 在 `GET /` 提供它（客户端路由用 `index.html` 兜底）。为空或缺失时，`GET /` 返回 JSON 占位。`nova web` 会在需要时构建 `frontend/dist` 并把该变量指向它。 |
-| `NOVA_OLLAMA_BASE_URL` | `http://localhost:11434` | `nova/settings.py:_resolve_ollama_base_url` | Ollama base URL 的首选覆盖。未设置时回退到 `OLLAMA_BASE_URL`。 |
-| `OLLAMA_BASE_URL` | _（兜底）_ | `nova/settings.py:_resolve_ollama_base_url` | `NOVA_OLLAMA_BASE_URL` 为空时 Ollama base URL 的兜底。 |
-| `NOVA_OPENAI_BASE_URL` | `https://api.openai.com/v1` | `nova/settings.py:_resolve_openai_base_url` | OpenAI-compatible base URL 的首选覆盖。 |
-| `OPENAI_BASE_URL` | _（兜底）_ | `nova/settings.py:_resolve_openai_base_url` | `NOVA_OPENAI_BASE_URL` 为空时的兜底。 |
+| `NOVA_HOME` | `~/.nova` | `nova/settings/settings.py:Settings.load_config` | 覆盖根目录。TUI 后端也用它的日志路径并从中读取服务端口。 |
+| `NOVA_FRONTEND_DIST` | _（空）_ | `nova/settings/settings.py:Settings.load_config` 和 `nova/desktop/entry.py` | 指向一个存在的目录时，FastAPI 通过 `app.frontend()` 在 `GET /` 提供它（客户端路由用 `index.html` 兜底）。为空或缺失时，`GET /` 返回 JSON 占位。`nova web` 会在需要时构建 `frontend/dist` 并把该变量指向它。 |
+| `NOVA_OLLAMA_BASE_URL` | `http://localhost:11434` | `nova/settings/storage.py:_resolve_ollama_base_url` | Ollama base URL 的首选覆盖。未设置时回退到 `OLLAMA_BASE_URL`。 |
+| `OLLAMA_BASE_URL` | _（兜底）_ | `nova/settings/storage.py:_resolve_ollama_base_url` | `NOVA_OLLAMA_BASE_URL` 为空时 Ollama base URL 的兜底。 |
+| `NOVA_OPENAI_BASE_URL` | `https://api.openai.com/v1` | `nova/settings/storage.py:_resolve_openai_base_url` | OpenAI-compatible base URL 的首选覆盖。 |
+| `OPENAI_BASE_URL` | _（兜底）_ | `nova/settings/storage.py:_resolve_openai_base_url` | `NOVA_OPENAI_BASE_URL` 为空时的兜底。 |
 | `NOVA_PROJECT_ROOT` | _（派生）_ | `tui/src/backend.ts` | TUI 寻找仓库的位置。设置后会被解析，并在拉起 `python -m nova serve` 时作为 `cwd`。未设置时，TUI 从 `tui/src/` 解析 `../..`。打包桌面应用时 `build.py` 也会设置它。 |
 | `NOVA_PYTHON` | `python3` | `tui/src/backend.ts:pickPython()` | TUI 拉起的 Python 解释器。设置后就用这个字符串。未设置时，TUI 先探测项目根下的 `.venv/bin/python3`，再回退到 `PATH` 上的 `python3`。 |
 | `NOVA_WORKSPACE_DIR` | 启动目录 | TUI 启动器和 `tui/src/stream/chat-stream.ts` | 作为 TUI 聊天请求默认 `workspace_dir` 发送的目录。`nova tui` 和 `./nova-tui` 会用它们被启动时所在的目录设置它。 |
 
 ### 关于 API key 的一个细节
 
-`nova/settings.py` 定义了一个辅助函数 `_resolve_openai_api_key()`，读取
+`nova/settings/` 定义了一个辅助函数 `_resolve_openai_api_key()`，读取
 `NOVA_OPENAI_API_KEY` 和 `OPENAI_API_KEY`：
 
 ```python

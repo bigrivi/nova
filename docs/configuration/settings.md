@@ -1,6 +1,6 @@
 # Settings
 
-Runtime paths, environment variables, and the `config.json` shape. All facts below are read directly from `nova/settings.py` and `nova/server/app.py`.
+Runtime paths, environment variables, and the `config.json` shape. All facts below are read directly from `nova/settings/` and `nova/server/app.py`.
 
 ## Nova Home and Derived Paths
 
@@ -35,7 +35,7 @@ Invalid JSON or a non-object top-level value raises a `ValueError` with the conf
 
 ## Logging
 
-Logging is file-only by default. `nova/settings.py:configure_logging` attaches a `TimedRotatingFileHandler`:
+Logging is file-only by default. `nova/logging_setup.py:configure_logging` attaches a `TimedRotatingFileHandler`:
 
 * File: `~/.nova/logs/nova.log` (or `$NOVA_HOME/logs/nova.log`).
 * Rotation: daily at midnight (`when="midnight"`, `interval=1`).
@@ -52,19 +52,19 @@ Only two variables are read from the environment. Everything else lives in `~/.n
 
 | Variable | Default | Where it is read | What it does |
 |----------|---------|-------------------|--------------|
-| `NOVA_HOME` | `~/.nova` | `nova/settings.py:Settings.load_config` | Overrides the home directory. Also checked by the TUI backend for its log path and for reading the server port. |
-| `NOVA_FRONTEND_DIST` | _(empty)_ | `nova/settings.py:Settings.load_config` and `nova/desktop/entry.py` | When set to an existing directory, FastAPI serves it at `GET /` via `app.frontend()` (with an `index.html` fallback for client-side routing). When empty or missing, `GET /` returns the JSON stub. `nova web` builds `frontend/dist` when needed and points this variable at it. |
-| `NOVA_OLLAMA_BASE_URL` | `http://localhost:11434` | `nova/settings.py:_resolve_ollama_base_url` | Preferred override for the Ollama base URL. Falls back to `OLLAMA_BASE_URL` if not set. |
-| `OLLAMA_BASE_URL` | _(fallback)_ | `nova/settings.py:_resolve_ollama_base_url` | Fallback for Ollama base URL when `NOVA_OLLAMA_BASE_URL` is empty. |
-| `NOVA_OPENAI_BASE_URL` | `https://api.openai.com/v1` | `nova/settings.py:_resolve_openai_base_url` | Preferred override for the OpenAI-compatible base URL. |
-| `OPENAI_BASE_URL` | _(fallback)_ | `nova/settings.py:_resolve_openai_base_url` | Fallback when `NOVA_OPENAI_BASE_URL` is empty. |
+| `NOVA_HOME` | `~/.nova` | `nova/settings/settings.py:Settings.load_config` | Overrides the home directory. Also checked by the TUI backend for its log path and for reading the server port. |
+| `NOVA_FRONTEND_DIST` | _(empty)_ | `nova/settings/settings.py:Settings.load_config` and `nova/desktop/entry.py` | When set to an existing directory, FastAPI serves it at `GET /` via `app.frontend()` (with an `index.html` fallback for client-side routing). When empty or missing, `GET /` returns the JSON stub. `nova web` builds `frontend/dist` when needed and points this variable at it. |
+| `NOVA_OLLAMA_BASE_URL` | `http://localhost:11434` | `nova/settings/storage.py:_resolve_ollama_base_url` | Preferred override for the Ollama base URL. Falls back to `OLLAMA_BASE_URL` if not set. |
+| `OLLAMA_BASE_URL` | _(fallback)_ | `nova/settings/storage.py:_resolve_ollama_base_url` | Fallback for Ollama base URL when `NOVA_OLLAMA_BASE_URL` is empty. |
+| `NOVA_OPENAI_BASE_URL` | `https://api.openai.com/v1` | `nova/settings/storage.py:_resolve_openai_base_url` | Preferred override for the OpenAI-compatible base URL. |
+| `OPENAI_BASE_URL` | _(fallback)_ | `nova/settings/storage.py:_resolve_openai_base_url` | Fallback when `NOVA_OPENAI_BASE_URL` is empty. |
 | `NOVA_PROJECT_ROOT` | _(derived)_ | `tui/src/backend.ts` | Where the TUI looks for the repo. If set, it is resolved and used as `cwd` when spawning `python -m nova serve`. If not set, the TUI resolves `../..` from `tui/src/`. `build.py` also sets it when packaging the desktop app. |
 | `NOVA_PYTHON` | `python3` | `tui/src/backend.ts:pickPython()` | Python interpreter the TUI spawns. When set, that exact string is used. When not set, the TUI probes `.venv/bin/python3` under the project root, then falls back to `python3` on `PATH`. |
 | `NOVA_WORKSPACE_DIR` | launch directory | TUI launcher and `tui/src/stream/chat-stream.ts` | Directory sent as the default `workspace_dir` for TUI chat requests. `nova tui` and `./nova-tui` set it from the directory where they were launched. |
 
 ### A subtle point about API keys
 
-`nova/settings.py` defines a helper `_resolve_openai_api_key()` that reads `NOVA_OPENAI_API_KEY` and `OPENAI_API_KEY`:
+`nova/settings/` defines a helper `_resolve_openai_api_key()` that reads `NOVA_OPENAI_API_KEY` and `OPENAI_API_KEY`:
 
 ```python
 def _resolve_openai_api_key() -> str:

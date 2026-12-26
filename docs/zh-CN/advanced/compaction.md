@@ -4,7 +4,7 @@
 第一层廉价且本地，第二层调用模型做总结。两层都由 `GET /api/sessions/{id}/context`
 端点报告的同一套 token 估算驱动，所以你在 TUI 和前端看到的数字，和 Agent 的决策一致。
 
-源码文件：`nova/settings.py:_parse_compaction_config`，以及 `nova/agent/compaction/`
+源码文件：`nova/settings/parsers.py:_parse_compaction_config`，以及 `nova/agent/compaction/`
 包：`policy.py`（估算、切分点、第一层）、`summary.py`（总结提示词与模型调用）、
 `orchestrator.py`（`compact`、`prepare_compaction` 与熔断器）。
 
@@ -83,7 +83,7 @@
 
 ## 调优项
 
-所有键都在 `~/.nova/config.json` 的 `compaction` 下，由 `nova/settings.py` 里的
+所有键都在 `~/.nova/config.json` 的 `compaction` 下，由 `nova/settings/` 里的
 `_parse_compaction_config` 解析。未知的键会被忽略。
 
 ```json

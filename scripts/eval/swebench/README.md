@@ -113,16 +113,16 @@ This file is only a `compaction` block **snippet**, not a complete
 `config.json`: merge its `compaction` block into the caller's own
 `config.json` (snippet keys win on conflict, other blocks untouched, no
 secrets anywhere), then pass it to `run_task.sh` via `SOURCE_CONFIG`. Every
-key belongs to `CompactionSettings` in `settings.py` (`nova/settings.py:327`),
-read via `_parse_compaction_config` (`nova/settings.py:1031`) into
-`Settings.compaction` (`nova/settings.py:1271`):
+key belongs to `CompactionSettings` in `nova/settings/models.py:323`,
+read via `_parse_compaction_config` (`nova/settings/parsers.py:480`) into
+`Settings.compaction` (`nova/settings/settings.py:127`):
 
 | Key | Product default | Pilot suggestion | Key-name source |
 |---|---|---|---|
-| `snip_max_chars` | 2000 | **12000** | `nova/settings.py:338`, parsed at `:1042` |
-| `snip_tool_output_token_budget` | 50000 | **120000** | `nova/settings.py:339`, parsed at `:1043` |
-| `snip_preserve_last_n_messages` | 12 | **24** | `nova/settings.py:342`, parsed at `:1046` (alias `snip_preserve_last_n_turns`, `:1048`) |
-| `provider` / `model` | `""` | `""` (placeholder) | `nova/settings.py:334`, parsed at `:1038` |
+| `snip_max_chars` | 2000 | **12000** | `nova/settings/models.py:334`, parsed at `nova/settings/parsers.py:488` |
+| `snip_tool_output_token_budget` | 50000 | **120000** | `nova/settings/models.py:335`, parsed at `nova/settings/parsers.py:489` |
+| `snip_preserve_last_n_messages` | 12 | **24** | `nova/settings/models.py:338`, parsed at `nova/settings/parsers.py:492` (alias `snip_preserve_last_n_turns`, `:494`) |
+| `provider` / `model` | `""` | `""` (placeholder) | `nova/settings/models.py:330`, parsed at `nova/settings/parsers.py:484` |
 
 Rationale: the default 2000 characters truncates a pytest failure output
 mid-stream, and the error details in the middle are lost right after the
@@ -143,13 +143,13 @@ environment. If the model window is smaller than ~256k, lower
 
 In the `compaction` block, `provider`/`model` route the summarization model:
 an empty string means summarize via the agent's own route
-(`nova/settings.py:330`). The template keeps them empty (placeholder); fill
+(`nova/settings/models.py:330`). The template keeps them empty (placeholder); fill
 in a real alias only when a small model should summarize. The pilot agent's
 own provider/model still go through `PROVIDER`/`MODEL` in `run_task.sh` and
 are unrelated.
 
 Measured: the template was verified through the real parsing functions in
-`nova/settings.py`, producing `snip_max_chars: default=2000 -> pilot=12000`,
+`nova/settings/`, producing `snip_max_chars: default=2000 -> pilot=12000`,
 `snip_tool_output_token_budget: default=50000 -> pilot=120000`,
 `snip_preserve_last_n_messages: default=12 -> pilot=24`, and `PARSE_OK`;
 `python -m json.tool` confirms it is valid JSON.
