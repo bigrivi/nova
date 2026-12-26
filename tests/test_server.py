@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import time
 
 import pytest
 import pytest_asyncio
@@ -137,7 +138,9 @@ def test_startup_warms_the_agent_catalog(monkeypatch, tmp_path):
     monkeypatch.setattr(catalog_module, "get_catalog", spy)
     app = create_app(settings=settings)
     with TestClient(app):
-        pass
+        deadline = time.monotonic() + 2.0
+        while None not in calls and time.monotonic() < deadline:
+            time.sleep(0.01)
 
     assert None in calls
 

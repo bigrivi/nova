@@ -128,6 +128,19 @@ async def _refresh_registry_quietly(settings: Settings) -> None:
         log.exception("Registry refresh failed; keeping the previous copy")
 
 
+async def _warm_agent_catalog_quietly() -> None:
+    """Scan the agent catalog off the startup path; a failure is only logged."""
+    from nova.agent.catalog import get_catalog
+
+    try:
+        catalog = await asyncio.to_thread(get_catalog)
+        log.info("Agent catalog loaded at startup: %d definition(s)", len(catalog))
+    except asyncio.CancelledError:  # pragma: no cover - shutdown
+        raise
+    except Exception:
+        log.exception("Agent catalog warm-up failed; continuing")
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
 
@@ -135,13 +148,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         context: AppContext = app.state.context
         context.request_registry.start_reaper()
-        try:
-            from nova.agent.catalog import get_catalog
-
-            catalog = get_catalog()
-            log.info("Agent catalog loaded at startup: %d definition(s)", len(catalog))
-        except Exception:
-            log.exception("Agent catalog warm-up failed; continuing")
+        catalog_task = asyncio.create_task(_warm_agent_catalog_quietly())
         scheduler = None
         try:
             from nova.db import get_default_data_source
@@ -190,6 +197,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             registry_task.cancel()
+            catalog_task.cancel()
             if scheduler is not None:
                 await scheduler.stop()
             await shutdown_background_task_manager()
