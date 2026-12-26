@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""确定性生成 L1 eval 数据集 (固定 seed, 可复现, 无外部数据)。
+"""Deterministically generate the L1 eval datasets (fixed seed, reproducible, no external data).
 
-输出 data/compaction_needles.jsonl 与 data/memory_cases.jsonl (各含人工种子 dev
-样本 + 程序生成样本, 字段 split=dev|holdout 按 id 哈希在分层内 80/20 切分),
-并写 data/DATASET_META.json。生成后自检: 金标值全局唯一、仅出现在其目标句中、
-与干扰形近值不重合。
+Writes data/compaction_needles.jsonl and data/memory_cases.jsonl (each: manual-seed dev
+cases + program-generated cases; split=dev|holdout assigned by id hash, 80/20 within
+stratum), and data/DATASET_META.json. Post-generation self-check: gold values are globally
+unique, appear only in their target statement, and do not collide with look-alike
+distractor values.
 
     .venv/bin/python scripts/eval/gen_data.py
 """

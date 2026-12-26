@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""L1 语义 eval: compaction 针尖保真 + memory 提炼精度 (本地手动运行, 无 CI)。
+"""L1 semantic eval: compaction needle fidelity + memory extraction precision (run manually locally, no CI).
 
     .venv/bin/python scripts/eval/run_eval.py --tasks all
     .venv/bin/python scripts/eval/run_eval.py --model magpie:workbuddy-ai/deepseek-v4.1-flash --tasks compaction
 
-隔离: 临时 NOVA_HOME (复制真实 config.json/credentials.json/models.json, 不回显内容),
-compaction 用 :memory: SqliteRepository。阈值触发: harness 内把 context limit 钉到
-4000 (与 tests/test_compaction_pipeline_gate.py 同法), 不改业务代码。
-Memory 走产品路径 UserModel.update; 该接口无 edits 时 no-op, 故每例附一个无关
-EditSignal (与产品触发条件的差异见报告)。
+Isolation: temporary NOVA_HOME (copies the real config.json/credentials.json/models.json
+without echoing their contents); compaction uses an in-memory (:memory:) SqliteRepository.
+Triggering: the harness pins the context limit to 4000 (same approach as
+tests/test_compaction_pipeline_gate.py) without changing product code.
+Memory goes through the product path UserModel.update; that interface is a no-op without
+edits, so each case attaches an unrelated EditSignal (see the report for how this differs
+from the product trigger conditions).
 """
 
 from __future__ import annotations
@@ -427,36 +429,37 @@ def _write_report(out_dir: Path, payload: dict) -> tuple[Path, Path]:
     s = payload["summary"]
     ds = payload.get("dataset") or {}
     lines = [
-        f"# L1 语义 eval 报告 — {payload['model_spec']}",
+        f"# L1 semantic eval report — {payload['model_spec']}",
         "",
-        f"- 数据集版本: {ds.get('dataset_version', '(unknown)')}, seed={ds.get('seed')}, "
-        f"compaction={ds.get('compaction', {}).get('total')}条, "
-        f"memory={ds.get('memory', {}).get('total')}条 (gen_data.py 确定性生成+人工种子; "
-        f"切分规则: {ds.get('split_rule', 'n/a')})",
-        f"- 本次切分: split={payload.get('split')}, sample={payload.get('sample')}, "
-        f"limit={payload.get('limit')} (分层抽样按 stratum 轮询: compaction=length_tier, "
+        f"- Dataset version: {ds.get('dataset_version', '(unknown)')}, seed={ds.get('seed')}, "
+        f"compaction={ds.get('compaction', {}).get('total')}, "
+        f"memory={ds.get('memory', {}).get('total')} (gen_data.py deterministic generation + manual seeds; "
+        f"split rule: {ds.get('split_rule', 'n/a')})",
+        f"- This run's split: split={payload.get('split')}, sample={payload.get('sample')}, "
+        f"limit={payload.get('limit')} (stratified sampling round-robins by stratum: compaction=length_tier, "
         "memory=category)",
-        f"- 日期: {stamp}; 运行方式: 本地手动运行 (无 GitHub Actions/nightly/PR gate)",
-        f"- 模型来源: {payload['model_source']}; provider={payload['provider']} "
+        f"- Date: {stamp}; run mode: manual local run (no GitHub Actions/nightly/PR gate)",
+        f"- Model source: {payload['model_source']}; provider={payload['provider']} "
         f"base_url={payload['base_url'] or '(unknown)'}",
-        f"- temperature: 请求 {payload['temperature_requested']} / 实际 "
-        f"{payload['temperature_actual']} (provider 拒绝含 temperature 的错误时自动去掉并记录)",
+        f"- temperature: requested {payload['temperature_requested']} / actual "
+        f"{payload['temperature_actual']} (dropped and recorded automatically when the provider rejects requests containing temperature)",
         f"- reasoning_effort (harness): {payload['reasoning_effort']}; "
-        f"单次调用总超时: {payload['call_timeout_seconds']}s",
-        f"- 路由说明: product aux (compaction/learning provider+model) = "
-        f"{payload['aux_config']}; 空字段时 resolve_aux_route 回落主路由。"
-        "本 eval 显式指定被测模型 (见 model_source), 非静默切换。",
-        f"- compaction 触发: harness 内 context limit 钉为 {WINDOW_TOKENS} tokens "
-        "(同 tests/test_compaction_pipeline_gate.py), 未改业务阈值; >=该窗口才走 "
-        "NovaCompactor.maybe_compact 真实路径, 摘要由被测模型生成。",
-        "- memory 路径: 真实 UserModel.update; 差异: 该接口无 edits 时 no-op, "
-        "每例附无关 EditSignal(notes/status.txt draft->final) 才触发提炼。",
-        "- 打分: compaction 按金标串归一化 (小写/仅保留字母数字空格) 包含匹配落库 summary; "
-        "memory 按内容词集合子集匹配。幻觉近似: FP 且内容词与样本+金标词集不相交 "
-        "(同义改写会误判, 仅近似)。",
-        f"- pricing (/models 快照): {payload['pricing']}; "
-        f"估算总价 USD: {payload['estimated_cost_usd']}",
-        f"- 总耗时: {payload['total_seconds']}s; 任务错误数: {payload['error_count']}",
+        f"per-call total timeout: {payload['call_timeout_seconds']}s",
+        f"- Routing: product aux (compaction/learning provider+model) = "
+        f"{payload['aux_config']}; empty fields fall back to the main route via resolve_aux_route. "
+        "This eval names the model under test explicitly (see model_source); no silent switching.",
+        f"- compaction trigger: harness pins the context limit to {WINDOW_TOKENS} tokens "
+        "(same as tests/test_compaction_pipeline_gate.py); product thresholds unchanged; at or above "
+        "that window the real NovaCompactor.maybe_compact path runs and the model under test generates the summary.",
+        "- memory path: real UserModel.update; caveat: that interface is a no-op without edits, "
+        "so each case attaches an unrelated EditSignal(notes/status.txt draft->final) to trigger extraction.",
+        "- Scoring: compaction matches normalized gold strings (lowercase, alphanumeric and spaces only) "
+        "as substrings of the persisted summary; memory matches by content-word-set inclusion. "
+        "Hallucination (approximate): an FP whose content words are disjoint from the case + gold word set "
+        "(paraphrases can be misjudged; approximate only).",
+        f"- pricing (/models snapshot): {payload['pricing']}; "
+        f"estimated total cost USD: {payload['estimated_cost_usd']}",
+        f"- Total time: {payload['total_seconds']}s; task errors: {payload['error_count']}",
         "",
     ]
     for kind in ("compaction", "memory"):
@@ -466,27 +469,27 @@ def _write_report(out_dir: Path, payload: dict) -> tuple[Path, Path]:
             avg = round(sum(r["seconds"] for r in rows) / len(rows), 1)
             est = round(avg * dev_n)
             lines.append(
-                f"- 耗时实测 ({kind}): 单任务均 {avg}s (n={len(rows)}), "
-                f"dev 全量 {dev_n} 例预估约 {est}s ({est // 60} 分钟); "
-                f"分层抽样 36 例预估约 {avg * 36:.0f}s")
+                f"- Measured time ({kind}): avg {avg}s per case (n={len(rows)}), "
+                f"estimated full dev ({dev_n} cases) ~{est}s ({est // 60} min); "
+                f"estimated stratified sample of 36 ~{avg * 36:.0f}s")
     if payload.get("limit") and not payload.get("sample"):
-        lines += ["- 注意: 本次为冒烟跑 (--limit), 非分层抽样子集; 全量与分层命令见文末复现。",
+        lines += ["- Note: smoke run (--limit), not a stratified sample subset; full-dev and stratified commands are in Reproduce at the end.",
                   ""]
     if payload["limit"]:
-        lines += [f"> 注意: 本次为冒烟运行 --limit {payload['limit']}, 非全量 12+12。", ""]
+        lines += [f"> Note: smoke run with --limit {payload['limit']}, not the full 12+12.", ""]
     if "compaction" in s:
         c = s["compaction"]
-        lines += ["## Compaction 汇总", "",
-                  f"- 触发 {c['triggered']}/{c['cases']}, 错误 {c['errored']}, "
-                  f"总召回 {c['total']['hits']}/{c['total']['total']} = {c['total']['recall']}",
-                  f"- case 全对 (FAIL_TO_PASS 式二值): {c['case_pass']}/{c['cases']} "
+        lines += ["## Compaction summary", "",
+                  f"- triggered {c['triggered']}/{c['cases']}, errors {c['errored']}, "
+                  f"total recall {c['total']['hits']}/{c['total']['total']} = {c['total']['recall']}",
+                  f"- all-correct cases (FAIL_TO_PASS-style binary): {c['case_pass']}/{c['cases']} "
                   f"= {c['case_pass_rate']}",
                   f"- head {c['by_position']['head']}", f"- middle {c['by_position']['middle']}",
                   f"- tail {c['by_position']['tail']}",
-                  "- 按类型召回: " + "; ".join(
+                  "- Recall by type: " + "; ".join(
                       f"{t} {v['hits']}/{v['total']}={v['recall']}"
                       for t, v in c["by_type"].items()),
-                  "- 按位置×类型召回: " + "; ".join(
+                  "- Recall by position x type: " + "; ".join(
                       f"{p}/{t} {v['hits']}/{v['total']}={v['recall']}"
                       for p, tm in c["by_position_type"].items()
                       for t, v in tm.items()),
@@ -498,30 +501,30 @@ def _write_report(out_dir: Path, payload: dict) -> tuple[Path, Path]:
         lines.append("")
     if "memory" in s:
         m = s["memory"]
-        lines += ["## Memory 汇总", "",
+        lines += ["## Memory summary", "",
                   f"- precision {m['precision']} recall {m['recall']} f1 {m['f1']} "
                   f"(extracted {m['extracted_total']}, gold {m['gold_total']}); "
-                  f"case 全对二值: {m['case_pass']}/{m['cases']} = {m['case_pass_rate']}",
-                  "- 按类分项: " + "; ".join(
+                  f"all-correct binary: {m['case_pass']}/{m['cases']} = {m['case_pass_rate']}",
+                  "- By category: " + "; ".join(
                       f"{k} recall={v['recall']} ({v['gold_hits']}/{v['gold_total']}) "
                       f"precision_assigned={v['precision_assigned']}"
                       for k, v in m["by_category"].items()),
-                  f"- 幻觉(近似) {m['hallucinations']}, should_not 命中 {m['should_not_hits']}, "
-                  f"错误 case {m['errored']}", "",
+                  f"- hallucinations (approximate) {m['hallucinations']}, should_not hits {m['should_not_hits']}, "
+                  f"errored cases {m['errored']}", "",
                   "| case | precision | recall | extracted | error |", "|---|---|---|---|---|"]
         for r in payload["memory"]:
             lines.append(f"| {r['id']} | {r['precision']} | {r['recall']} | "
                          f"{'; '.join(r['extracted'])[:160]} | {(r['error'] or '')[:120]} |")
         lines.append("")
-    lines += ["## 失败/未命中样例", ""]
+    lines += ["## Failures / missed cases", ""]
     any_fail = False
     for r in payload["compaction"]:
         missed = [f for f in r["facts"] if not f["hit"]]
         if missed or r["error"]:
             any_fail = True
-            lines += [f"### {r['id']} 未命中: "
+            lines += [f"### {r['id']} missed: "
                       + ", ".join(f"{f['position']}:{f['value']}" for f in missed),
-                      f"error: {r['error']}", "summary 摘录: " + r["summary_excerpt"][:1200], ""]
+                      f"error: {r['error']}", "summary excerpt: " + r["summary_excerpt"][:1200], ""]
     for r in payload["memory"]:
         if r["missed_gold"] or r["false_positives"] or r["error"]:
             any_fail = True
@@ -529,13 +532,13 @@ def _write_report(out_dir: Path, payload: dict) -> tuple[Path, Path]:
                       f"hallucination={r['hallucinations']}",
                       f"extracted: {r['extracted']}", f"error: {r['error']}", ""]
     if not any_fail:
-        lines += ["无失败样例。", ""]
-    lines += ["## 复现", "",
+        lines += ["No failing cases.", ""]
+    lines += ["## Reproduce", "",
               "```bash", f".venv/bin/python scripts/eval/run_eval.py --model "
               f"{payload['model_spec']} --tasks {payload['tasks']} "
               f"--split {payload.get('split', 'dev')}"
               + (f" --sample {payload['sample']}" if payload.get("sample") else ""),
-              "# 全量 dev:  去掉 --sample/--limit; 数据再生: python scripts/eval/gen_data.py",
+              "# Full dev: drop --sample/--limit; regenerate data: python scripts/eval/gen_data.py",
               "```", ""]
     md_path.write_text("\n".join(lines), encoding="utf-8")
     return md_path, json_path
@@ -637,17 +640,17 @@ def main() -> int:
                     help="provider:model (default: user-directed magpie baseline)")
     ap.add_argument("--tasks", choices=["compaction", "memory", "all"], default="all")
     ap.add_argument("--out-dir", default=str(HERE / "results"))
-    ap.add_argument("--limit", type=int, default=None, help="每套件只跑前 N 例 (split 过滤后)")
+    ap.add_argument("--limit", type=int, default=None, help="run only the first N cases per suite (after split filtering)")
     ap.add_argument("--split", choices=["dev", "holdout", "all"], default="dev")
     ap.add_argument("--sample", type=int, default=None,
-                    help="分层抽样: 每套件按 stratum 比例轮询抽 N 例 (优先于 --limit)")
+                    help="stratified sample: round-robin N cases per suite by stratum proportion (takes precedence over --limit)")
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--reasoning-effort", default="low",
-                    help="'low' 显式传入每调用; 空字符串=不传 (走 provider 默认)")
+                    help="'low' passes explicitly on every call; empty string = omit (provider default)")
     ap.add_argument("--call-timeout", type=int, default=300)
     args = ap.parse_args()
-    args.model_source = ("显式 --model" if "--model" in " ".join(sys.argv)
-                         else "脚本默认 (用户裁决的 magpie 基线)")
+    args.model_source = ("explicit --model" if "--model" in " ".join(sys.argv)
+                         else "script default (user-directed magpie baseline)")
     provider, sep, model = args.model.partition(":")
     if not sep or not provider or not model:
         print("error: --model must be provider:model", file=sys.stderr)

@@ -1,169 +1,199 @@
-# SWE-bench 试点脚手架
+# SWE-bench pilot scaffolding
 
-把 Nova 在无人值守下针对单个任务的工作副本跑完并留 `git diff`。
-判分（FAIL_TO_PASS / PASS_TO_PASS、补丁应用、日志解析）全部在外部
-正式 SWE-bench harness，本目录不做任何判分、也不接入 GitHub Actions。
+Run Nova unattended on a single task's working copy to completion and keep the
+`git diff`. All scoring (FAIL_TO_PASS / PASS_TO_PASS, patch application, log
+parsing) happens in the external official SWE-bench harness; this directory
+does no scoring and is not wired into GitHub Actions.
 
-| 文件 | 作用 |
+| File | Purpose |
 |---|---|
-| `permissions.example.json` | 隔离 `NOVA_HOME` 的权限模板（`mode: acceptEdits` + 收窄的 `shell.allow`） |
-| `config.example.json` | 试点 `config.json` 的 `compaction` 块片段：调大的 snip 阈值（非产品默认，无密钥） |
-| `run_task.sh` | 单任务 wrapper：临时 `NOVA_HOME` + 墙钟超时 + `nova run` |
-| `Dockerfile` | Nova 本体容器镜像（隔离宿主机直跑） |
-| `Dockerfile.dockerignore` | Dockerfile 同目录的构建上下文裁剪（BuildKit 依 `-f` 路径读取） |
+| `permissions.example.json` | Permission template for an isolated `NOVA_HOME` (`mode: acceptEdits` + narrowed `shell.allow`) |
+| `config.example.json` | Snippet of the pilot `config.json` `compaction` block: enlarged snip thresholds (not product defaults, no secrets) |
+| `run_task.sh` | Single-task wrapper: temporary `NOVA_HOME` + wall-clock timeout + `nova run` |
+| `Dockerfile` | Nova container image (isolated from running directly on the host) |
+| `Dockerfile.dockerignore` | Build-context trimming beside the Dockerfile (BuildKit reads it via the `-f` path) |
 
-## 前置
+## Prerequisites
 
-- **工作副本由外部准备**：目标仓库在基线提交上的干净副本（建议独立
-  目录或 worktree），提示词由 harness 给出。Nova 原地编辑该副本，
-  harness 事后在其中取 `git diff` 作为预测补丁。
-- **模型凭据**：调用方自备一份含 provider 凭据的 `config.json` 路径，
-  经 `SOURCE_CONFIG` 传入。脚本只把它拷入临时 `NOVA_HOME`（0600），
-  不内置密钥、不回显内容、任务结束整目录删除（`KEEP_TMP=1` 调试时例外）。
-- **工具**：本机直跑需要 `nova` 在 PATH 上、`timeout`（GNU coreutils；
-  macOS 自带 `/usr/bin/timeout` 亦可）；容器跑用下方 Dockerfile 镜像
-  （镜像内已装 `coreutils`/`git`/`bash`）。
+- **The working copy is prepared externally**: a clean copy of the target repo
+  at its baseline commit (a separate directory or worktree is recommended);
+  the harness supplies the prompt. Nova edits that copy in place, and the
+  harness afterwards takes its `git diff` as the predicted patch.
+- **Model credentials**: the caller supplies a `config.json` path holding
+  provider credentials, passed via `SOURCE_CONFIG`. The script only copies it
+  into a temporary `NOVA_HOME` (0600); it embeds no secrets, never echoes the
+  contents, and deletes the whole directory when the task ends (`KEEP_TMP=1`
+  excepted for debugging).
+- **Tools**: running directly on the host needs `nova` on PATH and `timeout`
+  (GNU coreutils; macOS's built-in `/usr/bin/timeout` also works); the
+  container route uses the Dockerfile image below (with `coreutils`/`git`/`bash`
+  already installed).
 
-## 三件套用法
+## Usage: the three steps
 
 ```bash
-# 1) 容器（构建上下文为仓库根）：
+# 1) Container (build context = repo root):
 docker build -f scripts/eval/swebench/Dockerfile -t nova-swebench:pilot .
 docker run --rm -v "$PWD/<workcopy>:/work/<repo>" \
   -v "$PWD/<config.json>:/run/config.json:ro" \
-  nova-swebench:pilot   # 默认冒烟入口 import nova 自检
-# 真实单任务在容器内发（wrapper 已随镜像入 /opt/swebench/）：
+  nova-swebench:pilot   # default smoke entrypoint: import nova self-check
+# Run a real single task inside the container (the wrapper ships in /opt/swebench/):
 #   SOURCE_CONFIG=/run/config.json PROVIDER=<p> MODEL=<m> \
 #     /opt/swebench/run_task.sh /work/<repo> "<prompt>"
 
-# 2) 单任务（host 或容器内均可）：
+# 2) Single task (on the host or in a container):
 SOURCE_CONFIG=/path/to/config.json PROVIDER=<p> MODEL=<m> WALL_SECONDS=1800 \
   scripts/eval/swebench/run_task.sh <workspace> <prompt...>
-# 提示词可改走文件：PROMPT_FILE=task.txt run_task.sh <workspace>
+# The prompt can also come from a file: PROMPT_FILE=task.txt run_task.sh <workspace>
 
-# 3) 不真跑模型、只看拼装结果：
+# 3) Assemble only, without actually running the model:
 DRY_RUN=1 SOURCE_CONFIG=... PROVIDER=<p> MODEL=<m> \
   scripts/eval/swebench/run_task.sh <workspace> <prompt...>
 ```
 
-`run_task.sh` 每次新建临时 `NOVA_HOME`，拷入模板 `permissions.json`
-与调用方的 `config.json`，以该目录为 `NOVA_HOME` 环境变量运行：
+Each `run_task.sh` invocation creates a fresh temporary `NOVA_HOME`, copies in
+the template `permissions.json` and the caller's `config.json`, and runs with
+that directory as the `NOVA_HOME` environment variable:
 
 ```text
 timeout --foreground <WALL_SECONDS> nova run --workspace <repo> \
   --permission-mode acceptEdits [--provider <p>] [--model <m>] <prompt>
 ```
 
-## 权限面说明
+## Permission surface
 
-`permissions.json` 的真实 schema（`nova/tools/permissions.py`、
-`nova/tools/shell/policy.py`，`tests/test_shell_policy.py` 钉死）：
+The real schema of `permissions.json` (`nova/tools/permissions.py`,
+`nova/tools/shell/policy.py`, pinned by `tests/test_shell_policy.py`):
 
-- 位置：`$NOVA_HOME/permissions.json`（`NOVA_HOME` 未设时 `~/.nova`）。
-- `mode`：`ask` | `dontAsk` | `acceptEdits`，无法识别回退 `ask`。
-- `shell.allow`：字符串前缀规则，**大小写不敏感、锚定命令开头逐子命令
-  匹配**（复合命令 `a && b` 逐条判定，`*` 是唯一通配符，其余字符按
-  字面）；判定顺序为 block → allow → workspace scope → ask → 未识别放行。
-  注意 `allow` 在 `block` 之下：任何条目都放行不了 hardline（如 `rm -rf /`）。
-- `tools` 块：per-tool effect（`allow`/`ask`/`deny`），本模板留空 = 全放行
-  （未设即 allow），凭据路径仍由内置规则单独拦截。
+- Location: `$NOVA_HOME/permissions.json` (`~/.nova` when `NOVA_HOME` is unset).
+- `mode`: `ask` | `dontAsk` | `acceptEdits`; unrecognized values fall back to `ask`.
+- `shell.allow`: string-prefix rules, **case-insensitive and anchored at the
+  start of the command, matched per subcommand** (a compound command `a && b`
+  is judged subcommand by subcommand; `*` is the only wildcard, everything
+  else is literal). Evaluation order is block -> allow -> workspace scope ->
+  ask -> allow for anything unrecognized. Note that `allow` sits *below*
+  `block`: no entry can allow a hardline command (such as `rm -rf /`).
+- `tools` block: per-tool effect (`allow`/`ask`/`deny`); leaving this template
+  empty means allow-all (unset = allow), while credential paths are still
+  intercepted separately by built-in rules.
 
-本模板的 `shell.allow` 收窄到试点实际需要的面，每条只覆盖一类命令：
+This template narrows `shell.allow` to what the pilot actually needs, one
+entry per command class:
 
-| 前缀 | 理由 |
+| Prefix | Rationale |
 |---|---|
-| `pytest` / `pytest *` | 单文件/单用例测试命令（裸跑与带参两种形态） |
-| `python -m pytest` / `python -m pytest *` | 同上，经模块方式调用 |
-| `python3 -m pytest` / `python3 -m pytest *` | 同上，SWE 环境镜像里解释器多为 `python3` |
-| `git status` / `git status *` | 只读：看工作区状态 |
-| `git diff` / `git diff *` | 只读：自查改动、收尾留 diff |
-| `python -c *` / `python3 -c *` | 小探针：复现/验证片段 |
+| `pytest` / `pytest *` | Single-file / single-case test commands (bare and with arguments) |
+| `python -m pytest` / `python -m pytest *` | Same, invoked as a module |
+| `python3 -m pytest` / `python3 -m pytest *` | Same; in SWE environment images the interpreter is usually `python3` |
+| `git status` / `git status *` | Read-only: inspect workspace state |
+| `git diff` / `git diff *` | Read-only: review changes, leave a diff at the end |
+| `python -c *` / `python3 -c *` | Small probes: reproduction / verification snippets |
 
-明确**不**预批 `rm`、`curl`、`chmod`、`git push` 等高危前缀：它们仍走
-内置 ask/block 规则。但注意这不是白名单姿态——**未被任何规则命中的命令
-默认放行**（`curl -s https://…` 实测即 `allow`，见下方校验输出）。
-预批列表的作用是让“被内置规则标记、但试点确实需要”的命令免人工确认，
-不是把其余命令关进笼子；真正的硬拦截只有 block 规则与凭据规则。
+High-risk prefixes such as `rm`, `curl`, `chmod`, and `git push` are
+deliberately **not** pre-approved: they still go through the built-in
+ask/block rules. But note this is not a whitelist posture — **a command
+matched by no rule at all is allowed by default** (`curl -s https://...` measured
+`allow`; see the verification output below). The pre-approval list exists so
+that commands flagged by built-in rules but genuinely needed by the pilot do
+not need a human confirmation; it does not cage everything else. The real hard
+stops are the block rules and the credential rules.
 
-模式语义（无人值守下）：`acceptEdits` 只把“改动可证明留在 workspace 内”
-这类 ask 降级放行，凭据类规则（`.env`、`~/.ssh` 等）与 hardline 永不降级；
-其余 ask 在无头运行时被拒绝而非挂起等人。仍会被拒的情形举例：触碰凭据
-路径、命中 block 的命令、workspace 外写入、以及未被预批又命中 ask 规则的
-命令（如 `chmod 777 f`、`git push --force`）。被拒的工具调用由 agent 换
-路径或报告失败，不会卡死整轮。
+Mode semantics (unattended): `acceptEdits` only downgrades asks of the kind
+"the change provably stays inside the workspace"; credential rules (`.env`,
+`~/.ssh`, etc.) and hardlines are never downgraded; any other ask is refused
+rather than blocking forever in a headless run. Examples that are still
+refused: touching credential paths, commands hitting `block`, writes outside
+the workspace, and unapproved commands hitting an ask rule (such as
+`chmod 777 f`, `git push --force`). A refused tool call makes the agent take
+another path or report failure; it never hangs the whole turn.
 
-## 试点 compaction 配置（`config.example.json`）
+## Pilot compaction configuration (`config.example.json`)
 
-本文件只是一个 `compaction` 块**片段**，不是完整 `config.json`：把它的
-`compaction` 块合并进调用方自备的 `config.json`（同名键以片段为准、其余
-块不动、无任何密钥），再经 `SOURCE_CONFIG` 传入 `run_task.sh`。所有键都归属
-`settings.py` 的 `CompactionSettings`（`nova/settings.py:327`），经
-`_parse_compaction_config`（`nova/settings.py:1031`）读入
-`Settings.compaction`（`nova/settings.py:1271`）：
+This file is only a `compaction` block **snippet**, not a complete
+`config.json`: merge its `compaction` block into the caller's own
+`config.json` (snippet keys win on conflict, other blocks untouched, no
+secrets anywhere), then pass it to `run_task.sh` via `SOURCE_CONFIG`. Every
+key belongs to `CompactionSettings` in `settings.py` (`nova/settings.py:327`),
+read via `_parse_compaction_config` (`nova/settings.py:1031`) into
+`Settings.compaction` (`nova/settings.py:1271`):
 
-| 键 | 产品默认 | 试点建议值 | 键名来源 |
+| Key | Product default | Pilot suggestion | Key-name source |
 |---|---|---|---|
-| `snip_max_chars` | 2000 | **12000** | `nova/settings.py:338`，解析 `:1042` |
-| `snip_tool_output_token_budget` | 50000 | **120000** | `nova/settings.py:339`，解析 `:1043` |
-| `snip_preserve_last_n_messages` | 12 | **24** | `nova/settings.py:342`，解析 `:1046`（别名 `snip_preserve_last_n_turns`，`:1048`） |
-| `provider` / `model` | `""` | `""`（占位） | `nova/settings.py:334`，解析 `:1038` |
+| `snip_max_chars` | 2000 | **12000** | `nova/settings.py:338`, parsed at `:1042` |
+| `snip_tool_output_token_budget` | 50000 | **120000** | `nova/settings.py:339`, parsed at `:1043` |
+| `snip_preserve_last_n_messages` | 12 | **24** | `nova/settings.py:342`, parsed at `:1046` (alias `snip_preserve_last_n_turns`, `:1048`) |
+| `provider` / `model` | `""` | `""` (placeholder) | `nova/settings.py:334`, parsed at `:1038` |
 
-理由：默认 2000 字符会把一条 pytest 失败输出拦腰截断，中段报错细节在
-Layer 1 snip 后即丢，agent 只能重跑命令碰运气。试点把单条工具结果截断线
-放宽到 12000 字符、最近工具输出的原文总预算放宽到 120000 token、原文保留
-的最近消息由 12 条翻倍到 24 条，让跨多轮的报错/栈段在上下文里活得更久。
+Rationale: the default 2000 characters truncates a pytest failure output
+mid-stream, and the error details in the middle are lost right after the
+Layer 1 snip, leaving the agent to rerun commands and hope. The pilot raises
+the per-tool-result truncation line to 12000 characters, the total
+verbatim budget for recent tool outputs to 120000 tokens, and the number of
+recent messages kept verbatim from 12 to 24, so multi-turn error/stack
+details survive in context longer.
 
-代价（权衡，须知情）：保留越多，上下文占用越高——Layer 2 摘要触发得更晚、
-每轮携带的历史更长、token 成本随任务轮次线性上升；长任务里它挤压的是
-“新一轮测试输出”的可用空间。以上阈值是**在模板中固定的试点值，非产品
-默认**，只对隔离的试点 `NOVA_HOME` 生效，不要回写常驻环境。模型窗口若
-小于约 256k，`snip_tool_output_token_budget` 应下调到窗口的一半左右。
+Cost (a trade-off to accept knowingly): keeping more raises context usage —
+Layer 2 summarization triggers later, each turn carries more history, and
+token cost grows linearly with task turns; on long tasks what it squeezes is
+the room available for "the next round of test output". These thresholds are
+**pilot values fixed in the template, not product defaults**, effective only
+in the isolated pilot `NOVA_HOME`; do not write them back to the resident
+environment. If the model window is smaller than ~256k, lower
+`snip_tool_output_token_budget` to roughly half the window.
 
-`provider`/`model` 在 `compaction` 块里是摘要模型的路由：空串表示用
-agent 自己的路由摘要（`nova/settings.py:330`）。模板保持空串（占位），
-需要小模型做摘要时才填真实别名；试点 agent 本身的 provider/model 仍走
-`run_task.sh` 的 `PROVIDER`/`MODEL`，与此无关。
+In the `compaction` block, `provider`/`model` route the summarization model:
+an empty string means summarize via the agent's own route
+(`nova/settings.py:330`). The template keeps them empty (placeholder); fill
+in a real alias only when a small model should summarize. The pilot agent's
+own provider/model still go through `PROVIDER`/`MODEL` in `run_task.sh` and
+are unrelated.
 
-实测：模板经 `nova/settings.py` 的真实解析函数验证，输出
-`snip_max_chars: default=2000 -> pilot=12000`、
-`snip_tool_output_token_budget: default=50000 -> pilot=120000`、
-`snip_preserve_last_n_messages: default=12 -> pilot=24`，`PARSE_OK`；
-`python -m json.tool` 校验合法。
+Measured: the template was verified through the real parsing functions in
+`nova/settings.py`, producing `snip_max_chars: default=2000 -> pilot=12000`,
+`snip_tool_output_token_budget: default=50000 -> pilot=120000`,
+`snip_preserve_last_n_messages: default=12 -> pilot=24`, and `PARSE_OK`;
+`python -m json.tool` confirms it is valid JSON.
 
-## 退出码表
+## Exit code table
 
-| 码 | 语义 |
+| Code | Meaning |
 |---|---|
-| 0 | agent 本轮正常结束（他是否改对由外部 harness 判分） |
-| 124 | 墙钟到期被 `timeout` 终止（未用 `--preserve-status`，故可与失败区分） |
-| 1 | `nova run` 失败（error/cancelled 帧）或本脚本前置检查失败 |
-| 2 | 本轮停在需要人类处（input/approval-required 帧，即权限面拒绝了关键调用） |
-| 64 | 用法错误：缺 workspace/prompt 或 `SOURCE_CONFIG` 不可读 |
-| 127 | PATH 上找不到 `timeout` 或 nova 可执行文件 |
-| 其他非零 | `nova run` 原样透传（如 130 中断） |
+| 0 | The agent turn ended normally (whether it fixed anything is scored by the external harness) |
+| 124 | Wall clock expired and `timeout` killed the turn (no `--preserve-status`, so it is distinguishable from failure) |
+| 1 | `nova run` failed (error/cancelled frame), or this script's pre-flight checks failed |
+| 2 | The turn stopped needing a human (input/approval-required frame — the permission surface refused a critical call) |
+| 64 | Usage error: missing workspace/prompt, or `SOURCE_CONFIG` unreadable |
+| 127 | `timeout` or the nova executable not found on PATH |
+| Other non-zero | Passed through from `nova run` unchanged (e.g. 130 interruption) |
 
-## 与现行实现的偏差（如实记录，试点前须处理）
+## Deviations from the current implementation (recorded as-is; resolve before the pilot)
 
-1. **`--config` 不是路径参数。** 现行 CLI 的 `nova run --config` 接受
-   可重复的 `KEY=VALUE` 覆盖（`nova/__main__.py`、`nova/cli/console.py`），
-   把 `<tmp>/config.json` 传给它会被当设置名拒绝。凭据的正确投递方式是
-   `NOVA_HOME` 目录里的 `config.json`，本脚本即如此；故任务描述里
-   `--config <tmp NOVA_HOME>/config.json` 的拼法未照抄。
-2. **`--permission-mode` 尚未落地。** 本脚手架按并行 lane 的确切拼写
-   `--permission-mode acceptEdits` 传参，但当前 `__main__.py` 无此参数，
-   且 `nova run` 在 `nova/cli/console.py` 把本轮模式硬编码为 `dontAsk`
-   （覆盖 `permissions.json` 的 `mode`）。该 lane 合入前真实运行会因未知
-   参数以码 2 退出；合入后无需改脚本。试点启动前须确认此依赖已满足。
-3. **裸前缀的边界。** `pytest` 这类无尾随空格的条目是锚定前缀而非词匹配，
-   也会命中 `pytestxyz` 之类同前缀可执行名；内置 ask 规则基本不以这类名
-   为目标，残余风险低，收窄时可改只保留带 `*` 的形态（裸 `pytest` 本就会
-   被默认放行）。
+1. **`--config` is not a path argument.** The current CLI's
+   `nova run --config` accepts repeatable `KEY=VALUE` overrides
+   (`nova/__main__.py`, `nova/cli/console.py`); passing `<tmp>/config.json`
+   to it would be rejected as a setting name. The correct way to deliver
+   credentials is the `config.json` inside the `NOVA_HOME` directory, which
+   is what this script does; the `--config <tmp NOVA_HOME>/config.json`
+   spelling in the task description was therefore not copied verbatim.
+2. **`--permission-mode` has not landed yet.** This scaffolding passes
+   `--permission-mode acceptEdits` with the exact spelling of the parallel
+   lane, but the current `__main__.py` has no such parameter, and
+   `nova run` in `nova/cli/console.py` hardcodes this turn's mode to
+   `dontAsk` (overriding the `mode` in `permissions.json`). Until that lane
+   lands, a real run exits with code 2 on the unknown argument; once it
+   lands, no script change is needed. Confirm this dependency is satisfied
+   before starting the pilot.
+3. **Bare-prefix boundaries.** An entry like `pytest` with no trailing space
+   is an anchored prefix, not a word match, so it also hits same-prefix
+   executable names like `pytestxyz`; built-in ask rules hardly target such
+   names, so the residual risk is low, and when narrowing you may keep only
+   the `*` forms (bare `pytest` is allowed by default anyway).
 
-## 校验命令与实测输出
+## Verification commands and measured output
 
-权限模板必须经仓库解析代码验证（`load_permission_mode` +
-`load_rule_set`，即 `nova/tools/permissions.py` 与
-`nova/tools/shell/policy.py`）：
+The permission template must be verified through the repo's parsing code
+(`load_permission_mode` + `load_rule_set`, i.e. `nova/tools/permissions.py`
+and `nova/tools/shell/policy.py`):
 
 ```bash
 .venv/bin/python - <<'PY'
@@ -180,7 +210,7 @@ for cmd in ["pytest", "pytest tests/test_x.py -q", "python -m pytest tests/", "p
 PY
 ```
 
-实测输出（2026-12-24，本机 `.venv`）：
+Measured output (2026-12-24, local `.venv`):
 
 ```text
 mode: acceptEdits
@@ -197,36 +227,48 @@ allow  approval=False curl -s https://example.com
 ask    approval=True git push --force
 ```
 
-脚本与镜像的静态/伪造验证（不真跑模型）：
+Static / fabricated verification of the script and image (no real model runs):
 
 ```bash
-bash -n scripts/eval/swebench/run_task.sh   # 本次实测：通过（无输出）
+bash -n scripts/eval/swebench/run_task.sh   # this run: passed (no output)
 DRY_RUN=1 SOURCE_CONFIG=<config.json> PROVIDER=p MODEL=m \
   scripts/eval/swebench/run_task.sh <ws> fix the bug
-# 实测拼装：timeout --foreground 1800 <nova> run --workspace <ws> \
+# Measured assembly: timeout --foreground 1800 <nova> run --workspace <ws> \
 #   --permission-mode acceptEdits --provider p --model m fix\ the\ bug
 ```
 
-本机另以假 `nova` 可执行文件验证了退出码透传（假进程退出 7 → wrapper
-退出 7）、墙钟超时（`WALL_SECONDS=1` 对 sleep 5 的假进程 → 124）与
-缺 `SOURCE_CONFIG` 时以 64 退出，均与上表一致。Dockerfile 的
-`docker build` 本机因 daemon 未运行未能构建（`docker info` 与
-`docker build` 均报连接 `/var/run/docker.sock` 失败），仅做静态检查；
-镜像内冒烟入口 `python -c "import nova.__main__; print(nova.__version__)"`
-已在本机 `.venv` 以同一表达式验证可运行（输出版本号、退出 0）。
-试点启动前须在有 daemon 的环境真构建一次。
+Exit-code pass-through was also verified locally with a fake `nova`
+executable (fake process exit 7 -> wrapper exit 7), the wall-clock timeout
+(`WALL_SECONDS=1` against a fake process sleeping 5 -> 124), and exit 64 when
+`SOURCE_CONFIG` is missing — all matching the table above. The Dockerfile's
+`docker build` could not run on this machine because the daemon was not
+running (`docker info` and `docker build` both failed to connect to
+`/var/run/docker.sock`), so only static checks were done; the in-image smoke
+entrypoint `python -c "import nova.__main__; print(nova.__version__)"` was
+verified runnable as the same expression in this machine's `.venv` (prints
+the version, exit 0). Build the image for real once in an environment with a
+daemon before starting the pilot.
 
-## 残余风险
+## Residual risks
 
-- 上述偏差 1、2 是试点硬前置，尤其第 2 条：lane 未合入前脚手架不可用，
-  且 `dontAsk` 硬编码意味着即便绕过参数报错，`acceptEdits` 的降级放行
-  也不会生效（未预批的 ask 一律拒绝，可能误伤合法的 workspace 内变异）。
-- 权限面不是白名单：未命中规则的命令默认放行（含裸 `curl`）；试点环境
-  若要求网络侧零信任，需在容器网络层另行隔离，本目录不提供。
-- `python -c *` 预批等于预批任意代码执行；这是为复现探针保留的口，
-  仅在一次性工作副本 + 容器/隔离环境中可接受，勿带入常驻环境。
-- 基础镜像 `python:3.12-slim` 未按目标仓库官方环境对齐：不同仓库的测试
-  依赖（系统库、解释器版本）须在真跑前逐仓验证；pip 按 `pyproject.toml`
-  解析，不锁 `uv.lock`，构建可复现性弱于锁文件路线。
-- `run_task.sh` 的清理仅对本脚本 `mktemp` 的目录做 `rm -rf`（带前缀断言）；
-  临时目录含凭据副本，`KEEP_TMP=1` 调试后须自行删除。
+- Deviations 1 and 2 above are hard prerequisites for the pilot, especially
+  deviation 2: the scaffolding is unusable until that lane lands, and the
+  hardcoded `dontAsk` means that even if the unknown-argument error were
+  bypassed, `acceptEdits` downgrades would not take effect (unapproved asks
+  are all refused, which may block legitimate in-workspace mutations).
+- The permission surface is not a whitelist: commands matching no rule are
+  allowed by default (including bare `curl`); if the pilot environment
+  requires zero network trust, isolate at the container network layer
+  instead — this directory provides no such isolation.
+- Pre-approving `python -c *` equals pre-approving arbitrary code execution;
+  this opening is kept for reproduction probes and is acceptable only in a
+  throwaway working copy plus a container/isolated environment. Do not carry
+  it into the resident environment.
+- The base image `python:3.12-slim` is not aligned with each target repo's
+  official environment: test dependencies (system libraries, interpreter
+  versions) differ per repo and must be verified repo by repo before real
+  runs; pip resolves from `pyproject.toml` without locking `uv.lock`, so
+  build reproducibility is weaker than a lockfile route.
+- `run_task.sh` cleanup only `rm -rf`s directories created by this script's
+  own `mktemp` (with a prefix assertion); the temporary directory holds a
+  credential copy — delete it yourself after debugging with `KEEP_TMP=1`.

@@ -1,0 +1,462 @@
+{
+  "dataset": "princeton-nlp/SWE-bench_Verified",
+  "split": "test",
+  "seed": 20261226,
+  "hash_formula": "sha256(f'{seed}:{instance_id}') ascending within repo",
+  "target_total": 30,
+  "pool_total": 500,
+  "excluded_smoke_ids": [
+    "sympy__sympy-20916",
+    "django__django-16819"
+  ],
+  "allocation_rule": "per-repo quota = target * repo_pool_count / pool_total, largest-remainder rounding to exactly target; within repo sha256(seed:instance_id) ascending; manifest order is round-robin across repos (largest allocation first); batch = manifest position chunked by 6",
+  "batch_size": 6,
+  "distribution": [
+    {
+      "repo": "django/django",
+      "pool_count": 231,
+      "pool_share": 0.462,
+      "allocated": 14,
+      "allocated_share": 0.4667
+    },
+    {
+      "repo": "sympy/sympy",
+      "pool_count": 75,
+      "pool_share": 0.15,
+      "allocated": 5,
+      "allocated_share": 0.1667
+    },
+    {
+      "repo": "sphinx-doc/sphinx",
+      "pool_count": 44,
+      "pool_share": 0.088,
+      "allocated": 3,
+      "allocated_share": 0.1
+    },
+    {
+      "repo": "matplotlib/matplotlib",
+      "pool_count": 34,
+      "pool_share": 0.068,
+      "allocated": 2,
+      "allocated_share": 0.0667
+    },
+    {
+      "repo": "scikit-learn/scikit-learn",
+      "pool_count": 32,
+      "pool_share": 0.064,
+      "allocated": 2,
+      "allocated_share": 0.0667
+    },
+    {
+      "repo": "astropy/astropy",
+      "pool_count": 22,
+      "pool_share": 0.044,
+      "allocated": 1,
+      "allocated_share": 0.0333
+    },
+    {
+      "repo": "pydata/xarray",
+      "pool_count": 22,
+      "pool_share": 0.044,
+      "allocated": 1,
+      "allocated_share": 0.0333
+    },
+    {
+      "repo": "pytest-dev/pytest",
+      "pool_count": 19,
+      "pool_share": 0.038,
+      "allocated": 1,
+      "allocated_share": 0.0333
+    },
+    {
+      "repo": "pylint-dev/pylint",
+      "pool_count": 10,
+      "pool_share": 0.02,
+      "allocated": 1,
+      "allocated_share": 0.0333
+    },
+    {
+      "repo": "psf/requests",
+      "pool_count": 8,
+      "pool_share": 0.016,
+      "allocated": 0,
+      "allocated_share": 0.0
+    },
+    {
+      "repo": "mwaskom/seaborn",
+      "pool_count": 2,
+      "pool_share": 0.004,
+      "allocated": 0,
+      "allocated_share": 0.0
+    },
+    {
+      "repo": "pallets/flask",
+      "pool_count": 1,
+      "pool_share": 0.002,
+      "allocated": 0,
+      "allocated_share": 0.0
+    }
+  ],
+  "instances": [
+    {
+      "instance_id": "django__django-15563",
+      "repo": "django/django",
+      "base_commit": "9ffd4eae2ce7a7100c98f681e2b6ab818df384a4",
+      "version": "4.1",
+      "FAIL_TO_PASS_count": 2,
+      "PASS_TO_PASS_count": 29,
+      "stratum_index": 1,
+      "selection_rank_within_repo": 1,
+      "batch": 1,
+      "batch_position": 1
+    },
+    {
+      "instance_id": "sympy__sympy-13091",
+      "repo": "sympy/sympy",
+      "base_commit": "d1320814eda6549996190618a21eaf212cfd4d1e",
+      "version": "1.1",
+      "FAIL_TO_PASS_count": 2,
+      "PASS_TO_PASS_count": 89,
+      "stratum_index": 2,
+      "selection_rank_within_repo": 1,
+      "batch": 1,
+      "batch_position": 2
+    },
+    {
+      "instance_id": "sphinx-doc__sphinx-9591",
+      "repo": "sphinx-doc/sphinx",
+      "base_commit": "9ed054279aeffd5b1d0642e2d24a8800389de29f",
+      "version": "4.2",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 44,
+      "stratum_index": 3,
+      "selection_rank_within_repo": 1,
+      "batch": 1,
+      "batch_position": 3
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-22871",
+      "repo": "matplotlib/matplotlib",
+      "base_commit": "a7b7260bf06c20d408215d95ce20a1a01c12e5b1",
+      "version": "3.5",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 88,
+      "stratum_index": 4,
+      "selection_rank_within_repo": 1,
+      "batch": 1,
+      "batch_position": 4
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-26323",
+      "repo": "scikit-learn/scikit-learn",
+      "base_commit": "586f4318ffcdfbd9a1093f35ad43e81983740b66",
+      "version": "1.3",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 188,
+      "stratum_index": 5,
+      "selection_rank_within_repo": 1,
+      "batch": 1,
+      "batch_position": 5
+    },
+    {
+      "instance_id": "astropy__astropy-8707",
+      "repo": "astropy/astropy",
+      "base_commit": "a85a0747c54bac75e9c3b2fe436b105ea029d6cf",
+      "version": "3.1",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 11,
+      "stratum_index": 6,
+      "selection_rank_within_repo": 1,
+      "batch": 1,
+      "batch_position": 6
+    },
+    {
+      "instance_id": "pydata__xarray-6599",
+      "repo": "pydata/xarray",
+      "base_commit": "6bb2b855498b5c68d7cca8cceb710365d58e6048",
+      "version": "2022.03",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 264,
+      "stratum_index": 7,
+      "selection_rank_within_repo": 1,
+      "batch": 2,
+      "batch_position": 1
+    },
+    {
+      "instance_id": "pylint-dev__pylint-4604",
+      "repo": "pylint-dev/pylint",
+      "base_commit": "1e55ae64624d28c5fe8b63ad7979880ee2e6ef3f",
+      "version": "2.9",
+      "FAIL_TO_PASS_count": 21,
+      "PASS_TO_PASS_count": 0,
+      "stratum_index": 8,
+      "selection_rank_within_repo": 1,
+      "batch": 2,
+      "batch_position": 2
+    },
+    {
+      "instance_id": "pytest-dev__pytest-10356",
+      "repo": "pytest-dev/pytest",
+      "base_commit": "3c1534944cbd34e8a41bc9e76818018fadefc9a1",
+      "version": "7.2",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 79,
+      "stratum_index": 9,
+      "selection_rank_within_repo": 1,
+      "batch": 2,
+      "batch_position": 3
+    },
+    {
+      "instance_id": "django__django-14122",
+      "repo": "django/django",
+      "base_commit": "bc04941bf811d1ea2c79fb7fc20457ed2c7e3410",
+      "version": "4.0",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 26,
+      "stratum_index": 10,
+      "selection_rank_within_repo": 2,
+      "batch": 2,
+      "batch_position": 4
+    },
+    {
+      "instance_id": "sympy__sympy-22080",
+      "repo": "sympy/sympy",
+      "base_commit": "3f8c8c2377cb8e0daaf8073e8d03ac7d87580813",
+      "version": "1.10",
+      "FAIL_TO_PASS_count": 3,
+      "PASS_TO_PASS_count": 91,
+      "stratum_index": 11,
+      "selection_rank_within_repo": 2,
+      "batch": 2,
+      "batch_position": 5
+    },
+    {
+      "instance_id": "sphinx-doc__sphinx-10435",
+      "repo": "sphinx-doc/sphinx",
+      "base_commit": "f1061c012e214f16fd8790dec3c283d787e3daa8",
+      "version": "5.0",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 74,
+      "stratum_index": 12,
+      "selection_rank_within_repo": 2,
+      "batch": 2,
+      "batch_position": 6
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-20488",
+      "repo": "matplotlib/matplotlib",
+      "base_commit": "b7ce415c15eb39b026a097a2865da73fbcf15c9c",
+      "version": "3.4",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 111,
+      "stratum_index": 13,
+      "selection_rank_within_repo": 2,
+      "batch": 3,
+      "batch_position": 1
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-12682",
+      "repo": "scikit-learn/scikit-learn",
+      "base_commit": "d360ffa7c5896a91ae498b3fb9cf464464ce8f34",
+      "version": "0.22",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 66,
+      "stratum_index": 14,
+      "selection_rank_within_repo": 2,
+      "batch": 3,
+      "batch_position": 2
+    },
+    {
+      "instance_id": "django__django-16256",
+      "repo": "django/django",
+      "base_commit": "76e37513e22f4d9a01c7f15eee36fe44388e6670",
+      "version": "4.2",
+      "FAIL_TO_PASS_count": 9,
+      "PASS_TO_PASS_count": 53,
+      "stratum_index": 15,
+      "selection_rank_within_repo": 3,
+      "batch": 3,
+      "batch_position": 3
+    },
+    {
+      "instance_id": "sympy__sympy-16597",
+      "repo": "sympy/sympy",
+      "base_commit": "6fd65310fa3167b9626c38a5487e171ca407d988",
+      "version": "1.5",
+      "FAIL_TO_PASS_count": 3,
+      "PASS_TO_PASS_count": 74,
+      "stratum_index": 16,
+      "selection_rank_within_repo": 3,
+      "batch": 3,
+      "batch_position": 4
+    },
+    {
+      "instance_id": "sphinx-doc__sphinx-9602",
+      "repo": "sphinx-doc/sphinx",
+      "base_commit": "6c38f68dae221e8cfc70c137974b8b88bd3baaab",
+      "version": "4.2",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 45,
+      "stratum_index": 17,
+      "selection_rank_within_repo": 3,
+      "batch": 3,
+      "batch_position": 5
+    },
+    {
+      "instance_id": "django__django-14089",
+      "repo": "django/django",
+      "base_commit": "d01709aae21de9cd2565b9c52f32732ea28a2d98",
+      "version": "4.0",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 43,
+      "stratum_index": 18,
+      "selection_rank_within_repo": 4,
+      "batch": 3,
+      "batch_position": 6
+    },
+    {
+      "instance_id": "sympy__sympy-17139",
+      "repo": "sympy/sympy",
+      "base_commit": "1d3327b8e90a186df6972991963a5ae87053259d",
+      "version": "1.5",
+      "FAIL_TO_PASS_count": 2,
+      "PASS_TO_PASS_count": 67,
+      "stratum_index": 19,
+      "selection_rank_within_repo": 4,
+      "batch": 4,
+      "batch_position": 1
+    },
+    {
+      "instance_id": "django__django-12663",
+      "repo": "django/django",
+      "base_commit": "fa5e7e46d875d4143510944f19d79df7b1739bab",
+      "version": "3.1",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 135,
+      "stratum_index": 20,
+      "selection_rank_within_repo": 5,
+      "batch": 4,
+      "batch_position": 2
+    },
+    {
+      "instance_id": "sympy__sympy-23534",
+      "repo": "sympy/sympy",
+      "base_commit": "832c24fec1046eaa544a4cab4c69e3af3e651759",
+      "version": "1.11",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 11,
+      "stratum_index": 21,
+      "selection_rank_within_repo": 5,
+      "batch": 4,
+      "batch_position": 3
+    },
+    {
+      "instance_id": "django__django-14672",
+      "repo": "django/django",
+      "base_commit": "00ea883ef56fb5e092cbe4a6f7ff2e7470886ac4",
+      "version": "4.0",
+      "FAIL_TO_PASS_count": 168,
+      "PASS_TO_PASS_count": 0,
+      "stratum_index": 22,
+      "selection_rank_within_repo": 6,
+      "batch": 4,
+      "batch_position": 4
+    },
+    {
+      "instance_id": "django__django-13128",
+      "repo": "django/django",
+      "base_commit": "2d67222472f80f251607ae1b720527afceba06ad",
+      "version": "3.2",
+      "FAIL_TO_PASS_count": 7,
+      "PASS_TO_PASS_count": 134,
+      "stratum_index": 23,
+      "selection_rank_within_repo": 7,
+      "batch": 4,
+      "batch_position": 5
+    },
+    {
+      "instance_id": "django__django-13417",
+      "repo": "django/django",
+      "base_commit": "71ae1ab0123582cc5bfe0f7d5f4cc19a9412f396",
+      "version": "3.2",
+      "FAIL_TO_PASS_count": 2,
+      "PASS_TO_PASS_count": 280,
+      "stratum_index": 24,
+      "selection_rank_within_repo": 8,
+      "batch": 4,
+      "batch_position": 6
+    },
+    {
+      "instance_id": "django__django-16116",
+      "repo": "django/django",
+      "base_commit": "5d36a8266c7d5d1994d7a7eeb4016f80d9cb0401",
+      "version": "4.2",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 137,
+      "stratum_index": 25,
+      "selection_rank_within_repo": 9,
+      "batch": 5,
+      "batch_position": 1
+    },
+    {
+      "instance_id": "django__django-16315",
+      "repo": "django/django",
+      "base_commit": "7d5329852f19c6ae78c6f6f3d3e41835377bf295",
+      "version": "4.2",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 42,
+      "stratum_index": 26,
+      "selection_rank_within_repo": 10,
+      "batch": 5,
+      "batch_position": 2
+    },
+    {
+      "instance_id": "django__django-12406",
+      "repo": "django/django",
+      "base_commit": "335c9c94acf263901fb023404408880245b0c4b4",
+      "version": "3.1",
+      "FAIL_TO_PASS_count": 3,
+      "PASS_TO_PASS_count": 165,
+      "stratum_index": 27,
+      "selection_rank_within_repo": 11,
+      "batch": 5,
+      "batch_position": 3
+    },
+    {
+      "instance_id": "django__django-11820",
+      "repo": "django/django",
+      "base_commit": "c2678e49759e5c4c329bff0eeca2886267005d21",
+      "version": "3.1",
+      "FAIL_TO_PASS_count": 2,
+      "PASS_TO_PASS_count": 61,
+      "stratum_index": 28,
+      "selection_rank_within_repo": 12,
+      "batch": 5,
+      "batch_position": 4
+    },
+    {
+      "instance_id": "django__django-14631",
+      "repo": "django/django",
+      "base_commit": "84400d2e9db7c51fee4e9bb04c028f665b8e7624",
+      "version": "4.0",
+      "FAIL_TO_PASS_count": 2,
+      "PASS_TO_PASS_count": 117,
+      "stratum_index": 29,
+      "selection_rank_within_repo": 13,
+      "batch": 5,
+      "batch_position": 5
+    },
+    {
+      "instance_id": "django__django-13297",
+      "repo": "django/django",
+      "base_commit": "8954f255bbf5f4ee997fd6de62cb50fc9b5dd697",
+      "version": "3.2",
+      "FAIL_TO_PASS_count": 1,
+      "PASS_TO_PASS_count": 52,
+      "stratum_index": 30,
+      "selection_rank_within_repo": 14,
+      "batch": 5,
+      "batch_position": 6
+    }
+  ]
+}

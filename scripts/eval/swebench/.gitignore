@@ -1,0 +1,6 @@
+.venv-harness/
+results-smoke/
+results-formal/*
+!results-formal/manifest.json
+!results-formal/progress.json
+__pycache__/

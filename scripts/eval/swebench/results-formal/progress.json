@@ -1,0 +1,57 @@
+{
+  "batch": 1,
+  "batch_total": 6,
+  "graded": 0,
+  "resolved": 0,
+  "mean_nova_elapsed_s": null,
+  "instances": {
+    "django__django-15563": {
+      "resolved": null,
+      "patch_bytes": null,
+      "nova_elapsed_s": null,
+      "grade_elapsed_s": null,
+      "tokens": null,
+      "failure_mode": null
+    },
+    "sympy__sympy-13091": {
+      "resolved": null,
+      "patch_bytes": null,
+      "nova_elapsed_s": null,
+      "grade_elapsed_s": null,
+      "tokens": null,
+      "failure_mode": null
+    },
+    "sphinx-doc__sphinx-9591": {
+      "resolved": null,
+      "patch_bytes": null,
+      "nova_elapsed_s": null,
+      "grade_elapsed_s": null,
+      "tokens": null,
+      "failure_mode": null
+    },
+    "matplotlib__matplotlib-22871": {
+      "resolved": null,
+      "patch_bytes": null,
+      "nova_elapsed_s": null,
+      "grade_elapsed_s": null,
+      "tokens": null,
+      "failure_mode": null
+    },
+    "scikit-learn__scikit-learn-26323": {
+      "resolved": null,
+      "patch_bytes": null,
+      "nova_elapsed_s": null,
+      "grade_elapsed_s": null,
+      "tokens": null,
+      "failure_mode": null
+    },
+    "astropy__astropy-8707": {
+      "resolved": null,
+      "patch_bytes": null,
+      "nova_elapsed_s": null,
+      "grade_elapsed_s": null,
+      "tokens": null,
+      "failure_mode": null
+    }
+  }
+}

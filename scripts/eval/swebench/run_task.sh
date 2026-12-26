@@ -18,6 +18,7 @@
 #                   never written back. Required.
 #   PROVIDER        Passed as `nova run --provider` when set.
 #   MODEL           Passed as `nova run --model` when set.
+#   TEMPERATURE     Passed as `nova run --temperature` when set (e.g. 0).
 #   WALL_SECONDS    Wall-clock budget for the whole turn (default 1800).
 #   NOVA_BIN        Nova executable (default: nova on PATH).
 #   PERMISSIONS_TEMPLATE
@@ -27,6 +28,15 @@
 #   KEEP_TMP        1 = keep the temporary NOVA_HOME (debugging).
 #   DRY_RUN         1 = print the assembled command (and where the files
 #                   were copied) and exit 0 without running the model.
+#   NOVA_HOME_DIR   Persistent NOVA_HOME directory (e.g. a bind mount into
+#                   results); when set it is used as-is and never deleted.
+#                   Unset keeps the throwaway mktemp behaviour.
+#   NDJSON_OUT      File the `nova run --output-format ndjson` stdout is
+#                   written to. Unset = ndjson goes to this process's stdout.
+#   USAGE_OUT       When set, usage.json is extracted from NDJSON_OUT via
+#                   extract_usage.py beside this script (best-effort: an
+#                   extraction failure is recorded in the file, exit code
+#                   of the run is unchanged).
 #
 # Exit codes:
 #   0    agent turn completed normally
@@ -38,7 +48,7 @@
 #   Any other non-zero is passed through from `nova run` unchanged.
 #
 # Two deviations from the naive spelling, both forced by the current CLI
-# (see README.md "与现行实现的偏差"):
+# (see README.md "Deviations from the current implementation"):
 #   * credentials arrive via $NOVA_HOME/config.json, NOT via a --config
 #     path argument: `nova run --config` takes repeatable KEY=VALUE
 #     overrides, so `--config <path>.json` would be parsed as a setting
@@ -103,8 +113,19 @@ command -v "$NOVA_BIN" >/dev/null 2>&1 || {
 }
 
 # --- isolated NOVA_HOME ---------------------------------------------------
-TMP_NOVA_HOME="$(mktemp -d "${TMPDIR:-/tmp}/nova-swebench.XXXXXXXX")"
+# NOVA_HOME_DIR (bind-mounted results dir) wins and is never deleted;
+# otherwise a throwaway mktemp dir is used unless KEEP_TMP=1.
+TMP_NOVA_HOME=""
+if [ -n "${NOVA_HOME_DIR:-}" ]; then
+    mkdir -p "$NOVA_HOME_DIR"
+    TMP_NOVA_HOME="$NOVA_HOME_DIR"
+else
+    TMP_NOVA_HOME="$(mktemp -d "${TMPDIR:-/tmp}/nova-swebench.XXXXXXXX")"
+fi
 cleanup() {
+    if [ -n "${NOVA_HOME_DIR:-}" ]; then
+        return 0
+    fi
     if [ "$KEEP_TMP" != "1" ]; then
         # only ever the directory mktemp just made for this run
         case "$TMP_NOVA_HOME" in
@@ -123,10 +144,12 @@ chmod 600 "$TMP_NOVA_HOME/config.json"
 # --- assemble + run ---------------------------------------------------------
 CMD=(timeout --foreground "$WALL_SECONDS"
      "$NOVA_BIN" run
+     --output-format ndjson
      --workspace "$WORKSPACE"
      --permission-mode "$PERMISSION_MODE")
 [ -n "${PROVIDER:-}" ] && CMD+=(--provider "$PROVIDER")
 [ -n "${MODEL:-}" ] && CMD+=(--model "$MODEL")
+[ -n "${TEMPERATURE:-}" ] && CMD+=(--temperature "$TEMPERATURE")
 CMD+=("$PROMPT")
 
 if [ "$DRY_RUN" = "1" ]; then
@@ -136,5 +159,20 @@ if [ "$DRY_RUN" = "1" ]; then
     exit 0
 fi
 
-NOVA_HOME="$TMP_NOVA_HOME" "${CMD[@]}"
-exit $?
+RUN_RC=0
+if [ -n "${NDJSON_OUT:-}" ]; then
+    mkdir -p "$(dirname "$NDJSON_OUT")"
+    NOVA_HOME="$TMP_NOVA_HOME" "${CMD[@]}" > "$NDJSON_OUT" || RUN_RC=$?
+else
+    NOVA_HOME="$TMP_NOVA_HOME" "${CMD[@]}" || RUN_RC=$?
+fi
+
+# Best-effort usage extraction; never changes RUN_RC.
+if [ -n "${USAGE_OUT:-}" ] && [ -n "${NDJSON_OUT:-}" ]; then
+    mkdir -p "$(dirname "$USAGE_OUT")"
+    python3 "$SCRIPT_DIR/extract_usage.py" "$NDJSON_OUT" "$USAGE_OUT" \
+        --exit-code "$RUN_RC" --instance-id "${INSTANCE_ID:-}" \
+        || printf '{"instance_id": "%s", "exit_code": %s, "tokens": {"input": null, "output": null, "total": null}, "error": "extractor_failed", "usage_raw": null}\n' \
+            "${INSTANCE_ID:-}" "$RUN_RC" > "$USAGE_OUT"
+fi
+exit $RUN_RC
