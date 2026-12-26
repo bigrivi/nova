@@ -1,5 +1,6 @@
+import { useTerminalDimensions } from "@opentui/react";
 import { useTheme } from "../../../context/theme.tsx";
-import { plural, RESULT_LIMITS } from "../format/text.ts";
+import { plural, RESULT_LIMITS, truncateToWidth } from "../format/text.ts";
 import type { ResultView } from "../types.ts";
 import { DiffView } from "./DiffView.tsx";
 
@@ -30,6 +31,7 @@ export function ResultBlock({
     onToggle?: () => void;
 }) {
     const theme = useTheme();
+    const dimensions = useTerminalDimensions();
     if (view.kind === "none") return null;
     if (view.kind === "diff") {
         return (
@@ -49,6 +51,8 @@ export function ResultBlock({
     const visible =
         view.hiddenAt === "top" ? lines.slice(hidden) : lines.slice(0, lines.length - hidden);
     const lineColor = tone === "base" ? theme.text.base : theme.text.muted;
+    const columns = dimensions.width > 0 ? dimensions.width : 80;
+    const maxLineWidth = Math.max(20, columns - 4);
     // Expanded output is capped too; collapsing would not reveal more, so the
     // label stops offering an expand that cannot help.
     const hintRow = hint ? (
@@ -69,7 +73,9 @@ export function ResultBlock({
                 <text
                     key={index}
                     fg={lineColor}
-                    content={`${index === 0 ? "  └ " : "    "}${line}`}
+                    content={`${index === 0 ? "  └ " : "    "}${
+                        expanded ? line : truncateToWidth(line, maxLineWidth)
+                    }`}
                 />
             ))}
             {view.hiddenAt === "bottom" ? hintRow : null}

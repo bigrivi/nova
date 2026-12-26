@@ -151,3 +151,27 @@ test("renderers hand over complete output so the fold can count", async () => {
         }
     }
 });
+
+test("collapsed lines truncate to the terminal width with an ellipsis", async () => {
+    const longLine = `docs/configuration/settings.md:55: ${"x".repeat(200)} TAILSENTINEL`;
+    const collapsed = (
+        await frame(
+            await render(
+                { kind: "lines", lines: [longLine], hiddenAt: "top" },
+            ),
+        )
+    ).join("\n");
+    expect(collapsed).toContain("…");
+    expect(collapsed).not.toContain("TAILSENTINEL");
+
+    const expanded = (
+        await frame(
+            await render(
+                { kind: "lines", lines: [longLine], hiddenAt: "top" },
+                true,
+                () => {},
+            ),
+        )
+    ).join("\n");
+    expect(expanded).toContain("TAILSENTINEL");
+});
