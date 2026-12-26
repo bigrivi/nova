@@ -1,7 +1,8 @@
-import { memo, useRef } from "react";
+import { memo, useRef, useState } from "react";
 import { useTheme } from "../context/theme.tsx";
 import { useScreenStore } from "../stores/screen-store.ts";
 import type { TuiMessage } from "../stores/chat-store.ts";
+import { mixColor } from "../themes/color.ts";
 
 export function UserMessageBubble({
     text,
@@ -20,6 +21,7 @@ export function UserMessageBubble({
     onActivate?: () => void;
 }) {
     const theme = useTheme();
+    const [hovered, setHovered] = useState(false);
     // A click (no drag) opens the message's actions; a drag is a text
     // selection, which already copied itself on mouseup.
     const dragged = useRef(false);
@@ -40,7 +42,13 @@ export function UserMessageBubble({
             marginTop={marginTop}
             minHeight={3}
             justifyContent="center"
-            backgroundColor={theme.background.raised}
+            backgroundColor={
+                hovered
+                    ? mixColor(theme.background.raised, theme.primary.base, 0.16)
+                    : theme.background.raised
+            }
+            onMouseOver={() => setHovered(true)}
+            onMouseOut={() => setHovered(false)}
             onMouseDown={() => {
                 dragged.current = false;
             }}
