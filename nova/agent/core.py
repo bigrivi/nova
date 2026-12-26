@@ -147,7 +147,7 @@ class Agent(CoreAgent):
     # CoreAgent.create docstring calls a host subclass with its own create
     # unaffected, so the signature mismatch is sanctioned, not an oversight.
     @classmethod
-    def create(
+    def create(  # type: ignore[override]
         cls,
         config: AgentConfig | None = None,
         llm_provider: LLMProvider | None = None,

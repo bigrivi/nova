@@ -24,10 +24,13 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from nova.scheduler.models import ScheduledJob
 from nova.settings import LoopSettings, nova_home
+
+if TYPE_CHECKING:
+    from novakit.llm import LLMProvider
 
 log = logging.getLogger(__name__)
 
@@ -956,7 +959,7 @@ class LoopHandler:
             return await self._judge_pace_injected(prompt, last_reply)
         return await self._judge_pace_llm(session_id, prompt, last_reply)
 
-    async def _judge_llm(self, session_id: str) -> tuple[object | None, str]:
+    async def _judge_llm(self, session_id: str) -> tuple[LLMProvider | None, str]:
         """Build the reviewer LLM on the goals judge route or the session's."""
         from nova.app.runtime import build_llm
 

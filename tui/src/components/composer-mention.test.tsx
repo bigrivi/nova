@@ -1,8 +1,49 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
 
 import { mockedThemeModule } from "../test-utils/mocked-theme.ts";
 
 mock.module("../context/theme.tsx", mockedThemeModule);
+
+// The agent half of the menu comes from `listAgents`, an HTTP call: with a
+// live local backend it answers, in CI nothing listens and the catalog stays
+// empty, so `@coder` never appears. Answer `/api/agents` here instead of
+// mocking the module — `mock.module` is process-wide and would leak this
+// stub into nova-api.test.ts, which runs in the same `bun test` process.
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url =
+        typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url;
+    if (url.endsWith("/api/agents")) {
+        return new Response(
+            JSON.stringify({
+                items: [
+                    {
+                        key: "coder",
+                        name: "Coder",
+                        description: "implementation specialist",
+                        model: "",
+                        provider: "",
+                        tools: null,
+                        workspace_dir: null,
+                        mode: "subagent",
+                        created_at: 0,
+                        updated_at: 0,
+                    },
+                ],
+            }),
+            { headers: { "content-type": "application/json" } },
+        );
+    }
+    return realFetch(input, init);
+}) as typeof fetch;
+
+afterAll(() => {
+    globalThis.fetch = realFetch;
+});
 
 const { testRender } = await import("@opentui/react/test-utils");
 const { act } = await import("react");
