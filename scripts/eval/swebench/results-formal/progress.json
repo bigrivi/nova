@@ -1,57 +1,57 @@
 {
   "batch": 1,
   "batch_total": 6,
-  "graded": 0,
+  "graded": 6,
   "resolved": 0,
-  "mean_nova_elapsed_s": null,
+  "mean_nova_elapsed_s": 0.1,
   "instances": {
     "django__django-15563": {
       "resolved": null,
-      "patch_bytes": null,
-      "nova_elapsed_s": null,
-      "grade_elapsed_s": null,
+      "patch_bytes": 0,
+      "nova_elapsed_s": 0.1,
+      "grade_elapsed_s": 0.0,
       "tokens": null,
-      "failure_mode": null
+      "failure_mode": "harness_environment_error"
     },
     "sympy__sympy-13091": {
       "resolved": null,
-      "patch_bytes": null,
-      "nova_elapsed_s": null,
-      "grade_elapsed_s": null,
+      "patch_bytes": 0,
+      "nova_elapsed_s": 0.1,
+      "grade_elapsed_s": 0.0,
       "tokens": null,
-      "failure_mode": null
+      "failure_mode": "harness_environment_error"
     },
     "sphinx-doc__sphinx-9591": {
       "resolved": null,
-      "patch_bytes": null,
-      "nova_elapsed_s": null,
-      "grade_elapsed_s": null,
+      "patch_bytes": 0,
+      "nova_elapsed_s": 0.1,
+      "grade_elapsed_s": 0.0,
       "tokens": null,
-      "failure_mode": null
+      "failure_mode": "harness_environment_error"
     },
     "matplotlib__matplotlib-22871": {
       "resolved": null,
-      "patch_bytes": null,
-      "nova_elapsed_s": null,
-      "grade_elapsed_s": null,
+      "patch_bytes": 0,
+      "nova_elapsed_s": 0.1,
+      "grade_elapsed_s": 0.0,
       "tokens": null,
-      "failure_mode": null
+      "failure_mode": "harness_environment_error"
     },
     "scikit-learn__scikit-learn-26323": {
       "resolved": null,
-      "patch_bytes": null,
-      "nova_elapsed_s": null,
-      "grade_elapsed_s": null,
+      "patch_bytes": 0,
+      "nova_elapsed_s": 0.1,
+      "grade_elapsed_s": 0.0,
       "tokens": null,
-      "failure_mode": null
+      "failure_mode": "harness_environment_error"
     },
     "astropy__astropy-8707": {
       "resolved": null,
-      "patch_bytes": null,
-      "nova_elapsed_s": null,
-      "grade_elapsed_s": null,
+      "patch_bytes": 0,
+      "nova_elapsed_s": 0.1,
+      "grade_elapsed_s": 0.0,
       "tokens": null,
-      "failure_mode": null
+      "failure_mode": "harness_environment_error"
     }
   }
 }

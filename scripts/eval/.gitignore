@@ -1,4 +1,4 @@
 # Eval run reports: raw per-run outputs stay local; only the latest
 # component baseline summary is tracked as score evidence.
 results/*
-!results/2026-12-24-magpie-auto-deepseek-v4-1-flash.md
+!results/2026-12-26-magpie-auto-deepseek-v4-1-flash.md

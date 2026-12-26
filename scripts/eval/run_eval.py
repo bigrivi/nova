@@ -41,12 +41,21 @@ _STOP = {
 _SYNONYM = {"four": "4"}
 
 
+_THOUSANDS_RE = re.compile(r"(?<=\d),(?=\d)")
+
+
+def _strip_thousands_commas(text: str) -> str:
+    return _THOUSANDS_RE.sub("", text)
+
+
 def _tokens(text: str) -> set[str]:
-    return {_SYNONYM.get(t, t) for t in _TOKEN_RE.findall(text.lower())} - _STOP
+    toks = _TOKEN_RE.findall(_strip_thousands_commas(text).lower())
+    return {_SYNONYM.get(t, t) for t in toks} - _STOP
 
 
 def _norm(text: str) -> str:
-    return " " + " ".join(_TOKEN_RE.findall(text.lower())) + " "
+    toks = _TOKEN_RE.findall(_strip_thousands_commas(text).lower())
+    return " " + " ".join(toks) + " "
 
 
 def _contains(needle: str, haystack: str) -> bool:
