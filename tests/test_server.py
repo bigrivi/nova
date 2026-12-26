@@ -121,6 +121,27 @@ def test_create_app_returns_fastapi_app(monkeypatch, tmp_path):
     assert app.state.context.settings.port == 9000
 
 
+def test_startup_warms_the_agent_catalog(monkeypatch, tmp_path):
+    settings = _settings_with_server(
+        monkeypatch, tmp_path, "nova-server-catalog", {}
+    )
+    from nova.agent import catalog as catalog_module
+
+    calls: list[object] = []
+    original = catalog_module.get_catalog
+
+    def spy(workspace_dir=None):
+        calls.append(workspace_dir)
+        return original(workspace_dir)
+
+    monkeypatch.setattr(catalog_module, "get_catalog", spy)
+    app = create_app(settings=settings)
+    with TestClient(app):
+        pass
+
+    assert None in calls
+
+
 def test_health_endpoint(monkeypatch):
     monkeypatch.setenv("NOVA_HOME", "/tmp/nova-server-health")
     app = create_app(settings=Settings.load_config())

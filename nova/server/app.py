@@ -135,6 +135,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         context: AppContext = app.state.context
         context.request_registry.start_reaper()
+        try:
+            from nova.agent.catalog import get_catalog
+
+            catalog = get_catalog()
+            log.info("Agent catalog loaded at startup: %d definition(s)", len(catalog))
+        except Exception:
+            log.exception("Agent catalog warm-up failed; continuing")
         scheduler = None
         try:
             from nova.db import get_default_data_source
