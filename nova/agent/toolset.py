@@ -355,47 +355,17 @@ class ToolsetBuilder:
             )
 
     async def _register_delegation(self) -> None:
+        """Register delegation with a free-string target.
+
+        Any catalog sub-agent is a legal target; the roster in the system
+        prompt declares the offer and the delegate tool validates the target
+        against the catalog at call time.
+        """
         if not self._allows("delegate_to_agent"):
             return
-        """Register delegation with a target enum of this agent's children.
-
-        The roster in the system prompt is advisory text; a model can still emit
-        a sub-agent key as a tool name. Constraining `target` in the schema makes
-        the legal choices visible where the model selects a tool call.
-        """
-        from copy import deepcopy
-
         from nova.tools.delegate import delegate_to_agent
 
-        metadata = getattr(  # noqa: B009 -- dunder attr invisible to mypy
-            delegate_to_agent, "__novakit_tool__"
-        )
-        schema = deepcopy(metadata["parameters"])
-        target_keys = await self._delegate_targets()
-        if target_keys:
-            target = schema.setdefault("properties", {}).setdefault("target", {})
-            target["enum"] = sorted(target_keys)
-        self._registry.register_direct(
-            name="delegate_to_agent",
-            description=metadata["description"],
-            func=delegate_to_agent,
-            params_schema=schema,
-        )
-
-    async def _delegate_targets(self) -> list[str]:
-        """Child agent keys, or an empty list when there is nobody to delegate to."""
-        if not self._agent_key:
-            return []
-        try:
-            from nova.db import get_default_data_source
-
-            data_source = await get_default_data_source()
-            return await data_source.get_agent_children(self._agent_key)
-        except Exception:
-            # A broken parent lookup must not remove delegation entirely; the
-            # unconstrained schema is the old behaviour.
-            log.exception("Failed to load delegation targets for %s", self._agent_key)
-            return []
+        self._registry.register(delegate_to_agent, name="delegate_to_agent")
 
     async def _register_mcp_tools(self) -> None:
         try:

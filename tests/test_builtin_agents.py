@@ -1,23 +1,18 @@
-"""The plan agent Nova ships, and the home directory it lands in.
+"""The builtin agents Nova ships, as packaged catalog definitions.
 
-Two things are pinned here: where Nova keeps its files (``$NOVA_HOME`` or
-``~/.nova``, and one answer for everybody), and the plan agent that ships with
-it — the persona written into the home directory and the row in the agents
-table that makes it a primary, read-only agent.
+``main`` and ``plan`` are builtin-scope definitions in ``nova/agents/``; a
+user-scope file under the same key overrides the body while inheriting the
+builtin metadata it does not restate.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 from novakit.llm.faker import FakerLLMProvider
 
-from nova.agent.core import Agent
-from nova.db import database as db_module
-from nova.db.config import DatabaseConfig
-from nova.db.sqlite.repository import SqliteRepository
-from nova.session import manager as session_manager_module
+from nova.agent import Agent
+from nova.agent.catalog import get_agent_definition, invalidate_catalog
 from nova.settings import Settings, nova_home
 
 
@@ -33,94 +28,54 @@ def test_nova_home_defaults_to_the_dot_nova_directory(monkeypatch):
     assert nova_home() == Path.home() / ".nova"
 
 
-def test_a_fresh_home_gets_the_plan_persona(monkeypatch, tmp_path):
-    home = tmp_path / "home"
-    monkeypatch.setenv("NOVA_HOME", str(home))
-
+def test_a_fresh_home_has_builtin_plan_from_the_package(tmp_path):
     Settings.load_config()
 
-    persona = home / "agents" / "plan" / "IDENTITY.md"
-    assert persona.is_file()
-    assert "read-only planning agent" in persona.read_text(encoding="utf-8")
+    plan = get_agent_definition("plan")
+    assert plan is not None
+    assert plan.scope == "builtin"
+    assert plan.name == "Plan"
+    assert plan.mode == "primary"
+    assert plan.posture == "read_only"
+    assert "read-only planning agent" in plan.source_path.read_text(encoding="utf-8")
+    # Nothing is seeded into the user home any more.
+    assert not (tmp_path / ".nova" / "agents" / "plan").exists()
 
 
-def test_an_edited_persona_is_never_replaced(monkeypatch, tmp_path):
-    home = tmp_path / "home"
+def test_builtin_main_is_primary_full_time():
+    main = get_agent_definition("main")
+    assert main is not None
+    assert main.scope == "builtin"
+    assert main.name == "Nova"
+    assert main.mode == "primary"
+    assert main.posture == "full"
+
+
+def test_a_bare_user_plan_file_inherits_builtin_metadata(tmp_path):
+    home = tmp_path / ".nova"
     persona = home / "agents" / "plan" / "IDENTITY.md"
     persona.parent.mkdir(parents=True)
     persona.write_text("mine", encoding="utf-8")
-    monkeypatch.setenv("NOVA_HOME", str(home))
+    invalidate_catalog()
 
-    Settings.load_config()
-
+    plan = get_agent_definition("plan")
+    assert plan is not None
+    assert plan.scope == "user"
+    assert plan.name == "Plan"
+    assert plan.mode == "primary"
+    assert plan.posture == "read_only"
     assert persona.read_text(encoding="utf-8") == "mine"
 
 
 def test_the_agent_directory_follows_the_home(monkeypatch, tmp_path):
-    """The fallback used to read ``~/.nova`` while everything else honoured
-    ``NOVA_HOME``, so a persona written into the home was never read back."""
+    """Direct Agent.create derives its directory from the catalog definition."""
     home = tmp_path / "home"
     monkeypatch.setenv("NOVA_HOME", str(home))
-    database = SqliteRepository(DatabaseConfig(path=":memory:"))
-    previous_db = db_module._db
-    previous_manager = session_manager_module._manager
-    db_module._db = database
-    session_manager_module._manager = None
-    try:
-        agent = Agent.create(
-            config=None,
-            llm_provider=FakerLLMProvider(),
-            agent_key="plan",
-        )
-        assert agent.agent_dir == home / "agents" / "plan"
-    finally:
-        db_module._db = previous_db
-        session_manager_module._manager = previous_manager
+    invalidate_catalog()
 
-
-@pytest.mark.asyncio
-async def test_a_fresh_database_has_the_plan_agent():
-    database = SqliteRepository(DatabaseConfig(path=":memory:"))
-    await database.connect()
-    try:
-        plan = await database.get_agent("plan")
-    finally:
-        await database.close()
-
-    assert plan is not None
-    assert plan["mode"] == "primary"
-    assert plan["posture"] == "read_only"
-
-
-@pytest.mark.asyncio
-async def test_an_existing_plan_agent_is_not_overwritten(tmp_path):
-    """The seed runs on every connect, so a user's own plan agent must survive
-    the next start of Nova."""
-    path = str(tmp_path / "nova.db")
-    database = SqliteRepository(DatabaseConfig(path=path))
-    await database.connect()
-    try:
-        await database.save_agent(
-            {
-                "key": "plan",
-                "name": "My Plan",
-                "description": "mine",
-                "model": "m",
-                "provider": "p",
-                "posture": "full",
-                "mode": "primary",
-            }
-        )
-    finally:
-        await database.close()
-
-    reopened = SqliteRepository(DatabaseConfig(path=path))
-    await reopened.connect()
-    try:
-        plan = await reopened.get_agent("plan")
-    finally:
-        await reopened.close()
-
-    assert plan is not None
-    assert plan["name"] == "My Plan"
-    assert plan["posture"] == "full"
+    agent = Agent.create(
+        config=None,
+        llm_provider=FakerLLMProvider(),
+        agent_key="plan",
+    )
+    assert agent.agent_dir == get_agent_definition("plan").identity_dir  # type: ignore[union-attr]

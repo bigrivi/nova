@@ -15,10 +15,14 @@ from nova.settings import get_settings
 
 @pytest.fixture(autouse=True)
 def _test_settings_home(monkeypatch, tmp_path):
+    from nova.agent.catalog import invalidate_catalog
+
     get_settings.cache_clear()
+    invalidate_catalog()
     monkeypatch.setenv("NOVA_HOME", str(tmp_path / ".nova"))
     yield
     get_settings.cache_clear()
+    invalidate_catalog()
 
 
 def pytest_sessionfinish(session, exitstatus):

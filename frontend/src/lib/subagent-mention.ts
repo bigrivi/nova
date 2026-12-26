@@ -46,7 +46,7 @@ function isSubagent(agent: NovaAgent): boolean {
     return agent.mode != null ? agent.mode === "subagent" : agent.kind === "sub";
 }
 
-/** Direct sub-agents of the active main agent; empty when there is none. */
+/** Sub-agents the active main agent can delegate to; empty when there is none. */
 export function selectableSubagents(
     agents: NovaAgent[],
     mainAgentKey: string | null,
@@ -54,9 +54,7 @@ export function selectableSubagents(
     if (!mainAgentKey) {
         return [];
     }
-    return agents.filter(
-        (agent) => isSubagent(agent) && agent.parents.includes(mainAgentKey),
-    );
+    return agents.filter(isSubagent);
 }
 
 /** Case-insensitive match on name, key or description; blank query keeps all. */

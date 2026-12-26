@@ -399,8 +399,9 @@ async def install_plugin(
 async def remove_plugin(
     name: str,
     settings: Settings,
-    keep_db: bool = False,
+    keep_agents: bool = False,
     *,
+    keep_db: bool | None = None,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
@@ -409,16 +410,17 @@ async def remove_plugin(
     Args:
         name: Installed plugin directory name.
         settings: Runtime settings, normally from ``get_settings()``.
-        keep_db: Leave the seeded agent rows (and their ``agents/<key>/``
-            files) in place; only the plugin directory goes away.
+        keep_agents: Leave the seeded agent definitions (and their
+            ``agents/<key>/`` files) in place; only the plugin directory goes.
+        keep_db: Deprecated alias for *keep_agents*.
         out: Stream for the report, defaults to stdout.
         err: Stream for failures, defaults to stderr.
 
     Returns:
         ``0`` when removed, ``1`` when no such plugin is installed.
     """
-    from nova.config.service import ConfigService
-
+    if keep_db is not None:
+        keep_agents = keep_db
     out = out or sys.stdout
     err = err or sys.stderr
     root = _plugins_root(settings)
@@ -427,6 +429,7 @@ async def remove_plugin(
         err.write(f"remove: no installed plugin {name!r}\n")
         return EXIT_ERROR
     agents: list[str] = []
+    agent_files: list[str] = []
     sidecar = root / ".seeded" / f"{name}.json"
     if sidecar.is_file():
         try:
@@ -437,13 +440,33 @@ async def remove_plugin(
             raw = payload.get("agents")
             if isinstance(raw, list):
                 agents = [str(key) for key in raw if str(key).strip()]
+            raw_files = payload.get("agent_files")
+            if isinstance(raw_files, list):
+                agent_files = [str(f) for f in raw_files if str(f).strip()]
     removed: list[str] = []
-    if not keep_db:
-        service = ConfigService(settings)
+    if not keep_agents:
+        from nova.agent.catalog import invalidate_catalog
+
+        # New sidecars record definition file paths; old ones record agent
+        # keys. Both shapes delete the seeded user-scope definition.
+        targets: list[Path] = []
+        for entry in agent_files:
+            file_path = Path(entry)
+            targets.append(
+                file_path.parent if file_path.name == "IDENTITY.md" else file_path
+            )
         for key in agents:
-            await service.delete_agent(key)
-            shutil.rmtree(settings.home / "agents" / key, ignore_errors=True)
-            removed.append(key)
+            if "/" in key or key.endswith(".md"):
+                file_path = Path(key)
+                targets.append(
+                    file_path.parent if file_path.name == "IDENTITY.md" else file_path
+                )
+            else:
+                targets.append(settings.home / "agents" / key)
+        for directory in targets:
+            shutil.rmtree(directory, ignore_errors=True)
+            removed.append(directory.name)
+        invalidate_catalog()
     sidecar.unlink(missing_ok=True)
     shutil.rmtree(target)
     if removed:

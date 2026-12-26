@@ -24,17 +24,10 @@ export type MentionCandidate = {
 /** Sub-agents the active agent may delegate to. */
 export function selectableSubagents(
     agents: NovaAgentRecord[],
-    activeAgentKey: string,
 ): NovaAgentRecord[] {
-    const subagents = agents.filter(
-        (agent) => (agent.mode ?? "primary") === "subagent",
-    );
-    // `parents` is optional in an older payload; without it every sub-agent is
-    // offered rather than none, because an empty menu is the worse failure.
-    const withParents = subagents.filter(
-        (agent) => !agent.parents || agent.parents.includes(activeAgentKey),
-    );
-    return withParents.sort((left, right) => left.key.localeCompare(right.key));
+    return agents
+        .filter((agent) => (agent.mode ?? "primary") === "subagent")
+        .sort((left, right) => left.key.localeCompare(right.key));
 }
 
 export type AgentMatch = {

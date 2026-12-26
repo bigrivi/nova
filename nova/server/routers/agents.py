@@ -1,16 +1,23 @@
-"""Agent configuration routes."""
+"""Agent configuration routes (file-catalog backed)."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from nova.agent.catalog import (
+    delete_agent_definition,
+    get_agent_definition,
+    get_catalog,
+    update_agent_frontmatter,
+    write_agent_definition,
+)
 from nova.config.agent_import import AGENT_KEY_RE, AgentImportError
 from nova.config.agent_import_service import (
     AgentExistsError,
     import_agent_definition,
 )
-from nova.config.service import _UNSET, AgentCreateRequest, ConfigService
+from nova.config.effort import fit_agent_effort
 from nova.constants import DEFAULT_AGENT_KEY
 from nova.server.deps import get_settings
 from nova.settings import Settings
@@ -22,6 +29,21 @@ class AgentImportRequest(BaseModel):
     content: str
     key: str | None = None
     parent_ids: list[str] | None = None
+
+
+class AgentCreateRequest(BaseModel):
+    key: str
+    name: str
+    description: str = ""
+    model: str = ""
+    provider: str = ""
+    reasoning_effort: str | None = None
+    tools: list[str] | None = None
+    workspace_dir: str | None = None
+    parent_ids: list[str] | None = None
+    posture: str = "full"
+    mode: str = "primary"
+    hidden: bool = False
 
 
 def _display_names(settings: Settings, agent: dict) -> dict:
@@ -41,79 +63,61 @@ def _display_names(settings: Settings, agent: dict) -> dict:
     return {**agent, "provider_name": provider_name, "model_name": model_name}
 
 
-def _annotate(agent: dict, parents: list[str] | None = None) -> dict:
+def _annotate(agent: dict) -> dict:
+    """Derive the wire fields (kind, editable_fields, parents) for *agent*."""
     mode = agent.get("mode") or "primary"
     is_sub = mode == "subagent"
     kind = "sub" if is_sub else "main"
-    editable_fields = ["name", "description", "provider", "model", "tools", "mode"]
-    if is_sub:
-        editable_fields += ["posture", "parents"]
-    result = {**agent, "mode": mode, "kind": kind, "editable_fields": editable_fields}
-    result["parents"] = parents if parents is not None else []
+    if agent.get("scope") == "user":
+        editable_fields = ["name", "description", "provider", "model", "tools", "mode"]
+        if is_sub:
+            editable_fields += ["posture"]
+    else:
+        editable_fields = []
+    result = {
+        **agent,
+        "mode": mode,
+        "kind": kind,
+        "editable_fields": editable_fields,
+        "parents": [],
+    }
     return result
+
+
+def _record(settings: Settings, definition: object) -> dict:
+    """Serialize a definition with display names and wire annotations."""
+    return _display_names(settings, _annotate(definition.to_record()))  # type: ignore[attr-defined]
 
 
 @router.get("/api/agents")
 async def list_agents(
+    workspace_dir: str | None = None,
     settings: Settings = Depends(get_settings),
 ) -> dict[str, object]:
-    service = ConfigService(settings)
-    agents = await service.list_agents()
-    items = [
-        _display_names(
-            settings, _annotate(agent, await service.get_agent_parents(agent["key"]))
-        )
-        for agent in agents
-    ]
+    catalog = get_catalog(workspace_dir)
+    items = [_record(settings, catalog[key]) for key in sorted(catalog)]
     return {"items": items}
 
 
 @router.get("/api/agents/{key}")
 async def get_agent(
-    key: str, settings: Settings = Depends(get_settings)
+    key: str,
+    workspace_dir: str | None = None,
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, object]:
-    service = ConfigService(settings)
-    agent = await service.get_agent(key)
-    if agent is None:
+    definition = get_agent_definition(key, workspace_dir)
+    if definition is None:
         raise HTTPException(status_code=404, detail=f"Agent '{key}' not found")
-    return _display_names(
-        settings, _annotate(agent, await service.get_agent_parents(key))
-    )
-
-
-@router.post("/api/agents")
-async def create_agent(
-    body: AgentCreateRequest, settings: Settings = Depends(get_settings)
-) -> dict[str, object]:
-    if not AGENT_KEY_RE.match(body.key):
-        raise HTTPException(
-            status_code=400, detail="Agent key must be 3-32 chars: [a-z0-9-]"
-        )
-    service = ConfigService(settings)
-    existing = await service.get_agent(body.key)
-    if existing:
-        raise HTTPException(
-            status_code=409, detail=f"Agent '{body.key}' already exists"
-        )
-    agent_dir = settings.home / "agents" / body.key
-    agent_dir.mkdir(parents=True, exist_ok=True)
-    agent = await service.save_agent(body)
-    return _annotate(agent, await service.get_agent_parents(body.key))
+    return _record(settings, definition)
 
 
 @router.post("/api/agents/import")
 async def import_agent(
     body: AgentImportRequest, settings: Settings = Depends(get_settings)
 ) -> dict[str, object]:
-    """Create an agent from a Markdown definition.
-
-    The work lives in the import service so the CLI cannot drift from this
-    endpoint on key derivation, conflicts, or what lands on disk.
-    """
-    service = ConfigService(settings)
+    """Create an agent from a Markdown definition (file to file)."""
     try:
         outcome = await import_agent_definition(
-            service,
             settings,
             content=body.content,
             key=body.key,
@@ -124,63 +128,97 @@ async def import_agent(
     except AgentExistsError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    return {
-        "agent": _annotate(outcome.agent, await service.get_agent_parents(outcome.key)),
-        "warnings": outcome.warnings,
-    }
+    return {"agent": _annotate(outcome.agent), "warnings": outcome.warnings}
 
 
-@router.put("/api/agents/{key}/parents")
-async def set_agent_parents(
-    key: str, body: dict, settings: Settings = Depends(get_settings)
+@router.post("/api/agents")
+async def create_agent(
+    body: AgentCreateRequest, settings: Settings = Depends(get_settings)
 ) -> dict[str, object]:
-    service = ConfigService(settings)
-    if await service.get_agent(key) is None:
-        raise HTTPException(status_code=404, detail=f"Agent '{key}' not found")
-    parents = body.get("parents")
-    if not isinstance(parents, list) or any(not isinstance(p, str) for p in parents):
+    if not AGENT_KEY_RE.match(body.key):
         raise HTTPException(
-            status_code=400, detail="parents must be a list of agent keys"
+            status_code=400, detail="Agent key must be 3-32 chars: [a-z0-9-]"
         )
-    if key in parents:
-        raise HTTPException(status_code=400, detail="An agent cannot be its own parent")
-    await service.set_agent_parents(key, parents)
-    return {"status": "ok", "key": key, "parents": parents}
+    if get_agent_definition(body.key) is not None:
+        raise HTTPException(
+            status_code=409, detail=f"Agent '{body.key}' already exists"
+        )
+    mode = "subagent" if body.mode == "subagent" else "primary"
+    write_agent_definition(
+        body.key,
+        name=body.name,
+        description=body.description,
+        mode=mode,
+        model=body.model,
+        provider=body.provider,
+        reasoning_effort=body.reasoning_effort,
+        tools=body.tools,
+        posture=body.posture,
+        hidden=body.hidden,
+        workspace_dir=body.workspace_dir or "",
+        body="",
+    )
+    definition = get_agent_definition(body.key)
+    if definition is None:  # pragma: no cover - just written
+        raise HTTPException(status_code=500, detail="Agent could not be read back")
+    return _record(settings, definition)
 
 
 @router.delete("/api/agents/{key}")
 async def delete_agent(
-    key: str, settings: Settings = Depends(get_settings)
+    key: str,
+    workspace_dir: str | None = None,
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, object]:
     if key == DEFAULT_AGENT_KEY:
         raise HTTPException(
             status_code=400, detail=f"Cannot delete '{DEFAULT_AGENT_KEY}' agent"
         )
-    service = ConfigService(settings)
-    deleted = await service.delete_agent(key)
-    if not deleted:
+    definition = get_agent_definition(key, workspace_dir)
+    if definition is None:
+        raise HTTPException(status_code=404, detail=f"Agent '{key}' not found")
+    if definition.scope == "builtin":
+        raise HTTPException(
+            status_code=400, detail=f"Cannot delete built-in agent '{key}'"
+        )
+    if definition.scope != "user":
+        raise HTTPException(
+            status_code=403, detail=f"Agent '{key}' is read-only (project scope)"
+        )
+    if not delete_agent_definition(key):
         raise HTTPException(status_code=404, detail=f"Agent '{key}' not found")
     return {"status": "deleted", "key": key}
 
 
 @router.patch("/api/agents/{key}")
 async def update_agent(
-    key: str, body: dict, settings: Settings = Depends(get_settings)
+    key: str,
+    body: dict,
+    workspace_dir: str | None = None,
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, object]:
-    service = ConfigService(settings)
     model = body.get("model")
     provider = body.get("provider")
     if not model or not provider:
         raise HTTPException(status_code=400, detail="model and provider are required")
-    # Only rewrite the level when the caller named the key. A model-only update
-    # must not clear the default a new conversation starts from.
-    has_effort = "reasoning_effort" in body
-    agent = await service.update_agent_model(
-        key,
-        model,
-        provider,
-        body.get("reasoning_effort") if has_effort else _UNSET,
-    )
-    if agent is None:
+    definition = get_agent_definition(key, workspace_dir)
+    if definition is None:
         raise HTTPException(status_code=404, detail=f"Agent '{key}' not found")
-    return agent
+    if definition.scope != "user":
+        raise HTTPException(
+            status_code=403,
+            detail=f"Agent '{key}' is read-only ({definition.scope} scope)",
+        )
+    updates: dict[str, object] = {
+        "model": f"{provider}/{model}",
+        "provider": None,
+    }
+    if "reasoning_effort" in body:
+        updates["reasoning_effort"] = fit_agent_effort(
+            str(provider), str(model), body.get("reasoning_effort")
+        )
+    update_agent_frontmatter(key, updates)
+    updated = get_agent_definition(key, workspace_dir)
+    if updated is None:  # pragma: no cover - just written
+        raise HTTPException(status_code=500, detail="Agent could not be read back")
+    return _record(settings, updated)

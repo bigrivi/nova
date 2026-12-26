@@ -530,9 +530,15 @@ GET /api/chat/stream/status?session_id=01H...
 
 ## Agent
 
+Agent 定义是 Markdown 文件，不再是数据库行（见[多 Agent](../advanced/multi-agent.md)）。
+每个响应条目都带 `source`（`builtin` | `user` | `project`）、`hidden`、
+`editable_fields`（builtin/project 的 Agent 为 `[]`）和 `parents: []`——旧的父子表已
+删除，`PUT /api/agents/{key}/parents` 端点也不再存在。
+
 ### `GET /api/agents`
 
-列出所有 Agent。
+列出所有 Agent。可选查询参数 `workspace_dir` 选择解析时用的 project 作用域
+（project Agent 从该目录向上发现）。
 
 响应：
 
@@ -545,9 +551,15 @@ GET /api/chat/stream/status?session_id=01H...
       "description": "...",
       "model": "my-model",
       "provider": "ollama",
+      "reasoning_effort": null,
       "tools": null,
+      "posture": "full",
+      "mode": "primary",
+      "hidden": false,
       "workspace_dir": null,
-      "parent_ids": null
+      "source": "builtin",
+      "parents": [],
+      "editable_fields": []
     }
   ]
 }
@@ -555,11 +567,11 @@ GET /api/chat/stream/status?session_id=01H...
 
 ### `GET /api/agents/{key}`
 
-获取单个 Agent。key 不存在时返回 `404`。
+获取单个 Agent。可选 `workspace_dir` 查询参数，同上。key 不存在时返回 `404`。
 
 ### `POST /api/agents`
 
-创建一个新 Agent。
+通过写入 user 级定义文件（`$NOVA_HOME/agents/<key>/IDENTITY.md`）创建一个新 Agent。
 
 请求（`AgentCreateRequest`）：
 
@@ -570,21 +582,42 @@ GET /api/chat/stream/status?session_id=01H...
   "description": "Helps with research",
   "model": "my-model",
   "provider": "ollama",
+  "reasoning_effort": null,
   "tools": null,
   "workspace_dir": null,
-  "parent_ids": null
+  "posture": "full",
+  "mode": "primary",
+  "hidden": false
 }
 ```
 
 * `key`：`3-32` 个字符，只允许小写字母、数字和连字符（`^[a-z0-9-]{3,32}$`）。
-* `name`、`model`、`provider`：必填。
-* `tools`、`workspace_dir`、`parent_ids`：可选。
+* `name` 必填；`model`/`provider` 可留空以跟随路由。
+* `reasoning_effort`、`tools`、`workspace_dir`、`posture`（`full` | `read_only`）、
+  `mode`（`primary` | `subagent`）、`hidden`：可选。
 
-成功后服务端创建 `~/.nova/agents/<key>/`。key 形状非法返回 `400`，key 已存在返回 `409`。
+key 形状非法返回 `400`，key 已存在返回 `409`。
+
+### `POST /api/agents/import`
+
+把一份 Markdown Agent 定义导入为 user 级文件。正文即 `IDENTITY.md` 内容
+（frontmatter 加人格）；Markdown 里已声明 key 时 `key` 可省略。定义不合法
+返回 `400`，key 已存在返回 `409`。
+
+请求：
+
+```json
+{
+  "content": "---\nname: Researcher\nmode: subagent\n---\nYou research.",
+  "key": "researcher"
+}
+```
 
 ### `DELETE /api/agents/{key}`
 
-删除一个 Agent。`main` Agent 不能删除（`400`）。key 不存在时返回 `404`。
+删除一个 Agent 的 user 定义目录。可选 `workspace_dir` 查询参数，同上。`main` 与其他
+builtin Agent 不能删除（`400`）；只存在于 project 作用域的 Agent 在这里只读
+（`403`）。key 不存在时返回 `404`。
 
 响应：
 
@@ -597,18 +630,22 @@ GET /api/chat/stream/status?session_id=01H...
 
 ### `PATCH /api/agents/{key}`
 
-更新某个 Agent 的模型和提供方。
+更新 Agent 定义 frontmatter 的 `model`、`provider` 及可选的 `reasoning_effort`。
+仅限 user 作用域：builtin 与 project 的 Agent 返回 `403`。可选 `workspace_dir`
+查询参数，同上。
 
 请求：
 
 ```json
 {
   "model": "my-model",
-  "provider": "ollama"
+  "provider": "ollama",
+  "reasoning_effort": "high"
 }
 ```
 
-两个字段都必填。Agent 不存在时返回 `404`。返回更新后的 Agent 对象。
+`model` 和 `provider` 都必填（否则 `400`）。Agent 不存在时返回 `404`。
+返回更新后的 Agent 对象。
 
 ## 记忆
 

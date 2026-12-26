@@ -48,7 +48,7 @@ async def test_in_memory_repository_preserves_message_filters_and_counts():
 
 
 @pytest.mark.asyncio
-async def test_in_memory_repository_supports_memory_scopes_and_parent_links():
+async def test_in_memory_repository_supports_memory_scopes():
     repository = InMemoryRepository()
     record = MemoryRecord(
         id="memory-1",
@@ -60,14 +60,12 @@ async def test_in_memory_repository_supports_memory_scopes_and_parent_links():
         summary="summary",
     )
     await repository.save_memory(record)
-    await repository.set_agent_parents("child", ["main"])
 
     memories = await repository.list_memories(
         MemorySearchFilters(scope="session", session_id="session-1")
     )
 
     assert memories[0]["id"] == "memory-1"
-    assert await repository.get_agent_parents("child") == ["main"]
 
 
 @pytest.mark.asyncio
@@ -119,16 +117,6 @@ async def test_in_memory_repository_works_through_domain_repositories():
     memories = await memory_repository.list_memories(MemorySearchFilters(scope="user"))
 
     assert memories[0].tags == ["one"]
-
-
-@pytest.mark.asyncio
-async def test_in_memory_repository_supports_agent_parent_mutations():
-    repository = InMemoryRepository()
-    await repository.add_agent_parent("child", "main")
-    assert await repository.get_agent_parents("child") == ["main"]
-
-    await repository.remove_agent_parent("child", "main")
-    assert await repository.get_agent_parents("child") == []
 
 
 @pytest.mark.asyncio

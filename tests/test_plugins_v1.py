@@ -25,7 +25,6 @@ def register(ctx: PluginContext) -> None:
         description="Handles delegated work",
         posture="read_only",
         identity_md="# Specialist\\nYou do delegated work.\\n",
-        parents=["main"],
     ))
     ctx.register_prompt_section(PromptSection(
         markdown="Delegate research to @specialist.",
@@ -71,14 +70,14 @@ async def _plugin_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     get_settings.cache_clear()
     plugin_manager.PluginManager._instance = None
     runtime_module._registry_cache.clear()
-    runtime_module._identity_cache.clear()
+    runtime_module._registry_cache.clear()
     runtime_module._last_plugin_marker[0] = ""
     await init_db(DatabaseConfig(path=str(tmp_path / "plugins-test.db")))
     yield home
     await close_db()
     plugin_manager.PluginManager._instance = None
     runtime_module._registry_cache.clear()
-    runtime_module._identity_cache.clear()
+    runtime_module._registry_cache.clear()
     runtime_module._last_plugin_marker[0] = ""
     get_settings.cache_clear()
 
@@ -147,12 +146,11 @@ async def test_broken_plugins_are_skipped(_plugin_env: Path) -> None:
 
     await plugin_manager.ensure_plugins_loaded()
 
-    from nova.config.service import ConfigService
+    from nova.agent.catalog import get_agent_definition
 
-    service = ConfigService(get_settings())
-    assert await service.get_agent("specialist") is not None
-    assert await service.get_agent("explode") is None
-    assert await service.get_agent("no-register") is None
+    assert get_agent_definition("specialist") is not None
+    assert get_agent_definition("explode") is None
+    assert get_agent_definition("no-register") is None
     assert set(plugin_manager.get_shared().status()) == {"good"}
 
     from nova.agent.assembly import build_agent_dependencies
@@ -169,35 +167,33 @@ async def test_agent_seeding_is_idempotent(_plugin_env: Path) -> None:
     await plugin_manager.ensure_plugins_loaded()
     await plugin_manager.reload_plugins()
 
-    from nova.config.service import ConfigService
-    from nova.db import get_default_data_source
+    from nova.agent.catalog import get_agent_definition, update_agent_frontmatter
 
     settings = get_settings()
-    service = ConfigService(settings)
-    source = await get_default_data_source()
-    first = await service.get_agent("specialist")
+    first = get_agent_definition("specialist")
     assert first is not None
-    assert first["posture"] == "read_only"
+    assert first.posture == "read_only"
+    assert first.mode == "subagent"
+    assert first.scope == "user"
 
-    first["description"] = "user edited"
-    await source.save_agent(first)
+    update_agent_frontmatter("specialist", {"description": "user edited"})
     identity = settings.home / "agents" / "specialist" / "IDENTITY.md"
     assert identity.is_file()
-    identity.write_text("# Mine\n", encoding="utf-8")
+    original = identity.read_text(encoding="utf-8")
+    edited = original.replace("You do delegated work.", "Mine.")
+    identity.write_text(edited, encoding="utf-8")
 
     await plugin_manager.reload_plugins()
 
-    second = await service.get_agent("specialist")
+    second = get_agent_definition("specialist")
     assert second is not None
-    assert second["description"] == "user edited"
-    assert identity.read_text(encoding="utf-8") == "# Mine\n"
+    assert second.description == "user edited"
+    assert identity.read_text(encoding="utf-8") == edited
 
 
 @pytest.mark.asyncio
-async def test_parent_edges_visible_to_delegation() -> None:
+async def test_seeded_agent_is_in_the_catalog_roster() -> None:
     from nova.agent.hierarchy import AgentHierarchy
-    from nova.config.service import ConfigService
-    from nova.db import get_default_data_source
 
     home_plugin = get_settings().home / "plugins" / "good"
     home_plugin.mkdir(parents=True, exist_ok=True)
@@ -208,14 +204,10 @@ async def test_parent_edges_visible_to_delegation() -> None:
 
     await plugin_manager.ensure_plugins_loaded()
 
-    source = await get_default_data_source()
-    assert "specialist" in await source.get_agent_children("main")
-    children = await source.get_child_agents("main")
-    assert {c["key"] for c in children} >= {"specialist"}
+    from nova.agent.catalog import get_agent_definition
 
-    service = ConfigService(get_settings())
-    assert await service.get_agent("specialist") is not None
-    hierarchy = AgentHierarchy(agent_key="main", data_source=source)
+    assert get_agent_definition("specialist") is not None
+    hierarchy = AgentHierarchy(agent_key="main")
     roster = await hierarchy.child_agent_records()
     assert {r["key"] for r in roster} >= {"specialist"}
 

@@ -10,7 +10,7 @@ The home directory defaults to `~/.nova/`. Override it with the `NOVA_HOME` envi
 |------|----------|---------|
 | Home | `~/.nova/` (or `$NOVA_HOME`) | Root for all Nova state |
 | Config | `~/.nova/config.json` | Provider, MCP, and compaction configuration |
-| Database | `~/.nova/nova.db` | SQLite database for sessions, messages, agents, and memories |
+| Database | `~/.nova/nova.db` | SQLite database for sessions, messages, and memories |
 | Credentials | `~/.nova/credentials.json` | Provider API keys, kept out of `config.json` (mode `0600`) |
 | Logs | `~/.nova/logs/nova.log` | File log (see below) |
 | Skills | `~/.nova/skills/` | Global skill catalog (`<name>/SKILL.md`) |
@@ -231,7 +231,7 @@ Older documentation and examples showed a top-level `model` and `model_provider`
 }
 ```
 
-The current loader does not read either key. They have no effect. If you copied that shape, remove the two top-level fields and configure models inside `providers.<alias>.models` instead. Agent model selection is stored per-agent in the database (see `PATCH /api/agents/{key}`), not in the config file.
+The current loader does not read either key. They have no effect. If you copied that shape, remove the two top-level fields and configure models inside `providers.<alias>.models` instead. Agent definitions live in Markdown files (`~/.nova/agents/<key>/IDENTITY.md`, or a project's `.nova/agents/`), not in the config file or the database; an agent's model can be updated via `PATCH /api/agents/{key}`, which rewrites the definition's frontmatter.
 
 ## Vision Side-Call { #vision }
 

@@ -5,6 +5,11 @@
         "key",
         "path",
         true
+      ],
+      [
+        "workspace_dir",
+        "query",
+        false
       ]
     ],
     "request": [],
@@ -166,13 +171,25 @@
     }
   },
   "GET /api/agents": {
-    "parameters": [],
+    "parameters": [
+      [
+        "workspace_dir",
+        "query",
+        false
+      ]
+    ],
     "request": [],
     "responses": {
       "200": [
         [
           "application/json",
           "object"
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
         ]
       ]
     }
@@ -183,6 +200,11 @@
         "key",
         "path",
         true
+      ],
+      [
+        "workspace_dir",
+        "query",
+        false
       ]
     ],
     "request": [],
@@ -900,6 +922,11 @@
         "key",
         "path",
         true
+      ],
+      [
+        "workspace_dir",
+        "query",
+        false
       ]
     ],
     "request": [
@@ -1782,32 +1809,6 @@
         [
           "application/json",
           null
-        ]
-      ]
-    }
-  },
-  "PUT /api/agents/{key}/parents": {
-    "parameters": [
-      [
-        "key",
-        "path",
-        true
-      ]
-    ],
-    "request": [
-      "application/json"
-    ],
-    "responses": {
-      "200": [
-        [
-          "application/json",
-          "object"
-        ]
-      ],
-      "422": [
-        [
-          "application/json",
-          "#/components/schemas/HTTPValidationError"
         ]
       ]
     }

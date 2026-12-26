@@ -41,14 +41,14 @@ async def _plugin_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     get_settings.cache_clear()
     plugin_manager.PluginManager._instance = None
     runtime_module._registry_cache.clear()
-    runtime_module._identity_cache.clear()
+    runtime_module._registry_cache.clear()
     runtime_module._last_plugin_marker[0] = ""
     await init_db(DatabaseConfig(path=str(tmp_path / "plugins-test.db")))
     yield home
     await close_db()
     plugin_manager.PluginManager._instance = None
     runtime_module._registry_cache.clear()
-    runtime_module._identity_cache.clear()
+    runtime_module._registry_cache.clear()
     runtime_module._last_plugin_marker[0] = ""
     get_settings.cache_clear()
 

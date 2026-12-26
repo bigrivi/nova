@@ -73,8 +73,8 @@ $NOVA_HOME/plugins/<name>/
   mcp.json                   # MCP server 配置
 ```
 
-- `agents/<stem>.md`：key 取文件名 stem；frontmatter 给 name/description/posture；
-  body 作为 `IDENTITY.md`；`parents` 取 frontmatter（默认 `["main"]`）。
+- `agents/<stem>.md`：key 取文件名 stem；frontmatter 给 name/description/posture/mode；
+  body 作为 `IDENTITY.md`。
 - `hooks.json`：JSON 数组（或 `{"hooks": [...]}`），元素为
   `{"event":"tool.before","match":"shell","deny":"reason"}` 或
   `{"event":"tool.after","match":"read","content_replace":[["old","new"]]}`；
@@ -97,7 +97,6 @@ def register(ctx):
         posture="read_only",
         tools=["plugin__my_plugin__delegate_lanes"],
         identity_md="# Triage\nYou route work, you do not edit files.",
-        parents=["main"],
     ))
 
     # 2. Skill：登记一个目录，会合并进 SkillService.extra_dirs
@@ -130,7 +129,7 @@ def register(ctx):
 各 Spec 的形状：
 
 - `AgentSpec(key, name, description, posture="full" | "read_only",`
-  `tools=None | list, identity_md, parents=[])`
+  `tools=None | list, identity_md)`
 - `SkillSpec(name, source_dir=None, skill_md="")`
 - `PromptSection(slot="after_identity", markdown, order)`
 - `ToolSpec(name, description, func, params_schema=None, read_only=False,`
@@ -148,9 +147,8 @@ def register(ctx):
 插件贡献的内容默认只对主 agent 可见，`sub_agent_visible=True` 是 opt-in
 开关（插件工具与钩子都一样）：
 
-- Agent 经 `ConfigService.save_agent` + `agent_parents` 写入配置，身份文件
-  落在 `$NOVA_HOME/agents/<key>/IDENTITY.md`。用户已有的内容永远不会被
-  覆盖，只补不存在的行。
+- Agent 通过写入 user 作用域定义文件来 seed，落在
+  `$NOVA_HOME/agents/<key>/IDENTITY.md`。已存在的定义文件永远不会被覆盖。
 - 提示词片段进主 agent system prompt 的 `## Orchestration` 下。
 - 插件工具默认只有主 agent 可见，子 agent 只能看到
   `sub_agent_visible=True` 的 spec。子 agent 的工具机制请看
@@ -215,7 +213,7 @@ def register(ctx):
 - 插件按 `$NOVA_HOME/plugins/` 下的目录名排序加载。
 - 工具按 `plugin__<plugin>__<tool>` 命名空间隔离。插件无法覆盖内置或
   MCP 工具：全名冲突的声明会被跳过。
-- 同 key 的 agent 只补缺不覆盖：先加载的先 seed，已存在的 DB 行不动。
+- 同 key 的 agent 只补缺不覆盖：先加载的先 seed，已存在的定义文件不动。
 - 同名 skill 按现有 SkillService 去重规则处理（主目录优先）。
 - 钩子按加载顺序组成链：`tool.before` 链中任一 `deny` 即短路；
   `tool.after` 链依次改写 `content`。
@@ -253,7 +251,7 @@ nova plugins install <dir|zip|git-url>     # 把目录复制进 $NOVA_HOME/plugi
 nova plugins install <dir|zip|git-url> --force
 nova plugins install <dir|zip|git-url> --consent   # 新增 tool/hook 或权限时需要
 nova plugins remove <name>                 # 按 sidecar 回滚 seed 的内容
-nova plugins remove <name> --keep-db
+nova plugins remove <name> --keep-agents   # --keep-db 是别名，仍可用
 nova plugins reload                        # 校验插件可加载（运行中的 server 仍需重启）
 nova plugins disable <name> [--scope user|project]  # 写入 disabled_plugins（默认 user 级）
 nova plugins enable <name> [--scope user|project]    # 从 disabled_plugins 移除
@@ -265,8 +263,8 @@ nova plugins new <name> [--force]          # 生成脚手架：plugin.toml / plu
 能力（agents、skills、tools、hooks 与权限标志）；若安装/更新会新增 tool 或 hook
 （或权限标志），必须带 `--consent`，否则拒绝安装并提示，已安装的副本保持不变。
 `remove` 按
-sidecar 回滚该插件 seed 的 agent 配置行与 `agents/<key>/` 目录，传入
-`--keep-db` 则保留。`reload` 只校验插件能否加载，不会热替换运行中的
+sidecar 回滚该插件 seed 的 agent 定义与 `agents/<key>/` 目录，传入
+`--keep-agents`（别名 `--keep-db`）则保留。`reload` 只校验插件能否加载，不会热替换运行中的
 server，那边改完要重启 server 才生效。
 
 `disabled_plugins`（字符串列表）会跳过对应插件，即使其清单里
@@ -285,7 +283,7 @@ specs 合法，输出 PASS/FAIL。`new` 生成最小插件脚手架，`--force` 
 ## 卸载与 sidecar
 
 sidecar（`$NOVA_HOME/plugins/.seeded/<name>.json`）记录了 `remove` 要撤销
-的内容：agent 配置行与 seed 出来的 `agents/<key>/` 目录。用户自己后改的
+的内容：seed 出的 agent 定义与 `agents/<key>/` 目录。用户自己后改的
 东西归用户所有——seed 从不覆盖已有内容，卸载也只收回插件当初加的东西。
 
 ## 限制与未做项（v1）

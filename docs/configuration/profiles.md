@@ -4,7 +4,7 @@ One switch for every agent's model tier. `orchestration_profiles` is a top-level
 block in `~/.nova/config.json` (see [Settings](settings.md)) that maps each
 agent key to a `provider/model` route, so a single `active` name moves the whole
 system between tiers — for example a cheap `fast` tier for routine work and a
-stronger tier for hard tasks — without editing each agent's record.
+stronger tier for hard tasks — without editing each agent's definition file.
 
 ## Config Shape
 
@@ -38,10 +38,10 @@ first source that names a model wins:
 1. Explicit `provider` and `model` fields on the request.
 2. The session's pinned model — what the model selector writes.
 3. The **active profile** route for that agent key (or the `"*"` wildcard).
-4. The agent's model stored in the database (see `PATCH /api/agents/{key}`).
+4. The agent definition's model (`IDENTITY.md` frontmatter; see `PATCH /api/agents/{key}`).
 5. The default provider.
 
-A profile therefore overrides an agent's stored default model, but never an
+A profile therefore overrides an agent definition's default model, but never an
 explicit request or a session pin.
 
 ## `@effort` Variant

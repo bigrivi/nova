@@ -3,7 +3,7 @@
 一个开关切换所有 Agent 的模型档位。`orchestration_profiles` 是 `~/.nova/config.json`
 的顶层块（见[设置](settings.md)），把每个 agent key 映射到一条 `provider/model`
 路由。改一个 `active` 名字就能把整个系统切到另一档——例如日常用便宜的 `fast` 档、
-硬任务切强档——而不用逐个改 Agent 的数据库记录。
+硬任务切强档——而不用逐个改 Agent 的定义文件。
 
 ## 配置结构
 
@@ -36,10 +36,10 @@
 1. 请求上显式的 `provider` 和 `model` 字段。
 2. 会话钉住的模型——模型选择器写入的那个。
 3. **active 档位**里该 agent key 的路由（或 `"*"` 通配）。
-4. 数据库里该 agent 的模型记录（见 `PATCH /api/agents/{key}`）。
+4. Agent 定义的模型（`IDENTITY.md` frontmatter；见 `PATCH /api/agents/{key}`）。
 5. 默认提供方。
 
-所以档位会覆盖 agent 存下来的默认模型，但永远盖不过显式请求和会话钉选。
+所以档位会覆盖 Agent 定义里的默认模型，但永远盖不过显式请求和会话钉选。
 
 ## `@effort` 档位
 

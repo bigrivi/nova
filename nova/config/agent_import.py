@@ -64,6 +64,10 @@ _KNOWN_KEYS = frozenset(
         "mode",
         "model",
         "provider",
+        "reasoning_effort",
+        "hidden",
+        "workspace_dir",
+        "posture",
         "tools",
         "disallowedTools",
         "permission",
@@ -87,7 +91,12 @@ class ParsedAgent:
     posture: str
     tools: dict[str, bool]
     body: str
+    denied_tools: frozenset[str] = field(default_factory=frozenset)
     warnings: list[str] = field(default_factory=list)
+    reasoning_effort: str | None = None
+    hidden: bool = False
+    workspace_dir: str = ""
+    fields: frozenset[str] = field(default_factory=frozenset)
 
 
 def _names(value: object) -> list[str]:
@@ -246,16 +255,33 @@ def parse_agent_markdown(content: str) -> ParsedAgent:
     for key in sorted(set(frontmatter) - _KNOWN_KEYS):
         warnings.append(f"Ignored frontmatter key '{key}': Nova has no equivalent.")
 
+    posture = _posture(frontmatter)
+    explicit_posture = str(frontmatter.get("posture") or "").strip().lower()
+    if explicit_posture in {"full", "read_only"}:
+        posture = explicit_posture
+
+    effort_raw = frontmatter.get("reasoning_effort")
+    reasoning_effort = str(effort_raw).strip() if effort_raw else None
+    hidden_raw = frontmatter.get("hidden")
+    hidden = bool(hidden_raw) or (
+        isinstance(hidden_raw, str) and hidden_raw.strip().lower() == "true"
+    )
+
     return ParsedAgent(
         name=str(frontmatter.get("name") or "").strip(),
         description=str(frontmatter.get("description") or "").strip(),
         mode=mode,
         model=model,
         provider=provider,
-        posture=_posture(frontmatter),
+        posture=posture,
         tools=_tools_map(frontmatter),
         body=body,
+        denied_tools=frozenset(_denied_tools(frontmatter)),
         warnings=warnings,
+        reasoning_effort=reasoning_effort or None,
+        hidden=hidden,
+        workspace_dir=str(frontmatter.get("workspace_dir") or "").strip(),
+        fields=frozenset(frontmatter.keys()),
     )
 
 

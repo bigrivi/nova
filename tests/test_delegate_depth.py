@@ -65,7 +65,14 @@ async def test_depth_contextvar_restored_after_refusal() -> None:
 
 @pytest.mark.asyncio
 async def test_unknown_target_is_refused() -> None:
-    async with _memory_db():
+    from nova.session.manager import SessionContext, get_session_manager
+
+    manager = get_session_manager()
+    previous = manager.get_current_session()
+    manager.set_current_session(SessionContext.create("main"))
+    try:
         result = await delegate_to_agent(target="does-not-exist-xyz", task="anything")
+    finally:
+        manager.set_current_session(previous)
     assert result.success is False
-    assert "Unknown delegation target" in result.content
+    assert "Unknown sub-agent" in result.content

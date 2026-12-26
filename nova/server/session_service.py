@@ -122,13 +122,9 @@ class SessionService:
         sessions = await data_source.get_all_sessions(agent_key=agent_key)
         # Sub-agents run internal child sessions; those are not user-facing
         # conversations, so only primary-agent sessions belong in the list.
-        subagent_keys = await self._subagent_agent_keys(data_source)
-        if subagent_keys:
-            sessions = [
-                session
-                for session in sessions
-                if session.get("agent_key", DEFAULT_AGENT_KEY) not in subagent_keys
-            ]
+        sessions = [
+            session for session in sessions if not self._is_subagent_session(session)
+        ]
         normalized_workspace = normalize_workspace_dir(workspace_dir)
         if normalized_workspace is not None:
             # Normalize rows too: /tmp vs /private/tmp and trailing separators
@@ -155,24 +151,26 @@ class SessionService:
         ]
         return SessionListResponse(items=items)
 
-    async def _subagent_agent_keys(self, data_source: DataSourceProtocol) -> set[str]:
-        """Keys of agents whose mode is ``subagent``.
+    @staticmethod
+    def _is_subagent_session(session: dict) -> bool:
+        """Whether *session*'s agent is a catalog sub-agent.
 
-        Sub-agent sessions are internal delegation children, not user-facing
-        conversations, so they are excluded from the session list. Returns an
-        empty set when the catalog cannot be loaded, so a transient failure
-        never hides legitimate sessions.
+        Project-scope definitions depend on the session's workspace, so the
+        lookup uses it and falls back to the workspace-less catalog.
         """
-        try:
-            agents = await data_source.list_agents()
-        except Exception:
-            log.exception("Failed to load agents while filtering sessions")
-            return set()
-        return {
-            agent["key"]
-            for agent in agents
-            if (agent.get("mode") or "primary") == "subagent"
-        }
+        from nova.agent.catalog import get_agent_definition
+
+        key = session.get("agent_key", DEFAULT_AGENT_KEY)
+        definition = get_agent_definition(key, session.get("workspace_dir")) or (
+            get_agent_definition(key)
+        )
+        return definition is not None and definition.mode == "subagent"
+
+    async def _subagent_agent_keys(self, data_source: DataSourceProtocol) -> set[str]:
+        """Keys of catalog sub-agents (workspace-less; kept for compatibility)."""
+        from nova.agent.catalog import subagent_definitions
+
+        return {d.key for d in subagent_definitions()}
 
     async def rename_session(self, session_id: str, title: str) -> bool:
         data_source = await self._get_data_source()
@@ -502,6 +500,7 @@ class SessionService:
             agent_key=record.get("agent_key") or DEFAULT_AGENT_KEY,
             session_id=session_id,
             data_source=data_source,
+            workspace_dir=record.get("workspace_dir"),
         )
         return await agent.compact_now(session_id)
 
@@ -711,16 +710,14 @@ class SessionService:
         if not provider or not model:
             agent_key = session.get("agent_key") if session else None
             if agent_key:
-                from nova.config.service import ConfigService
+                from nova.agent.catalog import get_agent_definition
 
-                try:
-                    service = ConfigService(self._settings, data_source)
-                    agent = await service.get_agent(agent_key)
-                except Exception:
-                    agent = None
-                if agent:
-                    provider = provider or agent.get("provider")
-                    model = model or agent.get("model")
+                definition = get_agent_definition(
+                    agent_key, session.get("workspace_dir") if session else None
+                )
+                if definition:
+                    provider = provider or definition.provider
+                    model = model or definition.model
         if not provider or not model:
             # Fallback to first configured provider/model
             first_provider = next(iter(self._settings.providers.keys()), None)

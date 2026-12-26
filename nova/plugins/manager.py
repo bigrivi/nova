@@ -102,7 +102,9 @@ def _project_disabled_plugins() -> set[str] | None:
             return None
         return {item for item in raw if isinstance(item, str) and item}
     except Exception:
-        log.warning("Ignoring invalid .nova/plugins.json while reading disabled_plugins")
+        log.warning(
+            "Ignoring invalid .nova/plugins.json while reading disabled_plugins"
+        )
         return None
 
 
@@ -344,45 +346,33 @@ class PluginManager:
     async def _seed(
         self, plugin_name: str, ctx: PluginContext, bundle: bool = False
     ) -> None:
-        from nova.config.service import AgentCreateRequest, ConfigService
-        from nova.db import get_default_data_source
+        from nova.agent.catalog import (
+            agent_paths,
+            get_agent_definition,
+            write_agent_definition,
+        )
+        from nova.config.agent_import import AGENT_KEY_RE
 
         settings = get_settings()
         home = settings.home
-        service = ConfigService(settings)
-        source = await get_default_data_source()
+        seeded_files: list[str] = []
         for spec in ctx.agents:
-            if not spec.key.strip():
+            if not spec.key.strip() or not AGENT_KEY_RE.match(spec.key):
                 continue
-            existing = await service.get_agent(spec.key)
-            if existing is None:
-                await service.save_agent(
-                    AgentCreateRequest(
-                        key=spec.key,
-                        name=spec.name or spec.key,
-                        description=spec.description,
-                        tools=spec.tools,
-                        posture=normalize_posture(spec.posture),
-                        parent_ids=list(spec.parents) or None,
-                        mode="subagent" if spec.parents else "primary",
-                    )
+            if get_agent_definition(spec.key) is None:
+                path = write_agent_definition(
+                    spec.key,
+                    name=spec.name or spec.key,
+                    description=spec.description,
+                    mode="subagent",
+                    tools=spec.tools,
+                    posture=normalize_posture(spec.posture),
+                    body=spec.identity_md,
                 )
-            for parent in spec.parents:
-                try:
-                    await source.add_agent_parent(spec.key, parent)
-                except Exception:
-                    log.warning(
-                        "Plugin '%s': cannot link %s under %s",
-                        plugin_name,
-                        spec.key,
-                        parent,
-                        exc_info=True,
-                    )
-            if spec.identity_md:
-                target = home / "agents" / spec.key / "IDENTITY.md"
-                if not target.exists():
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(spec.identity_md, encoding="utf-8")
+                seeded_files.append(str(path))
+            else:
+                _directory, path = agent_paths(spec.key)
+                seeded_files.append(str(path))
         roots: list[Path] = []
         for skill in ctx.skills:
             if skill.source_dir is not None:
@@ -423,8 +413,8 @@ class PluginManager:
             "options_keys": sorted(str(k) for k in ctx.options),
             "bundle": bundle,
         }
-        # Sidecar for `nova plugins remove`: which DB rows this plugin seeded,
-        # so removal can clean them up without re-running the plugin.
+        # Sidecar for `nova plugins remove`: which definition files this plugin
+        # seeded, so removal can clean them up without re-running the plugin.
         try:
             sidecar_dir = home / "plugins" / ".seeded"
             sidecar_dir.mkdir(parents=True, exist_ok=True)
@@ -432,6 +422,7 @@ class PluginManager:
                 json.dumps(
                     {
                         "agents": [a.key for a in ctx.agents],
+                        "agent_files": seeded_files,
                         "skills": [s.name for s in ctx.skills],
                     },
                     ensure_ascii=False,

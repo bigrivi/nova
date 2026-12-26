@@ -44,9 +44,7 @@ def _build_skill_service(agent_key: str, agent_dir: Path) -> SkillService:
 
     extra_dirs = get_shared().skill_dirs()
     if agent_key == DEFAULT_AGENT_KEY:
-        return SkillService(
-            skills_dir=agent_dir.parent.parent / "skills", extra_dirs=extra_dirs
-        )
+        return SkillService(skills_dir=nova_home() / "skills", extra_dirs=extra_dirs)
     return SkillService(
         skills_dir=agent_dir / "skills",
         fallback_dir=nova_home() / "skills",
@@ -151,6 +149,7 @@ def build_agent_dependencies(
     events: EventBus | None = None,
     learning_loop: LearningLoop | None = None,
     poll_inbox: PollInbox | None = None,
+    workspace_dir: str | Path | None = None,
 ) -> AgentDependencies:
     """Prepare every dependency needed to construct an Agent.
 
@@ -173,13 +172,20 @@ def build_agent_dependencies(
         events: Prepared event bus.
         learning_loop: Optional explicit learning loop, primarily for tests.
         poll_inbox: Pending-steer hook polled by the loop between turns.
+        workspace_dir: Session workspace used for catalog project-scope discovery.
     Returns:
         A complete, immutable dependency description for ``Agent``.
     """
     resolved_config = config or AgentConfig()
     if agent_dir is None:
-        agent_dir = nova_home() / "agents" / agent_key
-    agent_dir.mkdir(parents=True, exist_ok=True)
+        from nova.agent.catalog import get_agent_definition
+
+        definition = get_agent_definition(agent_key, workspace_dir)
+        if definition is not None:
+            agent_dir = definition.resolved_workspace_dir
+        else:
+            agent_dir = nova_home() / "agents" / agent_key
+            agent_dir.mkdir(parents=True, exist_ok=True)
 
     skill_service = _build_skill_service(agent_key, agent_dir)
     skill_service.scan_skills()
@@ -187,6 +193,7 @@ def build_agent_dependencies(
         agent_key=agent_key,
         data_source=data_source,
         parent_agent=parent_agent,
+        workspace_dir=workspace_dir,
     )
     resolved_prompt = prompt_config or PromptConfig.from_agent_dir(agent_dir)
     if is_sub_agent:

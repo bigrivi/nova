@@ -11,7 +11,6 @@ import pytest_asyncio
 
 from nova.agent.plugin_hooks import PluginHookBehavior
 from nova.app import runtime as runtime_module
-from nova.config.service import ConfigService
 from nova.db.config import DatabaseConfig
 from nova.db.database import close_db, init_db
 from nova.plugins import manager as plugin_manager
@@ -86,14 +85,14 @@ async def _plugin_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     get_settings.cache_clear()
     plugin_manager.PluginManager._instance = None
     runtime_module._registry_cache.clear()
-    runtime_module._identity_cache.clear()
+    runtime_module._registry_cache.clear()
     runtime_module._last_plugin_marker[0] = ""
     await init_db(DatabaseConfig(path=str(tmp_path / "plugins-bundle-test.db")))
     yield home
     await close_db()
     plugin_manager.PluginManager._instance = None
     runtime_module._registry_cache.clear()
-    runtime_module._identity_cache.clear()
+    runtime_module._registry_cache.clear()
     runtime_module._last_plugin_marker[0] = ""
     get_settings.cache_clear()
 
@@ -113,9 +112,11 @@ async def test_bundle_loads_all_sections(_plugin_env: Path) -> None:
     assert shared.plugin_mcp_servers() == {"srv1": {"command": "echo", "args": []}}
     assert shared.status()["bundle1"]["bundle"] is True
 
-    service = ConfigService(get_settings())
-    agent = await service.get_agent("bota")
+    from nova.agent.catalog import get_agent_definition
+
+    agent = get_agent_definition("bota")
     assert agent is not None
+    assert agent.mode == "subagent"
 
 
 @pytest.mark.asyncio

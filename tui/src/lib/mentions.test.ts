@@ -36,35 +36,24 @@ const PATHS: FileCandidate[] = [
 ];
 
 describe("selectableSubagents", () => {
-    test("keeps sub-agents of the active agent, sorted by key", () => {
-        const list = selectableSubagents(
-            [
-                agent("fixer"),
-                agent("coder"),
-                agent("main", { mode: "primary", children: undefined } as never),
-                agent("other", { parents: ["someone-else"] }),
-            ],
-            "main",
-        );
-        expect(list.map((item) => item.key)).toEqual(["coder", "fixer"]);
+    test("keeps every sub-agent, sorted by key", () => {
+        const list = selectableSubagents([
+            agent("fixer"),
+            agent("coder"),
+            agent("main", { mode: "primary", children: undefined } as never),
+            agent("other", { parents: ["someone-else"] }),
+        ]);
+        expect(list.map((item) => item.key)).toEqual([
+            "coder",
+            "fixer",
+            "other",
+        ]);
     });
 
-    test("follows whichever agent is active, not a fixed key", () => {
-        const list = selectableSubagents(
-            [
-                agent("a-child", { parents: ["primary-a"] }),
-                agent("b-child", { parents: ["primary-b"] }),
-            ],
-            "primary-b",
-        );
-        expect(list.map((item) => item.key)).toEqual(["b-child"]);
-    });
-
-    test("offers every sub-agent when parents are missing", () => {
-        const list = selectableSubagents(
-            [agent("coder", { parents: undefined })],
-            "main",
-        );
+    test("offers sub-agents without parents", () => {
+        const list = selectableSubagents([
+            agent("coder", { parents: undefined }),
+        ]);
         expect(list.map((item) => item.key)).toEqual(["coder"]);
     });
 });

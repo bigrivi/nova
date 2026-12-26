@@ -592,6 +592,12 @@ class ChatService:
         spawn_depth: int = 0,
         origin: str = "user",
     ) -> AsyncGenerator[AgentEventFrame, None]:
+        workspace_dir = normalize_workspace_dir(request.workspace_dir)
+        project_id = request.project_id
+        if project_id and not workspace_dir:
+            project = await ProjectService(self._data_source).get_project(project_id)
+            if project and project.get("path"):
+                workspace_dir = project["path"]
         agent: ChatAgent = await build_agent(
             agent_key=request.agent_key,
             provider=request.provider,
@@ -606,17 +612,12 @@ class ChatService:
             is_sub_agent=is_sub_agent,
             depth=spawn_depth,
             poll_inbox=self._steer_inbox.drain,
+            workspace_dir=workspace_dir,
         )
         register_key = request.session_id
         if register_key:
             await self._request_registry.register(register_key, agent, origin=origin)
         attachment_dicts = [att.model_dump() for att in request.attachments]
-        workspace_dir = normalize_workspace_dir(request.workspace_dir)
-        project_id = request.project_id
-        if project_id and not workspace_dir:
-            project = await ProjectService(self._data_source).get_project(project_id)
-            if project and project.get("path"):
-                workspace_dir = project["path"]
         message_variant = _injected_message_variant(request)
         regenerate = bool(getattr(request, "regenerate", False))
         extra: dict[str, Any] = {"regenerate": True} if regenerate else {}

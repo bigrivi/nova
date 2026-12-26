@@ -315,8 +315,7 @@ async def test_migrate_adds_provider_meta_column_to_legacy_db(tmp_path):
         compacted_at INTEGER,
         message_count INTEGER DEFAULT 0,
         turn_count INTEGER DEFAULT 0,
-        metadata TEXT,
-        FOREIGN KEY (agent_key) REFERENCES agents(key)
+        metadata TEXT
     );
     CREATE TABLE IF NOT EXISTS messages (
         id TEXT PRIMARY KEY,
@@ -342,18 +341,6 @@ async def test_migrate_adds_provider_meta_column_to_legacy_db(tmp_path):
         group_id TEXT,
         reasoning_elapsed_ms INTEGER,
         FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-    );
-    CREATE TABLE IF NOT EXISTS agents (
-        key TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        description TEXT DEFAULT '',
-        model TEXT NOT NULL,
-        provider TEXT NOT NULL,
-        tools TEXT,
-        workspace_dir TEXT,
-        parent_id TEXT,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
     );
     """
     async with aiosqlite.connect(path) as connection:

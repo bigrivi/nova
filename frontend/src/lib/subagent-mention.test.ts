@@ -82,7 +82,7 @@ describe("applyMention", () => {
 });
 
 describe("selectableSubagents", () => {
-    it("keeps only the active main agent's direct children", () => {
+    it("keeps every sub-agent regardless of parents", () => {
         const agents = [
             agent("nova"),
             agent("coder", { kind: "sub", mode: "subagent", parents: ["nova"] }),
@@ -94,6 +94,7 @@ describe("selectableSubagents", () => {
         ];
         expect(selectableSubagents(agents, "nova").map((a) => a.key)).toEqual([
             "coder",
+            "writer",
         ]);
     });
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +16,6 @@ class AgentSpec:
     posture: str = "full"
     tools: list[str] | None = None
     identity_md: str = ""
-    parents: list[str] = field(default_factory=list)
 
 
 @dataclass

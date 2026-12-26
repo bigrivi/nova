@@ -1,16 +1,16 @@
-"""Import one agent definition into the catalog.
+"""Import one agent definition into the file catalog.
 
 One implementation, two front doors: ``POST /api/agents/import`` and
-``nova agent-import``. Key derivation, conflict policy, what lands on disk, and
-the warning list have to agree between them, so none of that lives in the route
-or in the CLI.
+``nova agent-import``. Key derivation, conflict policy, threat screening, and
+the warning list have to agree between them, so none of that lives in the
+route or in the CLI. The import is file to file: a parsed definition becomes
+a user-scope ``<key>/IDENTITY.md``.
 """
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from typing import Any
 
 from nova.config.agent_import import (
     AGENT_KEY_RE,
@@ -19,7 +19,6 @@ from nova.config.agent_import import (
     parse_agent_markdown,
     slugify_key,
 )
-from nova.config.service import AgentCreateRequest, ConfigService
 from nova.settings import Settings
 
 
@@ -37,21 +36,99 @@ class ImportOutcome:
 
     Attributes:
         key: The agent key the definition maps to.
-        agent: The row that was written (or would be).
+        agent: The record that was written (or would be).
         warnings: Everything the definition lost in translation.
         written: False for a dry run.
-        replaced: True when an existing agent was overwritten.
+        replaced: True when an existing user definition was overwritten.
     """
 
     key: str
-    agent: dict
+    agent: dict[str, Any]
     warnings: list[str] = field(default_factory=list)
     written: bool = True
     replaced: bool = False
 
 
+def _screen(parsed: ParsedAgent) -> None:
+    """Raise when the definition body, name, or description carries a threat."""
+    from novakit.prompt.project_instructions import PROJECT_THREAT_CATEGORIES
+
+    from nova.prompt.threat_patterns import has_threats
+
+    blob = "\n".join([parsed.body, parsed.name, parsed.description])
+    if has_threats(blob, categories=list(PROJECT_THREAT_CATEGORIES)):
+        raise AgentImportError(
+            "Agent definition matched a threat pattern and was refused."
+        )
+
+
+def _frontmatter_for(
+    parsed: ParsedAgent, key: str, existing: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Build the frontmatter to write, merging explicit fields over *existing*."""
+    fields = parsed.fields
+    frontmatter: dict[str, Any] = dict(existing or {})
+    frontmatter["name"] = parsed.name or frontmatter.get("name") or key
+    if "description" in fields:
+        frontmatter["description"] = parsed.description
+    if "mode" in fields:
+        frontmatter["mode"] = parsed.mode
+    if parsed.provider and parsed.model:
+        frontmatter["model"] = f"{parsed.provider}/{parsed.model}"
+        frontmatter.pop("provider", None)
+    elif parsed.model:
+        frontmatter["model"] = parsed.model
+    elif parsed.provider and "provider" in fields:
+        frontmatter["provider"] = parsed.provider
+    if "reasoning_effort" in fields:
+        if parsed.reasoning_effort:
+            frontmatter["reasoning_effort"] = parsed.reasoning_effort
+        else:
+            frontmatter.pop("reasoning_effort", None)
+    granted = sorted(
+        name
+        for name, value in parsed.tools.items()
+        if value
+        and name.split("(", 1)[0].strip().lower() not in parsed.denied_tools
+    )
+    if "tools" in fields and granted:
+        frontmatter["tools"] = granted
+    if "posture" in fields:
+        frontmatter["posture"] = parsed.posture
+    if "hidden" in fields:
+        if parsed.hidden:
+            frontmatter["hidden"] = True
+        else:
+            frontmatter.pop("hidden", None)
+    if "workspace_dir" in fields and parsed.workspace_dir:
+        frontmatter["workspace_dir"] = parsed.workspace_dir
+    return frontmatter
+
+
+def _describe(frontmatter: dict[str, Any], key: str, body: str) -> dict[str, Any]:
+    """The record a dry run would write, in the shape the API returns."""
+    model = str(frontmatter.get("model") or "")
+    provider = str(frontmatter.get("provider") or "")
+    if "/" in model:
+        provider, model = model.split("/", 1)
+    return {
+        "key": key,
+        "name": frontmatter.get("name", key),
+        "description": frontmatter.get("description", ""),
+        "model": model,
+        "provider": provider,
+        "reasoning_effort": frontmatter.get("reasoning_effort"),
+        "tools": frontmatter.get("tools"),
+        "workspace_dir": frontmatter.get("workspace_dir"),
+        "mode": frontmatter.get("mode", "subagent"),
+        "posture": frontmatter.get("posture", "read_only"),
+        "hidden": bool(frontmatter.get("hidden", False)),
+        "parents": [],
+        "body": body,
+    }
+
+
 async def import_agent_definition(
-    service: ConfigService,
     settings: Settings,
     *,
     content: str,
@@ -63,40 +140,38 @@ async def import_agent_definition(
     update: bool = False,
     dry_run: bool = False,
 ) -> ImportOutcome:
-    """Parse *content* and write the agent row plus its ``IDENTITY.md``.
+    """Parse *content* and write a user-scope agent definition file.
 
     Args:
-        service: Catalog service; the caller decides which database it points at.
         settings: Settings, for the agent directory under ``home``.
         content: The Markdown definition.
         source_name: File stem, used as the name when the frontmatter has none
             (opencode takes the agent name from the file name).
         key: Explicit key; otherwise derived from the name.
-        parent_ids: Primary agents to attach; supplying any makes this a
-            sub-agent. Keys that do not exist are dropped with a warning.
+        parent_ids: Ignored with a warning: file-based agents have no parents.
         provider: Provider override. A definition's model alias (``sonnet``)
             cannot be resolved without the local provider list, so the caller
             supplies the pair.
         model: Model override.
-        update: Replace an existing agent instead of refusing.
-        dry_run: Parse and resolve only; touches neither the database nor disk.
+        update: Replace an existing user definition instead of refusing.
+        dry_run: Parse and resolve only; touches nothing on disk.
 
     Returns:
         The outcome, including the warnings the definition produced.
 
     Raises:
-        AgentImportError: The Markdown cannot be parsed.
+        AgentImportError: The Markdown cannot be parsed, or carries a threat.
         AgentKeyError: The derived or supplied key is not a valid agent key.
         AgentExistsError: The key is taken and *update* is False.
     """
     parsed = parse_agent_markdown(content)
     if model or provider:
-        # Explicit values win over the definition.
         parsed = replace(
             parsed,
             model=model or parsed.model,
             provider=provider or parsed.provider,
         )
+    _screen(parsed)
     derived = (key or slugify_key(parsed.name or source_name)).strip()
     if not AGENT_KEY_RE.match(derived):
         raise AgentKeyError(
@@ -104,17 +179,30 @@ async def import_agent_definition(
             "pass an explicit key."
         )
 
-    existing = await service.get_agent(derived)
-    if existing is not None and not update:
+    from nova.agent.catalog import (
+        _atomic_write as _catalog_atomic_write,
+    )
+    from nova.agent.catalog import (
+        _read_frontmatter,
+        agent_paths,
+        get_agent_definition,
+        invalidate_catalog,
+    )
+
+    _directory, path = agent_paths(derived)
+    user_exists = path.is_file()
+    if user_exists and not update:
         raise AgentExistsError(f"Agent '{derived}' already exists")
 
     warnings = list(parsed.warnings)
-    resolved_parents, parent_warnings = await _resolve_parents(
-        service, parent_ids or []
-    )
-    warnings.extend(parent_warnings)
+    if parent_ids:
+        warnings.append("Ignored parent_ids: file-based agents have no parents.")
+    existing_fm: dict[str, Any] | None = None
+    existing_body = ""
+    if user_exists:
+        existing_fm, existing_body = _read_frontmatter(path)
     if not parsed.body.strip():
-        if existing is None:
+        if existing_fm is None:
             warnings.append(
                 "No prompt body found; the agent uses the default identity."
             )
@@ -125,119 +213,34 @@ async def import_agent_definition(
     elif not parsed.provider:
         warnings.append("No provider set for the model; pass --provider.")
 
-    agent = await _write_agent(
-        service,
-        settings,
-        parsed=parsed,
-        key=derived,
-        source_name=source_name,
-        existing=existing,
-        parent_ids=resolved_parents or None,
-        dry_run=dry_run,
+    frontmatter = _frontmatter_for(parsed, derived, existing_fm)
+    body = parsed.body if parsed.body.strip() else existing_body
+
+    if dry_run:
+        return ImportOutcome(
+            key=derived,
+            agent=_describe(frontmatter, derived, body),
+            warnings=warnings,
+            written=False,
+            replaced=user_exists,
+        )
+
+    from nova.agent.catalog import render_definition
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _catalog_atomic_write(path, render_definition(frontmatter, body))
+    invalidate_catalog()
+
+    definition = get_agent_definition(derived)
+    agent_record = (
+        definition.to_record()
+        if definition is not None
+        else _describe(frontmatter, derived, body)
     )
     return ImportOutcome(
         key=derived,
-        agent=agent,
+        agent=agent_record,
         warnings=warnings,
-        written=not dry_run,
-        replaced=existing is not None,
+        written=True,
+        replaced=user_exists,
     )
-
-
-async def _resolve_parents(
-    service: ConfigService, parents: list[str]
-) -> tuple[list[str], list[str]]:
-    """Keep the parent keys that exist; a typo must not create a dangling link."""
-    kept: list[str] = []
-    warnings: list[str] = []
-    for parent in parents:
-        if await service.get_agent(parent) is None:
-            warnings.append(f"Unknown parent agent '{parent}'; ignored.")
-            continue
-        kept.append(parent)
-    return kept, warnings
-
-
-async def _write_agent(
-    service: ConfigService,
-    settings: Settings,
-    *,
-    parsed: ParsedAgent,
-    key: str,
-    source_name: str,
-    existing: dict | None,
-    parent_ids: list[str] | None,
-    dry_run: bool,
-) -> dict:
-    """Persist (or describe) the row, merging an update over the current one."""
-    name = parsed.name or (existing or {}).get("name") or key
-    description = parsed.description or (existing or {}).get("description", "")
-    if existing is None:
-        request = AgentCreateRequest(
-            key=key,
-            name=name,
-            description=description,
-            model=parsed.model,
-            provider=parsed.provider,
-            posture=parsed.posture,
-            mode=parsed.mode,
-            parent_ids=parent_ids or None,
-        )
-        if dry_run:
-            return _describe(request, existing=None)
-        agent = await service.save_agent(request)
-        _write_identity(settings, key, parsed.body)
-        return agent
-
-    # `save_agent` writes every column, so an update built only from the
-    # definition would erase what it does not mention: the tool allowlist, the
-    # workspace, the reasoning level, and a sub-agent's mode.
-    merged = {
-        **existing,
-        "name": name,
-        "description": description,
-        "model": parsed.model or existing.get("model", ""),
-        "provider": parsed.provider or existing.get("provider", ""),
-        "posture": parsed.posture,
-        "mode": "subagent" if parent_ids else existing.get("mode", "primary"),
-        "updated_at": int(time.time() * 1000),
-    }
-    if dry_run:
-        return merged
-    await service.save_agent_record(merged)
-    if parent_ids:
-        await service.set_agent_parents(key, parent_ids)
-    _write_identity(settings, key, parsed.body, keep_existing_if_empty=True)
-    return merged
-
-
-def _describe(request: AgentCreateRequest, existing: dict | None) -> dict:
-    """The row a dry run would write, in the shape the API returns."""
-    return {
-        "key": request.key,
-        "name": request.name,
-        "description": request.description,
-        "model": request.model,
-        "provider": request.provider,
-        "tools": None,
-        "workspace_dir": None,
-        "mode": "subagent" if request.parent_ids else request.mode,
-        "posture": request.posture,
-        "parents": list(request.parent_ids or []),
-    }
-
-
-def _write_identity(
-    settings: Settings,
-    key: str,
-    body: str,
-    *,
-    keep_existing_if_empty: bool = False,
-) -> None:
-    """Write the persona next to the row; an empty body keeps the old file."""
-    if not body.strip() and keep_existing_if_empty:
-        return
-    agent_dir: Path = settings.home / "agents" / key
-    agent_dir.mkdir(parents=True, exist_ok=True)
-    if body.strip():
-        (agent_dir / "IDENTITY.md").write_text(body.rstrip() + "\n", encoding="utf-8")

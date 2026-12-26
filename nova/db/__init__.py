@@ -14,7 +14,6 @@ from nova.db.data_source import (
 from nova.db.database import close_db, ensure_db, init_db
 from nova.db.in_memory.repository import InMemoryRepository
 from nova.db.repository import (
-    AgentStore,
     MemoryStore,
     MessageStore,
     NovaRepository,
@@ -25,7 +24,6 @@ from nova.db.repository import (
 from nova.db.sqlite.repository import SqliteRepository
 
 __all__ = [
-    "AgentStore",
     "DataSourceConfig",
     "DataSourceProtocol",
     "DataSourceProvider",

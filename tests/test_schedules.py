@@ -688,7 +688,7 @@ async def test_build_agent_dontask_override_refuses_approval_tool(
     monkeypatch.setenv("NOVA_HOME", str(home))
     get_settings.cache_clear()
     runtime._llm_cache.clear()
-    runtime._identity_cache.clear()
+    runtime._registry_cache.clear()
     runtime._registry_cache.clear()
 
     try:
@@ -729,7 +729,7 @@ async def test_build_agent_dontask_override_refuses_approval_tool(
         assert asked.approval_request is not None, "the default still asks"
     finally:
         runtime._llm_cache.clear()
-        runtime._identity_cache.clear()
+        runtime._registry_cache.clear()
         runtime._registry_cache.clear()
         get_settings.cache_clear()
 

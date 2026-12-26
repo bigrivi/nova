@@ -75,8 +75,7 @@ $NOVA_HOME/plugins/<name>/
 ```
 
 - `agents/<stem>.md`: the key is the file stem; frontmatter gives
-  name/description/posture; the body becomes `IDENTITY.md`; `parents` comes
-  from the frontmatter (default `["main"]`).
+  name/description/posture/mode; the body becomes `IDENTITY.md`.
 - `hooks.json`: a JSON array (or `{"hooks": [...]}`) of
   `{"event":"tool.before","match":"shell","deny":"reason"}` or
   `{"event":"tool.after","match":"read","content_replace":[["old","new"]]}`;
@@ -99,7 +98,6 @@ def register(ctx):
         posture="read_only",
         tools=["plugin__my_plugin__delegate_lanes"],
         identity_md="# Triage\nYou route work, you do not edit files.",
-        parents=["main"],
     ))
 
     # 2. Skill: registers a directory, merged into SkillService.extra_dirs
@@ -132,7 +130,7 @@ def register(ctx):
 Spec shapes:
 
 - `AgentSpec(key, name, description, posture="full" | "read_only",`
-  `tools=None | list, identity_md, parents=[])`
+  `tools=None | list, identity_md)`
 - `SkillSpec(name, source_dir=None, skill_md="")`
 - `PromptSection(slot="after_identity", markdown, order)`
 - `ToolSpec(name, description, func, params_schema=None, read_only=False,`
@@ -150,9 +148,9 @@ wrapped so the agent gets a `ToolResult` error instead of a crash.
 Plugin contributions default to main-agent-only, with
 `sub_agent_visible=True` as the opt-in (plugin tools and hooks alike):
 
-- Agents are seeded through `ConfigService.save_agent` plus `agent_parents`,
-  writing `$NOVA_HOME/agents/<key>/IDENTITY.md`. Existing user content is never
-  overwritten -- only missing lines are added.
+- Agents are seeded by writing a user-scope agent definition file,
+  `$NOVA_HOME/agents/<key>/IDENTITY.md`. Existing definition files are never
+  overwritten.
 - Prompt sections go into the main agent system prompt under
   `## Orchestration`.
 - Plugin tools are main-agent-only by default; sub-agents only see specs
@@ -224,7 +222,7 @@ This is the current semantics -- Nova fills gaps, it never rewrites built-ins:
 - Tools are namespace-isolated as `plugin__<plugin>__<tool>`. A plugin
   cannot override a built-in or MCP tool: a colliding full name is skipped.
 - Agents with the same key are fill-in-only: the first plugin to load seeds
-  it, and existing DB rows are left untouched.
+  it, and an existing definition file is left untouched.
 - Same-named skills follow the existing SkillService dedup rule (the main
   directory wins).
 - Hooks form a chain in load order: for `tool.before`, any `deny` short-circuits;
@@ -269,7 +267,7 @@ nova plugins install <dir|zip|git-url>     # copy a directory into $NOVA_HOME/pl
 nova plugins install <dir|zip|git-url> --force
 nova plugins install <dir|zip|git-url> --consent   # required when adding tools/hooks or permissions
 nova plugins remove <name>                 # roll back seeded content via the sidecar
-nova plugins remove <name> --keep-db
+nova plugins remove <name> --keep-agents   # --keep-db is kept as an alias
 nova plugins reload                        # verify plugins load (a running server still needs a restart)
 nova plugins disable <name> [--scope user|project]  # add to disabled_plugins (default: user scope)
 nova plugins enable <name> [--scope user|project]    # remove from disabled_plugins
@@ -282,8 +280,8 @@ Before copying it prints the plugin's declared capabilities (agents, skills,
 tools, hooks, permission flags); when an install or update would add a tool or
 hook (or a permission flag), `--consent` is required -- without it the install
 is refused with a reminder and the installed copy is left untouched.
-`remove` rolls back the agent lines and `agents/<key>/` directories the
-plugin seeded, unless `--keep-db` is passed. `reload` checks that plugins
+`remove` rolls back the agent definitions and `agents/<key>/` directories the
+plugin seeded, unless `--keep-agents` (alias `--keep-db`) is passed. `reload` checks that plugins
 load; it does not hot-swap a running server, so restart the server to pick
 up changes there.
 
@@ -304,7 +302,7 @@ legal, printing PASS/FAIL. `new` generates a minimal plugin scaffold;
 ## Uninstall and the sidecar
 
 The sidecar (`$NOVA_HOME/plugins/.seeded/<name>.json`) is the record of what
-`remove` undoes: agent config lines and seeded `agents/<key>/` directories.
+`remove` undoes: seeded agent definitions and their `agents/<key>/` directories.
 Anything the user edited afterwards is theirs -- seeding never overwrites
 existing user content, and removal only takes back what the plugin added.
 

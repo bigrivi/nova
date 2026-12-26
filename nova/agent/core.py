@@ -147,7 +147,7 @@ class Agent(CoreAgent):
     # CoreAgent.create docstring calls a host subclass with its own create
     # unaffected, so the signature mismatch is sanctioned, not an oversight.
     @classmethod
-    def create(  # type: ignore[override]
+    def create(
         cls,
         config: AgentConfig | None = None,
         llm_provider: LLMProvider | None = None,
@@ -168,6 +168,7 @@ class Agent(CoreAgent):
         events: EventBus | None = None,
         learning_loop: LearningLoop | None = None,
         poll_inbox: PollInbox | None = None,
+        workspace_dir: str | Path | None = None,
     ) -> Agent:
         """Assemble Nova dependencies and construct the adapted runtime.
 
@@ -190,6 +191,7 @@ class Agent(CoreAgent):
             events: Prepared event bus.
             learning_loop: Explicit learning loop, primarily for tests.
             poll_inbox: Pending-steer hook polled by the loop between turns.
+            workspace_dir: Session workspace used for catalog discovery.
 
         Returns:
             A fully wired Nova Agent.
@@ -212,6 +214,7 @@ class Agent(CoreAgent):
             events=events,
             learning_loop=learning_loop,
             poll_inbox=poll_inbox,
+            workspace_dir=workspace_dir,
         )
         return cls(dependencies, parent_agent=parent_agent, depth=depth)
 

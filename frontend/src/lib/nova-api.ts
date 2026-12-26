@@ -687,7 +687,7 @@ export async function createAgent(
 
 export async function importAgent(
     content: string,
-    options?: { key?: string; parentIds?: string[] },
+    options?: { key?: string },
 ): Promise<{ agent: NovaAgent; warnings: string[] }> {
     const response = await apiFetch("/api/agents/import", {
         method: "POST",
@@ -695,7 +695,6 @@ export async function importAgent(
         body: JSON.stringify({
             content,
             key: options?.key,
-            parent_ids: options?.parentIds,
         }),
     });
     if (!response.ok) {
@@ -715,27 +714,6 @@ export async function deleteAgent(key: string): Promise<void> {
     if (!response.ok) {
         throw new Error(await parseErrorMessage(response));
     }
-}
-
-export async function setAgentParents(
-    key: string,
-    parents: string[],
-): Promise<string[]> {
-    const response = await apiFetch(
-        `/api/agents/${encodeURIComponent(key)}/parents`,
-        {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ parents }),
-        },
-    );
-    if (!response.ok) {
-        throw new Error(await parseErrorMessage(response));
-    }
-    const payload = (await response.json()) as {
-        parents?: string[];
-    };
-    return Array.isArray(payload.parents) ? payload.parents : parents;
 }
 
 export async function getAgent(

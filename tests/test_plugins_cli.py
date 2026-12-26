@@ -28,7 +28,6 @@ def register(ctx: PluginContext) -> None:
         description="Seeded by the plugins CLI test",
         posture="read_only",
         identity_md="# CLI Helper\\n",
-        parents=["main"],
     ))
 """
 
@@ -52,14 +51,14 @@ async def _plugin_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     get_settings.cache_clear()
     plugin_manager.PluginManager._instance = None
     runtime_module._registry_cache.clear()
-    runtime_module._identity_cache.clear()
+    runtime_module._registry_cache.clear()
     runtime_module._last_plugin_marker[0] = ""
     await init_db(DatabaseConfig(path=str(tmp_path / "plugins-cli.db")))
     yield home
     await close_db()
     plugin_manager.PluginManager._instance = None
     runtime_module._registry_cache.clear()
-    runtime_module._identity_cache.clear()
+    runtime_module._registry_cache.clear()
     runtime_module._last_plugin_marker[0] = ""
     get_settings.cache_clear()
 
@@ -133,8 +132,8 @@ async def test_install_zip(_plugin_env: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_remove_cleans_db_and_sidecar(_plugin_env: Path) -> None:
-    from nova.config.service import ConfigService
+async def test_remove_cleans_defined_agent_and_sidecar(_plugin_env: Path) -> None:
+    from nova.agent.catalog import get_agent_definition
 
     settings = get_settings()
     src = _write_source(_plugin_env, "demo")
@@ -145,23 +144,22 @@ async def test_remove_cleans_db_and_sidecar(_plugin_env: Path) -> None:
         == 0
     )
     await plugin_manager.ensure_plugins_loaded()
-    service = ConfigService(settings)
-    assert await service.get_agent("cli-helper") is not None
+    assert get_agent_definition("cli-helper") is not None
     sidecar = settings.home / "plugins" / ".seeded" / "demo.json"
     assert sidecar.is_file()
     code = await plugins_cli.remove_plugin(
         "demo", settings, False, out=io.StringIO(), err=io.StringIO()
     )
     assert code == 0
-    assert await service.get_agent("cli-helper") is None
+    assert get_agent_definition("cli-helper") is None
     assert not (settings.home / "agents" / "cli-helper").exists()
     assert not sidecar.exists()
     assert not (settings.home / "plugins" / "demo").exists()
 
 
 @pytest.mark.asyncio
-async def test_remove_keep_db_leaves_agent(_plugin_env: Path) -> None:
-    from nova.config.service import ConfigService
+async def test_remove_keep_agents_leaves_agent(_plugin_env: Path) -> None:
+    from nova.agent.catalog import get_agent_definition
 
     settings = get_settings()
     src = _write_source(_plugin_env, "demo")
@@ -177,8 +175,7 @@ async def test_remove_keep_db_leaves_agent(_plugin_env: Path) -> None:
     )
     assert code == 0
     assert not (settings.home / "plugins" / "demo").exists()
-    service = ConfigService(settings)
-    assert await service.get_agent("cli-helper") is not None
+    assert get_agent_definition("cli-helper") is not None
 
 
 @pytest.mark.asyncio
@@ -317,7 +314,7 @@ async def test_install_prompt_only_needs_no_consent(
 
 @pytest.mark.asyncio
 async def test_reload_loads_installed_plugin(_plugin_env: Path) -> None:
-    from nova.config.service import ConfigService
+    from nova.agent.catalog import get_agent_definition
 
     settings = get_settings()
     src = _write_source(_plugin_env, "demo")
@@ -331,5 +328,4 @@ async def test_reload_loads_installed_plugin(_plugin_env: Path) -> None:
     code = await plugins_cli.reload_plugins(settings, False, out=out, err=err)
     assert code == 0
     assert "demo" in out.getvalue()
-    service = ConfigService(settings)
-    assert await service.get_agent("cli-helper") is not None
+    assert get_agent_definition("cli-helper") is not None

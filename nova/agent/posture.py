@@ -10,6 +10,10 @@ the sub-agent's behaviour comes from its own user-authored instructions.
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from nova.agent.catalog import AgentDefinition
 
 READ_ONLY = "read_only"
 FULL = "full"
@@ -47,28 +51,36 @@ def allowed_tools_for(posture: str | None) -> frozenset[str] | None:
     return READ_ONLY_TOOLS if normalize_posture(posture) == READ_ONLY else None
 
 
-def resolve_allowed_tools(record: dict | None) -> frozenset[str] | None:
+def resolve_allowed_tools(
+    record: dict[str, Any] | AgentDefinition | tuple[Any, Any] | None,
+) -> frozenset[str] | None:
     """Return the agent's explicit tool allowlist, falling back to its posture.
 
-    ``agents.tools`` is a JSON array of tool names. When it is present and
-    non-empty it is authoritative, so an agent can be given a precise set rather
-    than one of the two posture presets. An absent, empty, or malformed value
-    falls back to :func:`allowed_tools_for`.
+    An explicit tool list, when present and non-empty, is authoritative, so an
+    agent can be given a precise set rather than one of the two posture
+    presets. An absent or empty list falls back to :func:`allowed_tools_for`.
 
     Args:
-        record: The agent row, or ``None`` for the default agent.
+        record: An agent definition, a legacy record dict, a
+            ``(tools, posture)`` pair, or ``None`` for the default agent.
 
     Returns:
         The allowed tool names, or ``None`` when every tool is allowed.
     """
-    raw = (record or {}).get("tools")
+    if isinstance(record, tuple):
+        raw, posture = record
+    elif hasattr(record, "tools"):
+        raw, posture = record.tools, record.posture  # type: ignore[union-attr]
+    else:
+        mapping: dict[str, Any] = record or {}
+        raw, posture = mapping.get("tools"), mapping.get("posture")
     if raw:
         try:
             names = json.loads(raw) if isinstance(raw, str) else raw
         except (TypeError, ValueError):
             names = None
-        if isinstance(names, list):
+        if isinstance(names, (list, tuple, set, frozenset)):
             cleaned = frozenset(str(name) for name in names if str(name).strip())
             if cleaned:
                 return cleaned
-    return allowed_tools_for((record or {}).get("posture"))
+    return allowed_tools_for(posture if isinstance(posture, str) else None)

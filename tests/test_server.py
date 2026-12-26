@@ -1909,14 +1909,13 @@ async def test_agents_import_uses_doc_name_with_filename_key(monkeypatch, tmp_pa
 
 
 @pytest.mark.asyncio
-async def test_agents_subagent_mode_and_multi_parent(monkeypatch, tmp_path):
+async def test_agents_subagent_create_has_no_parents(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVA_HOME", str(tmp_path / "home"))
     settings = Settings.load_config()
     await init_db(DatabaseConfig(path=str(settings.database_path)))
     app = create_app(settings=settings)
     client = TestClient(app)
 
-    # A second primary to test multi-parent membership.
     client.post(
         "/api/agents",
         json={"key": "coach", "name": "Coach", "model": "m1", "provider": "p1"},
@@ -1936,17 +1935,18 @@ async def test_agents_subagent_mode_and_multi_parent(monkeypatch, tmp_path):
     assert created.status_code == 200
     assert created.json()["mode"] == "subagent"
     assert created.json()["kind"] == "sub"
-    assert created.json()["parents"] == ["main"]
+    assert created.json()["parents"] == []
+    assert created.json()["source"] == "user"
 
-    # A sub-agent can belong to multiple parents.
+    # The parents endpoint is gone: file-based agents have no parents.
     updated = client.put(
         "/api/agents/helper/parents", json={"parents": ["main", "coach"]}
     )
-    assert updated.status_code == 200
+    assert updated.status_code in (404, 405)
 
     fetched = client.get("/api/agents/helper")
     assert fetched.json()["mode"] == "subagent"
-    assert sorted(fetched.json()["parents"]) == ["coach", "main"]
+    assert fetched.json()["parents"] == []
 
     coach = client.get("/api/agents/coach")
     assert coach.json()["mode"] == "primary"

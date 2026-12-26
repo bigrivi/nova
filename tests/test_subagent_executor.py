@@ -180,6 +180,7 @@ async def test_child_agent_is_built_as_a_sub_agent(monkeypatch) -> None:
         "agent_key": "coder",
         "is_sub_agent": True,
         "depth": 3,
+        "workspace_dir": "/tmp/ws",
     }
 
 

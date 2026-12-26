@@ -16,7 +16,6 @@ import aiosqlite
 
 from nova.db.config import DatabaseConfig
 from nova.db.repository import NovaRepository
-from nova.db.sqlite.agent import SqliteAgentMixin
 from nova.db.sqlite.goal import SqliteGoalMixin
 from nova.db.sqlite.memory import SqliteMemoryMixin
 from nova.db.sqlite.message import SqliteMessageMixin
@@ -33,36 +32,6 @@ log = logging.getLogger(__name__)
 
 
 _DDL = """
-CREATE TABLE IF NOT EXISTS agents (
-    key TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    description TEXT DEFAULT '',
-    model TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    reasoning_effort TEXT,
-    tools TEXT,
-    workspace_dir TEXT,
-    mode TEXT DEFAULT 'primary',
-    posture TEXT DEFAULT 'full',
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-
--- The main agent names no route of its own: an empty model and provider mean
--- "run on whatever the session or the user picked". A made-up route here used
--- to win every other source and then fail with "Unsupported provider".
-INSERT OR IGNORE INTO agents (key, name, model, provider, created_at, updated_at)
-VALUES ('main', 'Nova', '', '', CAST(strftime('%s','now') AS INTEGER) * 1000, CAST(strftime('%s','now') AS INTEGER) * 1000);
-
-CREATE TABLE IF NOT EXISTS agent_parents (
-    child_key TEXT NOT NULL,
-    parent_key TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    PRIMARY KEY (child_key, parent_key),
-    FOREIGN KEY (child_key) REFERENCES agents(key) ON DELETE CASCADE,
-    FOREIGN KEY (parent_key) REFERENCES agents(key) ON DELETE CASCADE
-);
-
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
     agent_key TEXT NOT NULL DEFAULT 'main',
@@ -84,8 +53,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     metadata TEXT,
     provider TEXT,
     model TEXT,
-    reasoning_effort TEXT,
-    FOREIGN KEY (agent_key) REFERENCES agents(key)
+    reasoning_effort TEXT
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -281,7 +249,6 @@ class SqliteRepository(
     SqliteMemoryMixin,
     SqliteScheduleMixin,
     SqliteProjectMixin,
-    SqliteAgentMixin,
     SqliteMessageMixin,
     SqliteSessionMixin,
     SqlitePlanMixin,
@@ -307,35 +274,7 @@ class SqliteRepository(
         await self._conn.execute("PRAGMA foreign_keys=ON")
         await self._conn.executescript(_DDL)
         await self._migrate_schema()
-        await self._seed_builtin_agents()
         await self._conn.commit()
-
-    async def _seed_builtin_agents(self) -> None:
-        """Give the database the agents Nova ships with.
-
-        The plan agent is a primary agent that may read but not write. Its
-        persona is written into ``<home>/agents/plan/`` by the settings loader,
-        and an empty model means it runs on whichever model the session uses.
-
-        This runs after the migrations rather than in the schema script: the row
-        names the mode and posture columns, and a database created before those
-        columns existed would fail the whole script on it.
-        """
-        now = int(time.time() * 1000)
-        try:
-            await self._db.execute(
-                """INSERT OR IGNORE INTO agents
-                    (key, name, description, model, provider, posture, mode, created_at, updated_at)
-                   VALUES ('plan', 'Plan', ?, '', '', 'read_only', 'primary', ?, ?)""",
-                (
-                    "Read-only agent for exploring the codebase and planning "
-                    "work before implementation.",
-                    now,
-                    now,
-                ),
-            )
-        except Exception:
-            log.warning("could not seed the built-in plan agent", exc_info=True)
 
     async def _migrate_schema(self) -> None:
         """Idempotent additive migrations for databases created before a column existed.
@@ -354,15 +293,6 @@ class SqliteRepository(
             # open on whatever the provider defaults to and the pick made in
             # the previous one would be gone. A session still records its own
             # level, so conversations can differ from each other.
-            "agents": {
-                "reasoning_effort": "TEXT",
-                # mode/posture were added after reasoning_effort; a database
-                # created before them has neither, and save_agent writes both,
-                # so importing (or editing) any agent failed there with
-                # "no such column". Defaults match the _DDL below.
-                "mode": "TEXT DEFAULT 'primary'",
-                "posture": "TEXT DEFAULT 'full'",
-            },
             # A session records the route it is actually being run with, so
             # reopening it restores that model rather than whatever the agent
             # points at today. reasoning_effort rides along: it is only
@@ -483,7 +413,6 @@ class SqliteRepository(
         await self._migrate_memory_owner_index()
         await self._backfill_projects()
         await self._normalize_session_workspaces()
-        await self._backfill_agent_modes()
         await self._backfill_summary_positions()
 
     async def _migrate_memory_owner_index(self) -> None:
@@ -595,47 +524,6 @@ class SqliteRepository(
             )
         except Exception as exception:
             log.error("Could not normalize stored session workspaces: %s", exception)
-
-    async def _backfill_agent_modes(self) -> None:
-        """One-shot: move legacy agents.parent_id links into agent_parents and set mode.
-
-        Relationships now live in the agent_parents M2M table and primary/subagent
-        is declared by agents.mode. Databases created before this migrate their
-        single parent_id into an edge (guarded so it is skipped once the column is
-        manually dropped), then any agent with an incoming parent edge is marked
-        subagent.
-        """
-        marker = "agent_mode_backfill"
-        try:
-            cursor = await self._db.execute(
-                "SELECT 1 FROM schema_migrations WHERE name = ?", (marker,)
-            )
-            if await cursor.fetchone():
-                return
-            cursor = await self._db.execute("PRAGMA table_info(agents)")
-            columns = {row[1] for row in await cursor.fetchall()}
-            now = int(time.time() * 1000)
-            if "parent_id" in columns:
-                cursor = await self._db.execute(
-                    "SELECT key, parent_id FROM agents "
-                    "WHERE parent_id IS NOT NULL AND TRIM(parent_id) != ''"
-                )
-                for child_key, parent_key in await cursor.fetchall():
-                    await self._db.execute(
-                        "INSERT OR IGNORE INTO agent_parents (child_key, parent_key, created_at) "
-                        "VALUES (?, ?, ?)",
-                        (child_key, parent_key, now),
-                    )
-            await self._db.execute(
-                "UPDATE agents SET mode = 'subagent' "
-                "WHERE key IN (SELECT DISTINCT child_key FROM agent_parents)"
-            )
-            await self._db.execute(
-                "INSERT OR REPLACE INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-                (marker, now),
-            )
-        except Exception as exception:
-            log.error("Could not backfill agent modes: %s", exception)
 
     async def _backfill_summary_positions(self) -> None:
         """One-shot: move compaction summaries to the position they describe.

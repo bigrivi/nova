@@ -463,10 +463,11 @@ def main() -> None:
         "scaffold directory for plugins new",
     )
     parser.add_argument(
+        "--keep-agents",
         "--keep-db",
         dest="keep_db",
         action="store_true",
-        help="[plugins] keep the seeded agent rows when removing a plugin",
+        help="[plugins] keep the seeded agent definitions when removing a plugin",
     )
     parser.add_argument(
         "--consent",

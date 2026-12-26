@@ -13,6 +13,7 @@ from novakit.llm import FakerLLMProvider, LLMProvider
 from novakit.tools.registry import ToolRegistry
 
 from nova.agent import Agent, AgentConfig
+from nova.agent.catalog import AgentDefinition
 from nova.agent.posture import READ_ONLY, normalize_posture, resolve_allowed_tools
 from nova.constants import DEFAULT_AGENT_KEY
 from nova.db import DataSourceProtocol, get_default_data_source
@@ -29,7 +30,6 @@ from nova.tools.permissions import load_permission_mode, permissions_path
 log = logging.getLogger(__name__)
 
 _llm_cache: dict[str, LLMProvider] = {}
-_identity_cache: dict[str, PromptConfig] = {}
 _registry_cache: dict[str, ToolRegistry] = {}
 _last_plugin_marker: list[str] = [""]
 
@@ -222,21 +222,58 @@ def _header_options(options: dict) -> dict:
     }
 
 
-async def _agent_dir(agent_key: str) -> Path:
-    """Resolve agent workspace dir, consulting DB for custom workspace_dir."""
-    from nova.config.service import ConfigService
+def _resolve_definition(agent_key: str, workspace_dir: str | None):
+    """Resolve the catalog definition for *agent_key*, falling back to ``main``.
 
-    settings = get_settings()
-    try:
-        service = ConfigService(settings)
-        agent = await service.get_agent(agent_key)
-        if agent and agent.get("workspace_dir"):
-            return Path(agent["workspace_dir"]).expanduser().resolve()
-    except Exception:
-        log.debug(
-            "could not resolve the agent workspace; using the default", exc_info=True
+    Args:
+        agent_key: Requested agent key.
+        workspace_dir: Optional workspace for project-scope discovery.
+
+    Returns:
+        The matching definition, or the ``main`` definition when the key is
+        unknown (with a warning).
+
+    Raises:
+        ValueError: When neither the key nor ``main`` resolves.
+    """
+    from nova.agent.catalog import get_agent_definition
+
+    definition = get_agent_definition(agent_key, workspace_dir)
+    if definition is None:
+        log.warning(
+            "agent '%s' not found in catalog; falling back to 'main'", agent_key
         )
-    return settings.home / "agents" / agent_key
+        definition = get_agent_definition(DEFAULT_AGENT_KEY, workspace_dir)
+    if definition is None:
+        raise ValueError(f"Agent '{agent_key}' has no catalog definition.")
+    return definition
+
+
+def _prompt_config(
+    definition: AgentDefinition, agent_dir: Path, workspace_dir: str | None
+) -> PromptConfig:
+    """Build prompt identity files from the resolved agent directory."""
+    identity_dir = definition.identity_dir
+    if workspace_dir:
+        prompt_workspace = workspace_dir
+    elif definition.workspace_dir or definition.scope != "builtin":
+        prompt_workspace = str(agent_dir)
+    else:
+        prompt_workspace = str(get_settings().workspace_dir)
+
+    def _read(name: str) -> str:
+        path = identity_dir / name
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+    from nova.agent.catalog import read_identity_body
+
+    return PromptConfig(
+        soul_content=_read("SOUL.md"),
+        identity_content=read_identity_body(identity_dir / "IDENTITY.md"),
+        user_content=_read("USER.md"),
+        memory_content=_read("MEMORY.md"),
+        workspace_dir=prompt_workspace,
+    )
 
 
 def _resolve_effort(
@@ -403,6 +440,7 @@ def registry_cache_key(
     code_mode_enabled: bool = False,
     mcp_codemode_marker: str = "",
     plugin_marker: str = "",
+    catalog_marker: str = "",
 ) -> str:
     """The identity of a cached tool registry.
 
@@ -431,7 +469,7 @@ def registry_cache_key(
     return (
         f"{agent_key}:{model}:{is_sub_agent}:{posture_marker}:"
         f"{permission_mode}:{int(learning_enabled)}:{int(code_mode_enabled)}:"
-        f"{mcp_codemode_marker}:{plugin_marker}"
+        f"{mcp_codemode_marker}:{plugin_marker}:{catalog_marker}"
     )
 
 
@@ -471,6 +509,7 @@ async def build_agent(
     max_turns: int | None = None,
     poll_inbox: PollInbox | None = None,
     temperature: float | None = None,
+    workspace_dir: str | None = None,
 ) -> Agent:
     settings = get_settings()
 
@@ -479,40 +518,11 @@ async def build_agent(
     await ensure_plugins_loaded()
     plugin_marker = get_plugin_marker()
     if plugin_marker != _last_plugin_marker[0]:
-        _identity_cache.clear()
         _last_plugin_marker[0] = plugin_marker
 
-    agent_dir = await _agent_dir(agent_key)
-    agent_dir.mkdir(parents=True, exist_ok=True)
-
-    # Cache 1: identity files (SOUL/IDENTITY/USER/MEMORY)
-    if is_new_session or agent_key not in _identity_cache:
-        _identity_cache[agent_key] = PromptConfig(
-            soul_content=(agent_dir / "SOUL.md").read_text(encoding="utf-8")
-            if (agent_dir / "SOUL.md").exists()
-            else "",
-            identity_content=(agent_dir / "IDENTITY.md")
-            .read_text(encoding="utf-8")
-            .strip()
-            if (agent_dir / "IDENTITY.md").exists()
-            else "",
-            user_content=(agent_dir / "USER.md").read_text(encoding="utf-8")
-            if (agent_dir / "USER.md").exists()
-            else "",
-            memory_content=(agent_dir / "MEMORY.md").read_text(encoding="utf-8")
-            if (agent_dir / "MEMORY.md").exists()
-            else "",
-            workspace_dir=str(agent_dir),
-        )
-    prompt_config = _identity_cache[agent_key]
-
-    record = None
-    try:
-        from nova.config.service import ConfigService
-
-        record = await ConfigService(settings).get_agent(agent_key)
-    except Exception:
-        log.debug("could not load the agent record", exc_info=True)
+    definition = _resolve_definition(agent_key, workspace_dir)
+    agent_dir = definition.resolved_workspace_dir
+    prompt_config = _prompt_config(definition, agent_dir, workspace_dir)
 
     # Read once: the session tier feeds both the route and the effort fallback.
     session_route: dict = {}
@@ -526,12 +536,14 @@ async def build_agent(
     if is_sub_agent:
         # A sub-agent runs on its own configured route; empty inherits the
         # caller, then falls back to the first configured route.
-        profile_provider, profile_model, profile_effort = profile_route(settings, agent_key)
+        profile_provider, profile_model, profile_effort = profile_route(
+            settings, agent_key
+        )
         resolved_provider, resolved_model = resolve_route(
             settings,
             (
                 (profile_provider, profile_model),
-                ((record or {}).get("provider"), (record or {}).get("model")),
+                (definition.provider, definition.model),
                 (provider, model),
             ),
         )
@@ -539,21 +551,23 @@ async def build_agent(
         # Request beats session beats agent. The session tier is what makes a
         # resumed conversation run on the model it was run with, instead of
         # silently following the agent to whatever it points at now.
-        profile_provider, profile_model, profile_effort = profile_route(settings, agent_key)
+        profile_provider, profile_model, profile_effort = profile_route(
+            settings, agent_key
+        )
         resolved_provider, resolved_model = resolve_route(
             settings,
             (
                 (provider, model),
                 (session_route.get("provider"), session_route.get("model")),
                 (profile_provider, profile_model),
-                ((record or {}).get("provider"), (record or {}).get("model")),
+                (definition.provider, definition.model),
             ),
         )
 
     if not resolved_provider or not resolved_model:
         raise ValueError(
             f"Agent '{agent_key}' has no configured provider/model. "
-            "Set one via /create-agent or update the DB agents table."
+            "Set one via /create-agent or the agent's IDENTITY.md frontmatter."
         )
 
     resolved_effort = _resolve_effort(
@@ -564,13 +578,14 @@ async def build_agent(
         session_effort=session_route.get("reasoning_effort"),
         # A sub-agent inherits the caller's level rather than the agent's
         # default: it was not chosen with this agent in mind.
-        agent_effort=profile_effort or (None if is_sub_agent else (record or {}).get("reasoning_effort")),
+        agent_effort=profile_effort
+        or (None if is_sub_agent else definition.reasoning_effort),
     )
 
-    allowed_tools = resolve_allowed_tools(record)
+    allowed_tools = resolve_allowed_tools(definition)
     # A read-only agent may still be given the shell for inspection. The flag
     # makes that shell refuse anything it cannot prove only reads.
-    shell_read_only = normalize_posture((record or {}).get("posture")) == READ_ONLY
+    shell_read_only = normalize_posture(definition.posture) == READ_ONLY
 
     # Cache 2: LLMProvider
     llm = llm or build_llm(provider=resolved_provider, model=resolved_model)
@@ -626,6 +641,7 @@ async def build_agent(
         data_source=data_source or await get_default_data_source(),
         on_title_updated=on_title_updated,
         poll_inbox=poll_inbox,
+        workspace_dir=workspace_dir,
     )
 
     # Cache 3: ToolRegistry (shallow copy + rebind skill tools). The posture
@@ -651,6 +667,11 @@ async def build_agent(
         code_mode_enabled=settings.code_mode.enabled and is_code_mode_available(),
         mcp_codemode_marker=build_mcp_codemode_marker(settings),
         plugin_marker=plugin_marker,
+        catalog_marker=str(definition.source_path)
+        + ":"
+        + str(definition.updated_at)
+        + ":"
+        + ",".join(definition.tools or ()),
     )
     cached_registry = _registry_cache.get(reg_key)
     if cached_registry is not None:

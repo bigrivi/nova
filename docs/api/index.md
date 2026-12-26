@@ -489,9 +489,16 @@ Response:
 
 ## Agents
 
+Agent definitions are Markdown files, not database rows (see
+[Multi-Agent](../advanced/multi-agent.md)). Every response item carries `source`
+(`builtin` | `user` | `project`), `hidden`, `editable_fields` (`[]` for
+builtin/project agents), and `parents: []` — the old parent table is gone, and
+there is no `PUT /api/agents/{key}/parents` endpoint anymore.
+
 ### `GET /api/agents`
 
-List all agents.
+List all agents. Optional query parameter `workspace_dir` selects the project
+scope to resolve against (project agents are discovered upward from it).
 
 Response:
 
@@ -504,9 +511,15 @@ Response:
       "description": "...",
       "model": "my-model",
       "provider": "ollama",
+      "reasoning_effort": null,
       "tools": null,
+      "posture": "full",
+      "mode": "primary",
+      "hidden": false,
       "workspace_dir": null,
-      "parent_ids": null
+      "source": "builtin",
+      "parents": [],
+      "editable_fields": []
     }
   ]
 }
@@ -514,11 +527,13 @@ Response:
 
 ### `GET /api/agents/{key}`
 
-Fetch a single agent. `404` if the key does not exist.
+Fetch a single agent. Optional `workspace_dir` query parameter, as above.
+`404` if the key does not exist.
 
 ### `POST /api/agents`
 
-Create a new agent.
+Create a new agent by writing a user-level definition file
+(`$NOVA_HOME/agents/<key>/IDENTITY.md`).
 
 Request (`AgentCreateRequest`):
 
@@ -529,21 +544,44 @@ Request (`AgentCreateRequest`):
   "description": "Helps with research",
   "model": "my-model",
   "provider": "ollama",
+  "reasoning_effort": null,
   "tools": null,
   "workspace_dir": null,
-  "parent_ids": null
+  "posture": "full",
+  "mode": "primary",
+  "hidden": false
 }
 ```
 
 * `key`: `3-32` chars, lowercase letters, digits, and hyphens only (`^[a-z0-9-]{3,32}$`).
-* `name`, `model`, `provider`: required.
-* `tools`, `workspace_dir`, `parent_ids`: optional.
+* `name` is required; `model`/`provider` may be left empty to inherit the route.
+* `reasoning_effort`, `tools`, `workspace_dir`, `posture` (`full` | `read_only`),
+  `mode` (`primary` | `subagent`), `hidden`: optional.
 
-The server creates `~/.nova/agents/<key>/` on success. `400` on bad key shape, `409` if the key already exists.
+`400` on bad key shape, `409` if the key already exists.
+
+### `POST /api/agents/import`
+
+Import a Markdown agent definition as a user-level file. The body is the
+`IDENTITY.md` content (frontmatter plus persona); `key` is optional when the
+Markdown names one. `400` on an invalid definition, `409` if the key already
+exists.
+
+Request:
+
+```json
+{
+  "content": "---\nname: Researcher\nmode: subagent\n---\nYou research.",
+  "key": "researcher"
+}
+```
 
 ### `DELETE /api/agents/{key}`
 
-Delete an agent. The `main` agent cannot be deleted (`400`). `404` if the key does not exist.
+Delete an agent's user definition directory. Optional `workspace_dir` query
+parameter, as above. The `main` agent and other builtin agents cannot be
+deleted (`400`); an agent that exists only in project scope is read-only here
+(`403`). `404` if the key does not exist.
 
 Response:
 
@@ -556,18 +594,22 @@ Response:
 
 ### `PATCH /api/agents/{key}`
 
-Update the model and provider for an agent.
+Update `model`, `provider`, and optionally `reasoning_effort` in an agent's
+definition frontmatter. User scope only: builtin and project agents return
+`403`. Optional `workspace_dir` query parameter, as above.
 
 Request:
 
 ```json
 {
   "model": "my-model",
-  "provider": "ollama"
+  "provider": "ollama",
+  "reasoning_effort": "high"
 }
 ```
 
-Both fields are required. `404` if the agent does not exist. Returns the updated agent object.
+`model` and `provider` are required (`400` otherwise). `404` if the agent does
+not exist. Returns the updated agent object.
 
 ## Memories
 

@@ -53,17 +53,13 @@ export type ComposerSuggestions = {
  */
 export function useComposerSuggestions({
     textareaRef,
-    activeAgentKey,
 }: {
     textareaRef: RefObject<TextareaRenderable | null>;
-    activeAgentKey: string;
 }): ComposerSuggestions {
     const theme = useTheme();
     const renderer = useRenderer();
     const [suggestions, setSuggestions] = useState<CommandSpec[]>([]);
     const [mentions, setMentions] = useState<MentionCandidate[]>([]);
-    // Sub-agents are re-read when the active agent changes: the roster is that
-    // agent's children, not the whole catalog.
     const [subagents, setSubagents] = useState<NovaAgentRecord[]>([]);
     // Which `@token` the current candidates belong to. The listing is async, so
     // a stale list must never be applied to a token the user has since edited.
@@ -79,9 +75,7 @@ export function useComposerSuggestions({
     const mentionSeq = useRef(0);
 
     function applyAgentCatalog(agents: NovaAgentRecord[]): void {
-        // The active agent decides whose children may be delegated to;
-        // hardcoding "main" offered the wrong roster after a switch.
-        setSubagents(selectableSubagents(agents, activeAgentKey));
+        setSubagents(selectableSubagents(agents));
     }
 
     function loadAgentCatalog(): void {
@@ -119,7 +113,7 @@ export function useComposerSuggestions({
         return () => {
             cancelled = true;
         };
-    }, [activeAgentKey]);
+    }, []);
 
     /** List `@` candidates for the token at the end of *value*. */
     async function refreshMentions(value: string): Promise<void> {

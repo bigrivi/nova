@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import time
-
 import pytest
 
 from nova.agent import Agent, AgentConfig
@@ -16,19 +14,6 @@ from nova.session.manager import SessionManager
 async def test_new_session_persists_agent_key() -> None:
     database = SqliteRepository(DatabaseConfig(path=":memory:"))
     await database.connect()
-    now = int(time.time() * 1000)
-    await database.save_agent(
-        {
-            "key": "programming-mentor",
-            "name": "Programming Mentor",
-            "description": "",
-            "model": "test-model",
-            "provider": "test-provider",
-            "mode": "primary",
-            "created_at": now,
-            "updated_at": now,
-        }
-    )
     session_manager = SessionManager(data_source=database)
     agent = Agent.create(
         config=AgentConfig(model="test-model"),

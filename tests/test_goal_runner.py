@@ -488,8 +488,7 @@ def test_parse_verdict_accepts_fences_and_rejects_garbage() -> None:
         '{"verdict": "wait", "reason": "x", "wait_on_pid": true}'
     ) == Verdict(verdict="wait", reason="x")
     assert parse_verdict(
-        '{"verdict": "wait", "reason": "x", "wait_on_pid": 0, '
-        '"wait_for_seconds": -5}'
+        '{"verdict": "wait", "reason": "x", "wait_on_pid": 0, "wait_for_seconds": -5}'
     ) == Verdict(verdict="wait", reason="x")
     assert parse_verdict('{"verdict": "needs_user", "reason": "creds"}') == Verdict(
         verdict="needs_user", reason="creds"
@@ -595,9 +594,7 @@ async def test_gate_failure_skips_judge_and_records_tokens() -> None:
         judge_calls.append(session_id)
         return Verdict(verdict="done", reason="done")
 
-    async def fake_start(
-        session_id: str, text: str, metadata: dict[str, str]
-    ) -> bool:
+    async def fake_start(session_id: str, text: str, metadata: dict[str, str]) -> bool:
         starts.append({"text": text, **metadata})
         return True
 
@@ -637,9 +634,7 @@ async def test_gate_success_proceeds_to_judge() -> None:
         gates=[f"{sys.executable} -c \"print('ok')\""],
     )
     starts: list[dict[str, Any]] = []
-    runner = _runner(
-        repository, Verdict(verdict="done", reason="all done"), starts
-    )
+    runner = _runner(repository, Verdict(verdict="done", reason="all done"), starts)
 
     await runner._loop("s1")
 
@@ -661,14 +656,12 @@ async def test_gate_runs_in_the_session_workspace(tmp_path) -> None:
         "s1",
         "goal",
         gates=[
-            f"{sys.executable} -c \"import pathlib; "
+            f'{sys.executable} -c "import pathlib; '
             "pathlib.Path('marker.txt').write_text('x')\""
         ],
     )
     starts: list[dict[str, Any]] = []
-    runner = _runner(
-        repository, Verdict(verdict="done", reason="all done"), starts
-    )
+    runner = _runner(repository, Verdict(verdict="done", reason="all done"), starts)
 
     await runner._loop("s1")
 
@@ -685,7 +678,7 @@ async def test_gate_timeout_reports_minus_one() -> None:
     runner = GoalRunner(SimpleNamespace(), data_source=repository)
 
     exit_code, tail = await runner._exec_gate(
-        f"{sys.executable} -c \"import time; time.sleep(30)\"", ".", 1
+        f'{sys.executable} -c "import time; time.sleep(30)"', ".", 1
     )
 
     assert exit_code == -1
@@ -714,21 +707,16 @@ async def test_judge_uses_configured_provider_and_model(
     monkeypatch.setattr(
         runtime,
         "build_llm",
-        lambda provider=None, model=None: seen.update(
-            provider=provider, model=model
-        )
-        or object(),
+        lambda provider=None, model=None: (
+            seen.update(provider=provider, model=model) or object()
+        ),
     )
 
-    async def fake_stream_once(
-        llm: object, **kwargs: object
-    ) -> str | None:
+    async def fake_stream_once(llm: object, **kwargs: object) -> str | None:
         seen["stream_model"] = kwargs.get("model")
         return '{"verdict": "done", "reason": "all good"}'
 
-    monkeypatch.setattr(
-        "novakit.llm.oneshot.stream_text_once", fake_stream_once
-    )
+    monkeypatch.setattr("novakit.llm.oneshot.stream_text_once", fake_stream_once)
     runner = GoalRunner(SimpleNamespace(), data_source=repository)
 
     verdict = await runner._judge_with_llm("s1", goal)
@@ -756,21 +744,16 @@ async def test_judge_falls_back_to_the_session_route(
     monkeypatch.setattr(
         runtime,
         "build_llm",
-        lambda provider=None, model=None: seen.update(
-            provider=provider, model=model
-        )
-        or object(),
+        lambda provider=None, model=None: (
+            seen.update(provider=provider, model=model) or object()
+        ),
     )
 
-    async def fake_stream_once(
-        llm: object, **kwargs: object
-    ) -> str | None:
+    async def fake_stream_once(llm: object, **kwargs: object) -> str | None:
         seen["stream_model"] = kwargs.get("model")
         return '{"verdict": "done", "reason": "all good"}'
 
-    monkeypatch.setattr(
-        "novakit.llm.oneshot.stream_text_once", fake_stream_once
-    )
+    monkeypatch.setattr("novakit.llm.oneshot.stream_text_once", fake_stream_once)
     runner = GoalRunner(SimpleNamespace(), data_source=repository)
 
     verdict = await runner._judge_with_llm("s1", goal)
@@ -804,9 +787,7 @@ async def test_needs_user_recovers_and_keeps_tokens() -> None:
         blocker_delays=(0.0, 0.0, 0.0),
     )
 
-    async def fake_start(
-        session_id: str, text: str, metadata: dict[str, str]
-    ) -> bool:
+    async def fake_start(session_id: str, text: str, metadata: dict[str, str]) -> bool:
         if metadata.get("source") == "goal-blocker-check":
             await repository.add_message(
                 NewMessage(
@@ -859,9 +840,7 @@ async def test_needs_user_three_misses_stays_blocked() -> None:
         blocker_delays=(0.0, 0.0, 0.0),
     )
 
-    async def fake_start(
-        session_id: str, text: str, metadata: dict[str, str]
-    ) -> bool:
+    async def fake_start(session_id: str, text: str, metadata: dict[str, str]) -> bool:
         await repository.add_message(
             NewMessage(
                 session_id="s1",
@@ -906,13 +885,9 @@ async def test_wait_verdict_parks_and_lifts_when_pid_exits() -> None:
 
     async def counting_judge(session_id: str, goal: object) -> Verdict:
         judge_calls.append(session_id)
-        return Verdict(
-            verdict="wait", reason="waiting on job", wait_on_pid=1 << 22
-        )
+        return Verdict(verdict="wait", reason="waiting on job", wait_on_pid=1 << 22)
 
-    async def fake_start(
-        session_id: str, text: str, metadata: dict[str, str]
-    ) -> bool:
+    async def fake_start(session_id: str, text: str, metadata: dict[str, str]) -> bool:
         starts.append({"session_id": session_id, "text": text, **metadata})
         return True
 
@@ -953,9 +928,7 @@ async def test_wait_barrier_times_out_to_paused() -> None:
     starts: list[dict[str, Any]] = []
     runner = _runner(
         repository,
-        Verdict(
-            verdict="wait", reason="waiting on job", wait_on_pid=os.getpid()
-        ),
+        Verdict(verdict="wait", reason="waiting on job", wait_on_pid=os.getpid()),
         starts,
         wait_poll_seconds=0.01,
         wait_max_seconds=0.05,
@@ -982,9 +955,7 @@ async def test_drive_with_barrier_returns_without_judging() -> None:
     await service.set_objective("s1", "goal")
     goal = await service.get("s1")
     assert goal is not None
-    parked = await service.park_wait(
-        "s1", goal, pid=os.getpid(), reason="manual hold"
-    )
+    parked = await service.park_wait("s1", goal, pid=os.getpid(), reason="manual hold")
     assert parked is not None
     judge_calls: list[str] = []
     starts: list[dict[str, Any]] = []
@@ -993,9 +964,7 @@ async def test_drive_with_barrier_returns_without_judging() -> None:
         judge_calls.append(session_id)
         return Verdict(verdict="done", reason="done")
 
-    async def fake_start(
-        session_id: str, text: str, metadata: dict[str, str]
-    ) -> bool:
+    async def fake_start(session_id: str, text: str, metadata: dict[str, str]) -> bool:
         starts.append({"session_id": session_id, "text": text, **metadata})
         return True
 
@@ -1093,9 +1062,7 @@ async def test_needs_user_tokens_are_not_double_counted() -> None:
         blocker_delays=(0.0, 0.0, 0.0),
     )
 
-    async def fake_start(
-        session_id: str, text: str, metadata: dict[str, str]
-    ) -> bool:
+    async def fake_start(session_id: str, text: str, metadata: dict[str, str]) -> bool:
         if metadata.get("source") == "goal-blocker-check":
             current = await service.get("s1")
             assert current is not None
@@ -1142,7 +1109,7 @@ async def test_gate_failure_hits_budget_before_exhaustion() -> None:
         "s1",
         "goal",
         token_budget=10,
-        gates=[f"{sys.executable} -c \"import sys; sys.exit(2)\""],
+        gates=[f'{sys.executable} -c "import sys; sys.exit(2)"'],
     )
     goal = await service.get("s1")
     assert goal is not None
@@ -1157,9 +1124,7 @@ async def test_gate_failure_hits_budget_before_exhaustion() -> None:
         )
     )
     starts: list[dict[str, Any]] = []
-    runner = _runner(
-        repository, Verdict(verdict="done", reason="done"), starts
-    )
+    runner = _runner(repository, Verdict(verdict="done", reason="done"), starts)
 
     await runner._loop("s1")
 
@@ -1243,9 +1208,7 @@ async def test_blocked_user_reply_recovers_the_goal() -> None:
         judge=fake_judge,  # type: ignore[arg-type]
     )
 
-    async def fake_cleared(
-        session_id: str, goal: object, report: str
-    ) -> bool:
+    async def fake_cleared(session_id: str, goal: object, report: str) -> bool:
         reports.append(report)
         return True
 
@@ -1277,9 +1240,7 @@ async def test_blocked_headless_turn_leaves_the_goal_alone() -> None:
     calls: list[str] = []
     runner = GoalRunner(SimpleNamespace(), data_source=repository)
 
-    async def counting_cleared(
-        session_id: str, goal: object, report: str
-    ) -> bool:
+    async def counting_cleared(session_id: str, goal: object, report: str) -> bool:
         calls.append(session_id)
         return True
 
@@ -1362,9 +1323,7 @@ async def test_blocker_busy_turn_retries_without_a_miss() -> None:
         wait_poll_seconds=0.01,
     )
 
-    async def flaky_start(
-        session_id: str, text: str, metadata: dict[str, str]
-    ) -> bool:
+    async def flaky_start(session_id: str, text: str, metadata: dict[str, str]) -> bool:
         source = metadata.get("source", "")
         calls.append(source)
         if source == "goal-blocker-check" and calls.count(source) == 1:

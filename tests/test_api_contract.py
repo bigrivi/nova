@@ -82,7 +82,6 @@ ROUTES = {
     "GET /api/agents/{key}",
     "PATCH /api/agents/{key}",
     "DELETE /api/agents/{key}",
-    "PUT /api/agents/{key}/parents",
     "GET /api/models",
     "GET /api/providers",
     "GET /api/providers/presets",

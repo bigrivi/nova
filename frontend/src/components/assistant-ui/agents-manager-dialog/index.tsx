@@ -40,23 +40,21 @@ function agentModeOf(agent: NovaAgent): NovaAgentMode {
     return agent.kind === "sub" ? "subagent" : "primary";
 }
 
-function agentParentsOf(agent: NovaAgent): string[] {
-    return Array.isArray(agent.parents) ? agent.parents : [];
+function isEditable(agent: NovaAgent): boolean {
+    return agent.source !== "project" && agent.source !== "builtin";
 }
 
 function canDelete(agent: NovaAgent): boolean {
-    return agent.kind !== "main";
+    return isEditable(agent) && agent.kind !== "main";
 }
 
 function AgentRow({
     agent,
-    agents,
     models,
     onEdit,
     onDelete,
 }: {
     agent: NovaAgent;
-    agents: NovaAgent[];
     models: NovaModelRecord[];
     onEdit: () => void;
     onDelete: () => void;
@@ -73,22 +71,9 @@ function AgentRow({
         );
         return match?.label ?? `${agent.provider}:${agent.model}`;
     }, [agent, models, t]);
+    const editable = isEditable(agent);
     const deletable = canDelete(agent);
     const isSubagent = agentModeOf(agent) === "subagent";
-    const parentsLabel = useMemo(() => {
-        if (!isSubagent) {
-            return null;
-        }
-        const parents = agentParentsOf(agent);
-        if (parents.length === 0) {
-            return null;
-        }
-        const names = parents.map((parentKey) => {
-            const match = agents.find((item) => item.key === parentKey);
-            return match?.name || match?.key || parentKey;
-        });
-        return t("agentManager.belongsTo", { parents: names.join(", ") });
-    }, [agent, agents, isSubagent, t]);
 
     return (
         <div className="rounded-lg border bg-card p-3">
@@ -109,11 +94,6 @@ function AgentRow({
                             </span>
                         ) : null}
                     </div>
-                    {parentsLabel ? (
-                        <p className="mt-0.5 truncate text-xs text-muted-foreground/70">
-                            {parentsLabel}
-                        </p>
-                    ) : null}
                     {agent.description ? (
                         <p className="mt-1 break-words text-sm text-muted-foreground">
                             {agent.description}
@@ -130,7 +110,12 @@ function AgentRow({
                         size="icon-sm"
                         className="relative after:absolute after:-inset-2 after:content-['']"
                         aria-label={t("modelSelector.edit")}
-                        title={t("modelSelector.edit")}
+                        title={
+                            editable
+                                ? t("modelSelector.edit")
+                                : t("agentManager.cannotEdit")
+                        }
+                        disabled={!editable}
                         onClick={onEdit}
                     >
                         <PencilIcon className="size-4" />
@@ -286,7 +271,6 @@ export function AgentsManagerContent({
                                             <AgentRow
                                                 key={agent.key}
                                                 agent={agent}
-                                                agents={agents}
                                                 models={models}
                                                 onEdit={() => {
                                                     setActionError(null);
@@ -331,7 +315,6 @@ export function AgentsManagerContent({
                         }
                     }}
                     mode={dialogMode}
-                    agents={agents}
                     models={models}
                     onMutated={(nextAgents) => {
                         onAgentsChanged(nextAgents);

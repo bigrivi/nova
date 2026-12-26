@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-import json
-import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from nova.db import AgentStore, get_default_data_source
 from nova.settings import (
     Settings,
     _load_config_payload,
@@ -18,26 +15,6 @@ from nova.settings import (
 
 class ConfigValidationError(ValueError):
     pass
-
-
-class _Unset:
-    """Marks an argument the caller left out, as distinct from ``None``.
-
-    ``None`` is a real choice here - clearing a stored reasoning level - so a
-    plain default would conflate "not mentioned" with "remove it" and let a
-    model-only update wipe the setting.
-    """
-
-    __slots__ = ()
-
-    def __repr__(self) -> str:
-        return "UNSET"
-
-    def __bool__(self) -> bool:
-        return False
-
-
-_UNSET = _Unset()
 
 
 _SUPPORTED_PROVIDER_TYPES: frozenset[str] = frozenset(
@@ -135,20 +112,6 @@ def validate_mcp_config(config: McpServerConfig) -> McpServerConfig:
     )
 
 
-@dataclass(frozen=True)
-class AgentCreateRequest:
-    key: str
-    name: str
-    description: str = ""
-    model: str = ""
-    provider: str = ""
-    tools: list[str] | None = None
-    workspace_dir: str | None = None
-    parent_ids: list[str] | None = None
-    posture: str = "full"
-    mode: str = "primary"
-
-
 class ConfigNotFound(ConfigValidationError):
     """The provider, model or MCP server named does not exist.
 
@@ -227,151 +190,11 @@ class McpServerConfig:
 
 
 class ConfigService:
-    def __init__(
-        self, settings: Settings, data_source: AgentStore | None = None
-    ) -> None:
+    def __init__(self, settings: Settings) -> None:
         if settings.config_path is None:
             raise ConfigValidationError("Nova config path is not available.")
         self._settings = settings
         self._config_path = settings.config_path
-        self._data_source = data_source
-
-    async def _get_data_source(self) -> AgentStore:
-        if self._data_source is None:
-            self._data_source = await get_default_data_source()
-        return self._data_source
-
-    # ── Agent CRUD (DB-backed) ──────────────────────────────────────
-
-    async def list_agents(self) -> list[dict]:
-        data_source = await self._get_data_source()
-        return await data_source.list_agents()
-
-    async def get_agent(self, key: str) -> dict | None:
-        data_source = await self._get_data_source()
-        return await data_source.get_agent(key)
-
-    async def save_agent(self, request: AgentCreateRequest) -> dict:
-        data_source = await self._get_data_source()
-        now = int(time.time() * 1000)
-        mode = (
-            "subagent"
-            if (request.mode == "subagent" or request.parent_ids)
-            else "primary"
-        )
-        agent = {
-            "key": request.key,
-            "name": request.name,
-            "description": request.description,
-            "model": request.model,
-            "provider": request.provider,
-            "tools": json.dumps(request.tools) if request.tools else None,
-            "workspace_dir": request.workspace_dir,
-            "mode": mode,
-            "posture": request.posture,
-            "created_at": now,
-            "updated_at": now,
-        }
-        await data_source.save_agent(agent)
-
-        if request.parent_ids:
-            await data_source.set_agent_parents(request.key, request.parent_ids)
-
-        return agent
-
-    async def save_agent_record(self, agent: dict) -> None:
-        """Write a complete agent row.
-
-        Unlike :meth:`save_agent`, nothing is derived: the caller supplies every
-        column. That is what a merge-style update needs, because ``save_agent``
-        stamps the columns it builds and would blank whatever the caller's
-        source (an imported definition) says nothing about.
-
-        Args:
-            agent: A full row, as stored (``tools`` as the JSON text the column
-                holds).
-        """
-        data_source = await self._get_data_source()
-        await data_source.save_agent(agent)
-
-    async def get_agent_parents(self, child_key: str) -> list[str]:
-        """Get all parent keys of an agent."""
-        data_source = await self._get_data_source()
-        return await data_source.get_agent_parents(child_key)
-
-    async def set_agent_parents(self, child_key: str, parent_keys: list[str]) -> None:
-        """Replace the parent set of an agent (many-to-many)."""
-        data_source = await self._get_data_source()
-        await data_source.set_agent_parents(child_key, parent_keys)
-
-    async def update_agent_model(
-        self,
-        key: str,
-        model: str,
-        provider: str,
-        reasoning_effort: str | _Unset | None = _UNSET,
-    ) -> dict | None:
-        """Point an agent at a model, and optionally at a reasoning level.
-
-        The level is filtered against what the model declares before it is
-        stored, so the default a new conversation starts from is always a level
-        that model accepts. Passing ``None`` clears it; omitting the argument
-        leaves the stored one alone, so a caller that only knows the model does
-        not silently reset someone's choice.
-        """
-        data_source = await self._get_data_source()
-        existing = await data_source.get_agent(key)
-        if existing is None:
-            return None
-        now = int(time.time() * 1000)
-        existing["model"] = model
-        existing["provider"] = provider
-        if not isinstance(reasoning_effort, _Unset):
-            existing["reasoning_effort"] = self._fit_effort(
-                provider, model, reasoning_effort
-            )
-        existing["updated_at"] = now
-        await data_source.save_agent(existing)
-        return existing
-
-    @staticmethod
-    def _fit_effort(provider: str, model: str, effort: str | None) -> str | None:
-        """Keep *effort* only when the model declares it, else drop it."""
-        from novakit.llm.reasoning import fit_effort, resolve_effort_levels
-
-        from nova.settings import get_settings
-
-        if not effort:
-            return None
-        try:
-            provider_config = get_settings().providers.get(provider)
-        except Exception:
-            return None
-        if provider_config is None:
-            return None
-        models = provider_config.models
-        return fit_effort(
-            resolve_effort_levels(
-                model,
-                provider_config.type,
-                models.get(model) if isinstance(models, dict) else None,
-            ),
-            effort,
-        )
-
-    async def get_agent_children(self, parent_key: str) -> list[str]:
-        """Get all child keys of an agent."""
-        data_source = await self._get_data_source()
-        return await data_source.get_agent_children(parent_key)
-
-    async def get_child_agents(self, parent_key: str) -> list[dict]:
-        """Get all child agents of a parent agent (legacy, uses parent_id column)."""
-        data_source = await self._get_data_source()
-        return await data_source.get_child_agents(parent_key)
-
-    async def delete_agent(self, key: str) -> bool:
-        data_source = await self._get_data_source()
-        return await data_source.delete_agent(key)
 
     @property
     def config_path(self) -> Path:

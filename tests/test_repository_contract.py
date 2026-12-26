@@ -250,38 +250,16 @@ async def test_delete_messages_returns_count_and_updates_session(repository):
 
 
 @pytest.mark.asyncio
-async def test_parent_sessions_and_agent_parent_replacement_match_contract(repository):
+async def test_parent_sessions_match_contract(repository):
     await repository.save_session(Session(id="parent"))
     await repository.save_session(Session(id="child", parent_id="parent"))
-    await repository.set_agent_parents("child", ["main", "other"])
 
     children = await repository.get_sessions_by_parent_id("parent")
-    parents = await repository.get_agent_parents("child")
 
     assert [session["id"] for session in children] == ["child"]
-    assert set(parents) == {"main", "other"}
-
-    await repository.set_agent_parents("child", ["main"])
-    assert await repository.get_agent_parents("child") == ["main"]
 
 
 @pytest.mark.asyncio
-async def test_agent_delete_cascades_owned_sessions_and_parent_edges(repository):
-    await repository.save_agent(
-        {"key": "child", "name": "Child", "model": "m", "provider": "p"}
-    )
-    await repository.add_agent_parent("child", "main")
-    await repository.save_session(Session(id="agent-session", agent_key="child"))
-    await repository.add_message(NewMessage("agent-session", "user", "owned"))
-
-    deleted = await repository.delete_agent("child")
-
-    assert deleted is True
-    assert await repository.get_agent("child") is None
-    assert await repository.get_session("agent-session") is None
-    assert await repository.get_agent_parents("child") == []
-
-
 @pytest.mark.asyncio
 async def test_memory_filters_and_deletes_match_contract(repository):
     await repository.save_memory(

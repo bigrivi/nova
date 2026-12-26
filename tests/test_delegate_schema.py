@@ -1,4 +1,4 @@
-"""The delegation tool's target enum is built from the agent's children."""
+"""The delegation tool's target is a free string, validated against the catalog."""
 
 from __future__ import annotations
 
@@ -6,20 +6,12 @@ import inspect
 from pathlib import Path
 
 import pytest
-from novakit.tools.registry import ToolRegistry, _tool_metadata
+from novakit.tools.registry import ToolRegistry
 
 from nova.agent.toolset import ToolsetBuilder
 from nova.skills.service import SkillService
 from nova.tools.approval import get_approval_manager
 from nova.tools.delegate import delegate_to_agent
-
-
-class _FakeDataSource:
-    def __init__(self, children: list[str]) -> None:
-        self._children = children
-
-    async def get_agent_children(self, parent_key: str) -> list[str]:
-        return self._children
 
 
 def _builder(
@@ -41,69 +33,17 @@ def _target_schema(registry: ToolRegistry) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_target_enum_lists_the_agent_children(monkeypatch, tmp_path) -> None:
-    async def fake_source():
-        return _FakeDataSource(["fixer", "explorer"])
-
-    monkeypatch.setattr("nova.db.get_default_data_source", fake_source)
+async def test_target_is_a_free_string_without_an_enum(tmp_path) -> None:
     registry = ToolRegistry()
     await _builder(registry, "main", tmp_path)._register_delegation()
 
-    assert _target_schema(registry)["enum"] == ["explorer", "fixer"]
+    schema = _target_schema(registry)
+    assert schema["type"] == "string"
+    assert "enum" not in schema
 
 
 @pytest.mark.asyncio
-async def test_no_agent_key_keeps_the_schema_unconstrained(
-    monkeypatch, tmp_path
-) -> None:
-    async def fake_source():
-        return _FakeDataSource(["unused"])
-
-    monkeypatch.setattr("nova.db.get_default_data_source", fake_source)
-    registry = ToolRegistry()
-    await _builder(registry, None, tmp_path)._register_delegation()
-
-    assert "enum" not in _target_schema(registry)
-
-
-@pytest.mark.asyncio
-async def test_empty_children_keeps_the_schema_unconstrained(
-    monkeypatch, tmp_path
-) -> None:
-    async def fake_source():
-        return _FakeDataSource([])
-
-    monkeypatch.setattr("nova.db.get_default_data_source", fake_source)
-    registry = ToolRegistry()
-    await _builder(registry, "main", tmp_path)._register_delegation()
-
-    assert "enum" not in _target_schema(registry)
-
-
-@pytest.mark.asyncio
-async def test_building_does_not_mutate_the_shared_tool_metadata(
-    monkeypatch, tmp_path
-) -> None:
-    async def fake_source():
-        return _FakeDataSource(["explorer"])
-
-    monkeypatch.setattr("nova.db.get_default_data_source", fake_source)
-    registry = ToolRegistry()
-    await _builder(registry, "main", tmp_path)._register_delegation()
-
-    assert _target_schema(registry)["enum"] == ["explorer"]
-    assert (
-        "enum"
-        not in _tool_metadata["delegate_to_agent"]["parameters"]["properties"]["target"]
-    )
-
-
-@pytest.mark.asyncio
-async def test_description_property_is_optional(monkeypatch, tmp_path) -> None:
-    async def fake_source():
-        return _FakeDataSource(["explorer"])
-
-    monkeypatch.setattr("nova.db.get_default_data_source", fake_source)
+async def test_description_property_is_optional(tmp_path) -> None:
     registry = ToolRegistry()
     await _builder(registry, "main", tmp_path)._register_delegation()
 
@@ -115,15 +55,9 @@ async def test_description_property_is_optional(monkeypatch, tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_child_session_id_replaces_injected_session_id(
-    monkeypatch, tmp_path
-) -> None:
+async def test_child_session_id_replaces_injected_session_id(tmp_path) -> None:
     # novakit injects any parameter named `session_id` with the parent
     # session, so the model-facing resume parameter must use another name.
-    async def fake_source():
-        return _FakeDataSource(["explorer"])
-
-    monkeypatch.setattr("nova.db.get_default_data_source", fake_source)
     registry = ToolRegistry()
     await _builder(registry, "main", tmp_path)._register_delegation()
 

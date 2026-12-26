@@ -597,7 +597,6 @@ async def import_agent(
         AgentExistsError,
         import_agent_definition,
     )
-    from nova.config.service import ConfigService
 
     out = out or sys.stdout
     err = err or sys.stderr
@@ -608,11 +607,8 @@ async def import_agent(
         err.write(f"Cannot read {source}: {error}\n")
         return EXIT_ERROR
 
-    service = ConfigService(settings)
-
     async def run(dry: bool):
         return await import_agent_definition(
-            service,
             settings,
             content=content,
             source_name=source.stem,

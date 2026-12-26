@@ -148,7 +148,7 @@ def _faker_home(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NOVA_HOME", str(home))
     get_settings.cache_clear()
     runtime._llm_cache.clear()
-    runtime._identity_cache.clear()
+    runtime._registry_cache.clear()
     runtime._registry_cache.clear()
 
 
@@ -169,7 +169,7 @@ async def test_build_agent_without_temperature_keeps_provider_instance(
         assert agent.config.temperature is None
     finally:
         runtime._llm_cache.clear()
-        runtime._identity_cache.clear()
+        runtime._registry_cache.clear()
         runtime._registry_cache.clear()
         from nova.settings import get_settings
 
@@ -203,7 +203,7 @@ async def test_build_agent_temperature_reaches_wire_for_uncopyable_provider(
         assert "temperature" not in fake.request_options
     finally:
         runtime._llm_cache.clear()
-        runtime._identity_cache.clear()
+        runtime._registry_cache.clear()
         runtime._registry_cache.clear()
         from nova.settings import get_settings
 
@@ -296,7 +296,7 @@ async def test_build_agent_temperature_leaves_aux_paths_untouched(
         assert all("temperature" not in kw for kw in summary_calls)
     finally:
         runtime._llm_cache.clear()
-        runtime._identity_cache.clear()
+        runtime._registry_cache.clear()
         runtime._registry_cache.clear()
         from nova.settings import get_settings
 

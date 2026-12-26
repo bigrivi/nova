@@ -75,6 +75,10 @@ class PromptConfig:
             path = agent_dir / name
             if not path.exists():
                 return ""
+            if name == "IDENTITY.md":
+                from nova.agent.catalog import read_identity_body
+
+                return read_identity_body(path)
             text = path.read_text(encoding="utf-8")
             return text.strip() if strip else text
 

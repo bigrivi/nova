@@ -11,7 +11,7 @@
 |------|----------|---------|
 | 根目录 | `~/.nova/`（或 `$NOVA_HOME`） | 所有 Nova 状态的根 |
 | 配置 | `~/.nova/config.json` | 提供方、MCP 和压缩配置 |
-| 数据库 | `~/.nova/nova.db` | 存放会话、消息、Agent 和记忆的 SQLite 数据库 |
+| 数据库 | `~/.nova/nova.db` | 存放会话、消息和记忆的 SQLite 数据库 |
 | 凭据 | `~/.nova/credentials.json` | 提供方 API key，不放进 `config.json`（权限 `0600`） |
 | 日志 | `~/.nova/logs/nova.log` | 文件日志（见下） |
 | 技能 | `~/.nova/skills/` | 全局技能目录（`<name>/SKILL.md`） |
@@ -286,8 +286,9 @@ cd frontend && npm run dev -- --host
 ```
 
 当前的加载器两个键都不读。它们没有效果。如果你照抄了那个结构，删掉这两个顶层字段，改为在
-`providers.<alias>.models` 里配置模型。Agent 的模型选择按 Agent 存在数据库里（见
-`PATCH /api/agents/{key}`），不在配置文件里。
+`providers.<alias>.models` 里配置模型。Agent 定义放在 Markdown 文件里（`~/.nova/agents/<key>/IDENTITY.md`，或项目的
+`.nova/agents/`），不在配置文件也不在数据库里；Agent 的模型可通过
+`PATCH /api/agents/{key}` 更新，它会改写定义的 frontmatter。
 
 ## 视觉侧调用 { #vision }
 

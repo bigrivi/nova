@@ -115,7 +115,7 @@ async def _execute_direct(
     from nova.app.runtime import build_agent
 
     sub_agent: ChatAgent = await build_agent(
-        agent_key=target, is_sub_agent=True, depth=depth
+        agent_key=target, is_sub_agent=True, depth=depth, workspace_dir=workspace
     )
     result = ""
     async for event, data in sub_agent.chat_stream(

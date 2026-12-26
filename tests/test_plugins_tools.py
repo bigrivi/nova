@@ -70,14 +70,14 @@ async def _plugin_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     get_settings.cache_clear()
     plugin_manager.PluginManager._instance = None
     runtime_module._registry_cache.clear()
-    runtime_module._identity_cache.clear()
+    runtime_module._registry_cache.clear()
     runtime_module._last_plugin_marker[0] = ""
     await init_db(DatabaseConfig(path=str(tmp_path / "plugins-tools-test.db")))
     yield home
     await close_db()
     plugin_manager.PluginManager._instance = None
     runtime_module._registry_cache.clear()
-    runtime_module._identity_cache.clear()
+    runtime_module._registry_cache.clear()
     runtime_module._last_plugin_marker[0] = ""
     get_settings.cache_clear()
 
@@ -346,9 +346,7 @@ async def test_plugin_tool_sub_agent_visible_still_needs_allowlist(
     _write_plugin(_plugin_env, "vis", plugin_py=VISIBILITY_PLUGIN_PY)
     await plugin_manager.ensure_plugins_loaded()
 
-    clipped = await _build_registry(
-        is_sub_agent=True, allowed_tools=READ_ONLY_TOOLS
-    )
+    clipped = await _build_registry(is_sub_agent=True, allowed_tools=READ_ONLY_TOOLS)
     assert VISIBLE_FULL not in clipped.tools
     assert HIDDEN_FULL not in clipped.tools
 

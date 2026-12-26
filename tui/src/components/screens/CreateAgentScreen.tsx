@@ -1,13 +1,9 @@
-/** Create Agent screen: key → name → description → parents → create.
- *
- *  The parent step is what decides whether the record is a sub-agent: the backend
- *  sets mode=subagent whenever parent_ids is supplied, and a child that belongs
- *  to no primary agent never appears in anyone's roster.
- */
-import { useEffect, useRef, useState } from "react";
+/** Create Agent screen: key → name → description → mode → create. */
+import { useRef, useState } from "react";
 import { useKeyboard } from "@opentui/react";
 import type { InputRenderable } from "@opentui/core";
-import { createAgent, listAgents } from "../../api/nova-api.ts";
+import { createAgent } from "../../api/nova-api.ts";
+import type { NovaAgentCreateRequest } from "../../api/types.ts";
 import { useScreenStore } from "../../stores/screen-store.ts";
 import { useTheme } from "../../context/theme.tsx";
 import { ScreenPanel } from "./ScreenPanel.tsx";
@@ -20,11 +16,24 @@ const FIELDS = [
 
 type FieldKey = (typeof FIELDS)[number]["key"];
 type Values = Record<FieldKey, string>;
+type AgentMode = NonNullable<NovaAgentCreateRequest["mode"]>;
 
-/** Rows visible at once in the parent picker; the cursor scrolls the window. */
-const PARENT_ROWS = 8;
-
-type ParentOption = { key: string; name: string };
+const MODE_OPTIONS: {
+    value: AgentMode;
+    label: string;
+    hint: string;
+}[] = [
+    {
+        value: "primary",
+        label: "Primary agent",
+        hint: "Chattable top-level agent.",
+    },
+    {
+        value: "subagent",
+        label: "Sub-agent",
+        hint: "Delegate worker with full permissions.",
+    },
+];
 
 export function CreateAgentScreen() {
     const theme = useTheme();
@@ -35,57 +44,21 @@ export function CreateAgentScreen() {
         description: "",
     });
     const [error, setError] = useState("");
-    const [parents, setParents] = useState<ParentOption[]>([]);
-    const [selected, setSelected] = useState<string[]>([]);
-    const [cursor, setCursor] = useState(0);
+    const [modeIndex, setModeIndex] = useState(0);
     const inputRef = useRef<InputRenderable>(null);
 
-    const pickingParents = step === FIELDS.length;
+    const pickingMode = step === FIELDS.length;
     // The render below only reaches `field` when the step is still an input one.
     const field = FIELDS[step]!;
+    const mode = MODE_OPTIONS[modeIndex]!.value;
 
-    useEffect(() => {
-        let cancelled = false;
-        void listAgents()
-            .then((agents) => {
-                if (cancelled) return;
-                setParents(
-                    agents
-                        // A sub-agent cannot parent another one; only primaries
-                        // are offered.
-                        .filter((agent) => agent.kind !== "sub")
-                        .map((agent) => ({ key: agent.key, name: agent.name })),
-                );
-            })
-            .catch(() => {
-                // An empty picker only costs the parent step; creating a plain
-                // agent must still work.
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, []);
-
-    function moveCursor(delta: number): void {
-        if (parents.length === 0) return;
-        setCursor((index) =>
-            Math.min(Math.max(index + delta, 0), parents.length - 1),
+    function moveMode(delta: number): void {
+        setModeIndex((index) =>
+            Math.min(Math.max(index + delta, 0), MODE_OPTIONS.length - 1),
         );
     }
 
-    function toggle(key: string | undefined): void {
-        if (!key) return;
-        setSelected((current) =>
-            current.includes(key)
-                ? current.filter((item) => item !== key)
-                : [...current, key],
-        );
-    }
-
-    async function submit(
-        valuesToUse: Values,
-        parentKeys: string[],
-    ): Promise<void> {
+    async function submit(valuesToUse: Values, agentMode: AgentMode): Promise<void> {
         if (!valuesToUse.key || !valuesToUse.name) {
             return;
         }
@@ -95,9 +68,8 @@ export function CreateAgentScreen() {
                 key: valuesToUse.key,
                 name: valuesToUse.name,
                 description: valuesToUse.description,
-                // Only sent when something is picked, so the same screen still
-                // creates a primary agent.
-                ...(parentKeys.length > 0 ? { parent_ids: parentKeys } : {}),
+                mode: agentMode,
+                ...(agentMode === "subagent" ? { posture: "full" } : {}),
             });
         } catch (err) {
             setError(err instanceof Error ? err.message : String(err));
@@ -109,75 +81,46 @@ export function CreateAgentScreen() {
             useScreenStore.getState().close();
             return;
         }
-        if (!pickingParents) {
+        if (!pickingMode) {
             return;
         }
         if (key.name === "up") {
-            moveCursor(-1);
+            moveMode(-1);
             return;
         }
         if (key.name === "down") {
-            moveCursor(1);
-            return;
-        }
-        // Both spellings occur across platforms; the ask-user card accepts both.
-        if (key.name === "space" || key.name === " ") {
-            toggle(parents[cursor]?.key);
+            moveMode(1);
             return;
         }
         if (key.name === "return" || key.name === "enter") {
-            void submit(values, selected);
+            void submit(values, mode);
         }
     });
 
-    if (pickingParents) {
-        const start = Math.max(
-            0,
-            Math.min(cursor - Math.floor(PARENT_ROWS / 2), parents.length - PARENT_ROWS),
-        );
-        const visible = parents.slice(start, start + PARENT_ROWS);
+    if (pickingMode) {
         return (
             <ScreenPanel width="60%">
-                <text fg={theme.primary.muted}>
-                    Create Agent — Parents (optional)
-                </text>
-                {parents.length === 0 ? (
-                    <text
-                        fg={theme.text.muted}
-                        content="No primary agents to attach to."
-                    />
-                ) : (
-                    <box flexDirection="column">
-                        {visible.map((option, index) => {
-                            const active = start + index === cursor;
-                            const picked = selected.includes(option.key);
-                            return (
-                                <text
-                                    key={option.key}
-                                    fg={
-                                        active
-                                            ? theme.primary.base
-                                            : theme.text.base
-                                    }
-                                    content={`${active ? ">" : " "} [${
-                                        picked ? "x" : " "
-                                    }] ${option.key}  ${option.name}`}
-                                />
-                            );
-                        })}
-                    </box>
-                )}
+                <text fg={theme.primary.muted}>Create Agent — Mode</text>
+                <box flexDirection="column">
+                    {MODE_OPTIONS.map((option, index) => {
+                        const active = index === modeIndex;
+                        return (
+                            <text
+                                key={option.value}
+                                fg={
+                                    active
+                                        ? theme.primary.base
+                                        : theme.text.base
+                                }
+                                content={`${active ? ">" : " "} ${option.label}`}
+                            />
+                        );
+                    })}
+                </box>
+                <text fg={theme.text.muted} content={MODE_OPTIONS[modeIndex]!.hint} />
                 <text
                     fg={theme.text.muted}
-                    content={`selected: ${selected.length}`}
-                />
-                <text
-                    fg={theme.text.muted}
-                    content="space toggles • enter creates • esc cancels"
-                />
-                <text
-                    fg={theme.text.faint}
-                    content="Leave empty to create a normal primary agent."
+                    content="up/down changes • enter creates • esc cancels"
                 />
                 {error ? <text fg={theme.feedback.error} content={error} /> : null}
             </ScreenPanel>
@@ -213,8 +156,7 @@ export function CreateAgentScreen() {
                         setStep(step + 1);
                         return;
                     }
-                    // The parent step decides sub-agent vs primary; blur so the
-                    // input does not swallow the list's keys.
+                    // Blur so the input does not swallow the mode list's keys.
                     inputRef.current?.blur();
                     setStep(FIELDS.length);
                 }}

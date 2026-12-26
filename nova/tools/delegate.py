@@ -12,7 +12,6 @@ from novakit.llm import ToolResult
 from novakit.tools.registry import tool
 
 from nova.agent.spawn import MAX_SPAWN_DEPTH, SPAWN_DEPTH
-from nova.constants import DEFAULT_AGENT_KEY
 
 log = logging.getLogger(__name__)
 
@@ -22,7 +21,7 @@ log = logging.getLogger(__name__)
     concurrent_safe=False,
     description=(
         "Delegate a focused task to one of your sub-agents. `target` must be "
-        "the key of a sub-agent you own — see the 'Available Sub-Agents' "
+        "the key of a sub-agent — see the 'Available Sub-Agents' "
         "section of your system prompt for the exact keys; never invent a "
         "target. The sub-agent runs in the BACKGROUND and starts "
         "fresh with no memory of this conversation, so put everything it needs in "
@@ -91,7 +90,7 @@ async def delegate_to_agent(
         A tool result with the background task handle, or a refusal.
     """
     try:
-        from nova.db import get_default_data_source
+        from nova.agent.catalog import get_agent_definition
         from nova.session.manager import get_session_manager
         from nova.tasks.manager import get_background_task_manager
 
@@ -106,16 +105,6 @@ async def delegate_to_agent(
                 ),
             )
 
-        data_source = await get_default_data_source()
-        if await data_source.get_agent(target) is None:
-            return ToolResult(
-                success=False,
-                content=(
-                    f"Unknown delegation target '{target}'. It must be the key of "
-                    "an existing sub-agent."
-                ),
-            )
-
         session_manager = get_session_manager()
         current_session = session_manager.get_current_session()
         parent_session_id = current_session.id if current_session else None
@@ -126,21 +115,14 @@ async def delegate_to_agent(
                 content="Cannot delegate without an active session.",
             )
 
-        # The roster in the system prompt is the offer; this is the enforcement.
-        # A model that recalled another agent's child key from history must not
-        # be able to call it, or the parent/child table only describes intent.
-        parent_key = (
-            current_session.agent_key if current_session else None
-        ) or DEFAULT_AGENT_KEY
-        children = {
-            child.get("key") for child in await data_source.get_child_agents(parent_key)
-        }
-        if target not in children:
+        definition = get_agent_definition(target, parent_workspace)
+        if definition is None or definition.mode != "subagent":
             return ToolResult(
                 success=False,
                 content=(
-                    f"'{target}' is not one of your sub-agents. Delegate only to a key "
-                    "listed in the 'Available Sub-Agents' section of your system prompt."
+                    f"Unknown sub-agent '{target}'. It must be the key of a "
+                    "sub-agent listed in the 'Available Sub-Agents' section of "
+                    "your system prompt."
                 ),
             )
 

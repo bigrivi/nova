@@ -1,56 +1,19 @@
-"""Who may delegate to whom.
+"""Who may delegate to whom, under the file catalog.
 
-The roster in the system prompt lists an agent's children, but a prompt is an
-offer, not a boundary: a model that read a foreign child's key out of history
-would otherwise be able to call it. The parent/child table only means something
-if the tool refuses at call time.
+The roster in the system prompt is the offer; the hard checks at call time
+are only depth and that the target exists in the catalog as a sub-agent.
+There is no parent/child ownership: any visible sub-agent may be called.
 """
 
 from __future__ import annotations
 
-import contextlib
 from types import SimpleNamespace
 
 import pytest
 
-from nova.db import database as db_module
-from nova.db.config import DatabaseConfig
-from nova.db.sqlite.repository import SqliteRepository
-from nova.session import manager as session_manager_module
+from nova.agent.catalog import write_agent_definition
 from nova.session.manager import SessionContext, get_session_manager
 from nova.tools.delegate import delegate_to_agent
-
-
-@contextlib.asynccontextmanager
-async def _memory_db():
-    database = SqliteRepository(DatabaseConfig(path=":memory:"))
-    await database.connect()
-    previous_db = db_module._db
-    previous_manager = session_manager_module._manager
-    db_module._db = database
-    session_manager_module._manager = None
-    try:
-        yield database
-    finally:
-        await database.close()
-        db_module._db = previous_db
-        session_manager_module._manager = previous_manager
-
-
-async def _agent(database, key: str, *, mode: str = "subagent") -> None:
-    await database.save_agent(
-        {
-            "key": key,
-            "name": key,
-            "description": "",
-            "model": "test-model",
-            "provider": "test-provider",
-            "mode": mode,
-            "posture": "full",
-            "created_at": 0,
-            "updated_at": 0,
-        }
-    )
 
 
 class _StubTasks:
@@ -73,49 +36,45 @@ def _clear_session():
     manager.set_current_session(previous)
 
 
-@pytest.mark.asyncio
-async def test_a_foreign_child_is_refused() -> None:
-    async with _memory_db() as database:
-        await _agent(database, "someone-elses-child")
-        await database.set_agent_parents("someone-elses-child", ["other-primary"])
-        await _agent(database, "mine", mode="primary")
-        get_session_manager().set_current_session(SessionContext.create("mine"))
-
-        result = await delegate_to_agent(target="someone-elses-child", task="do it")
-
-    assert result.success is False
-    assert "not one of your sub-agents" in result.content
-
-
-@pytest.mark.asyncio
-async def test_an_own_child_is_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture(autouse=True)
+def _stub_tasks(monkeypatch: pytest.MonkeyPatch):
     stub = _StubTasks()
     monkeypatch.setattr("nova.tasks.manager.get_background_task_manager", lambda: stub)
+    return stub
 
-    async with _memory_db() as database:
-        await _agent(database, "my-child")
-        await database.set_agent_parents("my-child", ["mine"])
-        await _agent(database, "mine", mode="primary")
-        get_session_manager().set_current_session(SessionContext.create("mine"))
 
-        result = await delegate_to_agent(target="my-child", task="do it")
-
-    assert result.success is True, result.content
-    assert stub.submitted and stub.submitted[0]["kind"] == "subagent"
-    assert stub.submitted[0]["target"] == "my-child"
+def _subagent(key: str) -> None:
+    write_agent_definition(key, name=key, mode="subagent", body="You help.")
 
 
 @pytest.mark.asyncio
-async def test_a_child_of_another_primary_is_not_visible_to_this_one() -> None:
-    """Sharing a child is explicit: belonging to B does not make it A's."""
-    async with _memory_db() as database:
-        await _agent(database, "shared-child")
-        await database.set_agent_parents("shared-child", ["primary-b"])
-        await _agent(database, "primary-a", mode="primary")
-        await _agent(database, "primary-b", mode="primary")
-        get_session_manager().set_current_session(SessionContext.create("primary-a"))
+async def test_any_catalog_subagent_may_be_called(_stub_tasks) -> None:
+    _subagent("foreign-child")
+    get_session_manager().set_current_session(SessionContext.create("mine"))
 
-        result = await delegate_to_agent(target="shared-child", task="do it")
+    result = await delegate_to_agent(target="foreign-child", task="do it")
+
+    assert result.success is True, result.content
+    assert _stub_tasks.submitted and _stub_tasks.submitted[0]["kind"] == "subagent"
+    assert _stub_tasks.submitted[0]["target"] == "foreign-child"
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_target_is_refused() -> None:
+    get_session_manager().set_current_session(SessionContext.create("mine"))
+
+    result = await delegate_to_agent(target="no-such-agent", task="do it")
 
     assert result.success is False
-    assert "not one of your sub-agents" in result.content
+    assert "Unknown sub-agent" in result.content
+    assert "no-such-agent" in result.content
+
+
+@pytest.mark.asyncio
+async def test_a_primary_agent_is_not_a_delegation_target() -> None:
+    get_session_manager().set_current_session(SessionContext.create("mine"))
+
+    result = await delegate_to_agent(target="plan", task="do it")
+
+    assert result.success is False
+    assert "Unknown sub-agent" in result.content

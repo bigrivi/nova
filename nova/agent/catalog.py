@@ -1,0 +1,740 @@
+"""File-based agent catalog: the single source of truth for agent definitions.
+
+Definitions live in ``<scope>/<key>/IDENTITY.md`` (frontmatter + body), with
+optional ``SOUL.md``/``USER.md``/``MEMORY.md`` beside it. Scopes, low to high
+precedence: builtin (packaged ``nova/agents/``), user (``$NOVA_HOME/agents/``),
+project (``<dir>/.nova/agents/`` discovered from the workspace upward to the
+git root inclusive, or the filesystem root; nearer wins).
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from nova.config.agent_import import (
+    AGENT_KEY_RE,
+    AgentImportError,
+    parse_agent_markdown,
+)
+
+logger = logging.getLogger(__name__)
+
+RESERVED_KEYS = frozenset({"main", "plan"})
+OPTIONAL_FILES = ("SOUL.md", "USER.md", "MEMORY.md")
+_SCOPES = ("builtin", "user", "project")
+
+
+@dataclass(frozen=True)
+class AgentDefinition:
+    """One agent definition resolved from the catalog.
+
+    Attributes:
+        key: Directory name, unique within a catalog.
+        name: Display name (defaults to the key).
+        description: One-line description for rosters and pickers.
+        mode: ``primary`` or ``subagent``.
+        model: Model id, or empty to inherit the route.
+        provider: Provider key, or empty to inherit the route.
+        reasoning_effort: Default reasoning level, or None.
+        tools: Exact tool allowlist; None means the posture preset decides.
+        posture: ``full`` or ``read_only``.
+        hidden: Hidden from optional (sub-agent) listings.
+        workspace_dir: Explicit workspace override from frontmatter, or None.
+        identity_dir: Directory holding IDENTITY.md and the optional files.
+        source_path: Absolute path of the IDENTITY.md this came from.
+        scope: ``builtin``, ``user``, or ``project``.
+        updated_at: Source file mtime, ms epoch.
+    """
+
+    key: str
+    name: str
+    description: str
+    mode: str
+    model: str
+    provider: str
+    reasoning_effort: str | None
+    tools: list[str] | None
+    posture: str
+    hidden: bool
+    workspace_dir: str | None
+    identity_dir: Path
+    source_path: Path
+    scope: str
+    updated_at: int
+
+    def to_record(self) -> dict[str, Any]:
+        """Return the dict shape rosters and the HTTP API consume.
+
+        Returns:
+            A plain dict mirroring the old ``agents`` row columns.
+        """
+        return {
+            "key": self.key,
+            "name": self.name,
+            "description": self.description,
+            "model": self.model,
+            "provider": self.provider,
+            "reasoning_effort": self.reasoning_effort,
+            "tools": list(self.tools) if self.tools is not None else None,
+            "posture": self.posture,
+            "hidden": self.hidden,
+            "workspace_dir": self.workspace_dir,
+            "mode": self.mode,
+            "identity_dir": str(self.identity_dir),
+            "source_path": str(self.source_path),
+            "scope": self.scope,
+            "source": self.scope,
+            "created_at": self.updated_at,
+            "updated_at": self.updated_at,
+            "parents": [],
+        }
+
+    @property
+    def resolved_workspace_dir(self) -> Path:
+        """The directory personality files are read from.
+
+        An explicit frontmatter ``workspace_dir`` wins; otherwise the
+        definition's own directory.
+
+        Returns:
+            Absolute workspace/identity directory.
+        """
+        if self.workspace_dir:
+            return Path(self.workspace_dir).expanduser().resolve()
+        return self.identity_dir
+
+
+def builtin_agents_dir() -> Path:
+    """Return the packaged builtin agents directory.
+
+    Returns:
+        ``nova/agents/`` inside the package.
+    """
+    return Path(__file__).resolve().parent.parent / "agents"
+
+
+def user_agents_dir() -> Path:
+    """Return the user-scope agents directory (`$NOVA_HOME/agents`).
+
+    Returns:
+        The user agents root, read from current settings on every call.
+    """
+    from nova.settings import get_settings
+
+    return get_settings().home / "agents"
+
+
+def _project_roots(workspace_dir: str | Path | None) -> list[Path]:
+    """Project ``.nova/agents`` roots, far to near, for *workspace_dir*.
+
+    Args:
+        workspace_dir: Starting directory, or None for no project scope.
+
+    Returns:
+        Candidate roots ordered far (git root / filesystem root) to near.
+    """
+    if workspace_dir is None:
+        return []
+    start = Path(workspace_dir).expanduser().resolve()
+    if start.is_file():
+        start = start.parent
+    chain: list[Path] = []
+    current = start
+    while True:
+        chain.append(current)
+        if (current / ".git").exists():
+            break
+        if current.parent == current:
+            break
+        current = current.parent
+    roots: list[Path] = []
+    seen: set[Path] = set()
+    user_dir = user_agents_dir().resolve()
+    for ancestor in reversed(chain):
+        root = (ancestor / ".nova" / "agents").resolve()
+        if root in seen or root == user_dir:
+            continue
+        seen.add(root)
+        roots.append(root)
+    return roots
+
+
+def discover_agent_roots(
+    workspace_dir: str | Path | None = None,
+) -> list[tuple[str, Path]]:
+    """Return ``(scope, root)`` pairs in ascending precedence order.
+
+    Args:
+        workspace_dir: Optional workspace for project-scope discovery.
+
+    Returns:
+        Builtin, then user, then project roots far to near.
+    """
+    pairs: list[tuple[str, Path]] = [
+        ("builtin", builtin_agents_dir()),
+        ("user", user_agents_dir()),
+    ]
+    pairs.extend(("project", root) for root in _project_roots(workspace_dir))
+    return pairs
+
+
+# Backward-friendly alias matching the plan's naming.
+discover_agent_dir = discover_agent_roots
+
+
+def _candidates(
+    roots: list[tuple[str, Path]],
+) -> list[tuple[str, Path, str, Path, Path]]:
+    """Enumerate ``(scope, root, key, identity_dir, identity_file)`` tuples."""
+    out: list[tuple[str, Path, str, Path, Path]] = []
+    seen_roots: set[Path] = set()
+    for scope, root in roots:
+        try:
+            resolved_root = root.resolve()
+        except OSError:
+            continue
+        if resolved_root in seen_roots:
+            continue
+        seen_roots.add(resolved_root)
+        if not root.is_dir():
+            continue
+        try:
+            children = sorted(root.iterdir(), key=lambda p: p.name)
+        except OSError:
+            logger.warning("agent catalog: cannot list %s", root, exc_info=True)
+            continue
+        for child in children:
+            if not child.is_dir():
+                continue
+            identity = child / "IDENTITY.md"
+            if identity.is_file():
+                out.append((scope, resolved_root, child.name, child, identity))
+    return out
+
+
+def catalog_fingerprint(
+    roots: list[tuple[str, Path]] | None = None,
+    workspace_dir: str | Path | None = None,
+) -> tuple[tuple[str, int, int], ...]:
+    """Stat candidate files (without reading them) into a change fingerprint.
+
+    Args:
+        roots: Explicit ``(scope, root)`` pairs; discovered when omitted.
+        workspace_dir: Workspace used for discovery when roots are omitted.
+
+    Returns:
+        Sorted ``(path, mtime_ns, size)`` tuples plus root markers.
+    """
+    pairs = roots if roots is not None else discover_agent_roots(workspace_dir)
+    entries: list[tuple[str, int, int]] = [
+        (f"root:{scope}:{root}", 0, 0) for scope, root in pairs
+    ]
+    for _scope, _root, _key, identity_dir, identity_file in _candidates(pairs):
+        for path in (identity_file, *(identity_dir / n for n in OPTIONAL_FILES)):
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            entries.append((str(path), stat.st_mtime_ns, stat.st_size))
+    return tuple(sorted(entries))
+
+
+_cache: dict[
+    str, tuple[tuple[tuple[str, int, int], ...], dict[str, AgentDefinition]]
+] = {}
+
+
+def invalidate_catalog() -> None:
+    """Drop every cached catalog; the next read rescans from disk."""
+    _cache.clear()
+
+
+def _parse_definition(
+    *,
+    scope: str,
+    key: str,
+    identity_dir: Path,
+    identity_file: Path,
+    builtin: AgentDefinition | None,
+) -> AgentDefinition | None:
+    """Parse one IDENTITY.md into a definition, or None when it must be skipped."""
+    try:
+        text = identity_file.read_text(encoding="utf-8")
+    except OSError:
+        logger.warning("agent catalog: cannot read %s", identity_file, exc_info=True)
+        return None
+    try:
+        updated_at = int(identity_file.stat().st_mtime * 1000)
+    except OSError:
+        updated_at = 0
+
+    if builtin is not None:
+        name, description = builtin.name, builtin.description
+        mode, posture = builtin.mode, builtin.posture
+        model, provider = builtin.model, builtin.provider
+        reasoning_effort: str | None = builtin.reasoning_effort
+        tools: list[str] | None = (
+            list(builtin.tools) if builtin.tools is not None else None
+        )
+        hidden = builtin.hidden
+        workspace_dir: str | None = builtin.workspace_dir
+    else:
+        name, description = key, ""
+        mode, posture = "subagent", "read_only"
+        model, provider = "", ""
+        reasoning_effort = None
+        tools = None
+        hidden = False
+        workspace_dir = None
+
+    body = text.strip()
+    if text.lstrip().startswith("---"):
+        try:
+            parsed = parse_agent_markdown(text)
+        except AgentImportError:
+            logger.warning(
+                "agent catalog: skipping %s (bad frontmatter)", identity_file
+            )
+            return None
+        body = parsed.body
+        fields = parsed.fields
+        if "name" in fields and parsed.name:
+            name = parsed.name
+        if "description" in fields:
+            description = parsed.description
+        if "mode" in fields:
+            mode = parsed.mode
+        if "model" in fields or "provider" in fields:
+            model, provider = parsed.model, parsed.provider
+        if "reasoning_effort" in fields:
+            reasoning_effort = parsed.reasoning_effort
+        if "hidden" in fields:
+            hidden = parsed.hidden
+        if "workspace_dir" in fields:
+            workspace_dir = parsed.workspace_dir or None
+        if fields & {"tools", "permission", "disallowedTools"}:
+            granted = sorted(
+                tool_name
+                for tool_name, value in parsed.tools.items()
+                if value and tool_name.split("(", 1)[0].strip().lower()
+                not in parsed.denied_tools
+            )
+            tools = granted or None
+            posture = parsed.posture
+        elif "posture" in fields:
+            posture = parsed.posture
+
+    if mode not in {"primary", "subagent"}:
+        mode = "subagent" if builtin is None else "primary"
+    if posture not in {"full", "read_only"}:
+        posture = "read_only"
+
+    if scope != "builtin":
+        from novakit.prompt.project_instructions import PROJECT_THREAT_CATEGORIES
+
+        from nova.prompt.threat_patterns import has_threats
+
+        parts = [body, name, description]
+        for filename in OPTIONAL_FILES:
+            optional = identity_dir / filename
+            if optional.is_file():
+                try:
+                    parts.append(optional.read_text(encoding="utf-8"))
+                except OSError:
+                    logger.warning(
+                        "agent catalog: cannot read %s", optional, exc_info=True
+                    )
+        if has_threats("\n".join(parts), categories=list(PROJECT_THREAT_CATEGORIES)):
+            logger.warning(
+                "agent catalog: skipping %s (threat pattern matched)", identity_file
+            )
+            return None
+
+    return AgentDefinition(
+        key=key,
+        name=name,
+        description=description,
+        mode=mode,
+        model=model,
+        provider=provider,
+        reasoning_effort=reasoning_effort,
+        tools=tools,
+        posture=posture,
+        hidden=hidden,
+        workspace_dir=workspace_dir,
+        identity_dir=identity_dir.resolve(),
+        source_path=identity_file.resolve(),
+        scope=scope,
+        updated_at=updated_at,
+    )
+
+
+def load_catalog(
+    workspace_dir: str | Path | None = None,
+) -> dict[str, AgentDefinition]:
+    """Scan every scope and return the catalog, nearer scopes winning.
+
+    Args:
+        workspace_dir: Optional workspace for project-scope discovery.
+
+    Returns:
+        Mapping of agent key to its winning definition.
+    """
+    roots = discover_agent_roots(workspace_dir)
+    candidates = _candidates(roots)
+
+    builtin_map: dict[str, AgentDefinition] = {}
+    for scope, root, key, identity_dir, identity_file in candidates:
+        if scope != "builtin":
+            continue
+        if not AGENT_KEY_RE.match(key):
+            logger.warning("agent catalog: skipping invalid builtin key %r", key)
+            continue
+        resolved_dir = identity_dir.resolve()
+        if not resolved_dir.is_relative_to(root):
+            logger.warning("agent catalog: skipping %s (escapes its scope)", key)
+            continue
+        definition = _parse_definition(
+            scope=scope,
+            key=key,
+            identity_dir=identity_dir,
+            identity_file=identity_file,
+            builtin=None,
+        )
+        if definition is not None:
+            builtin_map[key] = definition
+
+    catalog: dict[str, AgentDefinition] = dict(builtin_map)
+    for scope, root, key, identity_dir, identity_file in candidates:
+        if scope == "builtin":
+            continue
+        if not AGENT_KEY_RE.match(key):
+            logger.warning("agent catalog: skipping invalid key %r in %s", key, root)
+            continue
+        if scope == "project" and key in RESERVED_KEYS:
+            continue
+        resolved_dir = identity_dir.resolve()
+        if not resolved_dir.is_relative_to(root):
+            logger.warning("agent catalog: skipping %s (escapes its scope)", key)
+            continue
+        definition = _parse_definition(
+            scope=scope,
+            key=key,
+            identity_dir=identity_dir,
+            identity_file=identity_file,
+            builtin=builtin_map.get(key),
+        )
+        if definition is not None:
+            catalog[key] = definition
+    return catalog
+
+
+def get_catalog(
+    workspace_dir: str | Path | None = None,
+) -> dict[str, AgentDefinition]:
+    """Return the catalog, rescanning only when the fingerprint changed.
+
+    Args:
+        workspace_dir: Optional workspace for project-scope discovery.
+
+    Returns:
+        Cached or freshly loaded catalog keyed by agent key.
+    """
+    cache_key = str(Path(workspace_dir).expanduser().resolve()) if workspace_dir else ""
+    fingerprint = catalog_fingerprint(workspace_dir=workspace_dir)
+    cached = _cache.get(cache_key)
+    if cached is not None and cached[0] == fingerprint:
+        return cached[1]
+    catalog = load_catalog(workspace_dir)
+    _cache[cache_key] = (fingerprint, catalog)
+    return catalog
+
+
+def get_agent_definition(
+    key: str, workspace_dir: str | Path | None = None
+) -> AgentDefinition | None:
+    """Look one definition up by key.
+
+    Args:
+        key: Agent key.
+        workspace_dir: Optional workspace for project-scope discovery.
+
+    Returns:
+        The definition, or None when the key is unknown.
+    """
+    return get_catalog(workspace_dir).get(key)
+
+
+def subagent_definitions(
+    workspace_dir: str | Path | None = None,
+) -> list[AgentDefinition]:
+    """Return visible sub-agent definitions sorted by name.
+
+    Args:
+        workspace_dir: Optional workspace for project-scope discovery.
+
+    Returns:
+        Definitions with ``mode == "subagent"`` and not hidden.
+    """
+    return sorted(
+        (
+            definition
+            for definition in get_catalog(workspace_dir).values()
+            if definition.mode == "subagent" and not definition.hidden
+        ),
+        key=lambda definition: definition.name,
+    )
+
+
+def primary_definitions(
+    workspace_dir: str | Path | None = None,
+) -> list[AgentDefinition]:
+    """Return primary definitions sorted by name.
+
+    Args:
+        workspace_dir: Optional workspace for project-scope discovery.
+
+    Returns:
+        Definitions with ``mode == "primary"``.
+    """
+    return sorted(
+        (
+            definition
+            for definition in get_catalog(workspace_dir).values()
+            if definition.mode == "primary"
+        ),
+        key=lambda definition: definition.name,
+    )
+
+
+def read_identity_body(path: Path) -> str:
+    """Return an IDENTITY.md file's body, frontmatter stripped when present.
+
+    Args:
+        path: IDENTITY.md path; a missing or unparsable file yields its raw
+            text (or empty when missing).
+
+    Returns:
+        The persona body text.
+    """
+    if not path.is_file():
+        return ""
+    text = path.read_text(encoding="utf-8")
+    if text.lstrip().startswith("---"):
+        try:
+            return parse_agent_markdown(text).body
+        except AgentImportError:
+            return text.strip()
+    return text.strip()
+
+
+def agent_paths(key: str) -> tuple[Path, Path]:
+    """Return the user-scope ``(directory, IDENTITY.md)`` paths for *key*.
+
+    Args:
+        key: Agent key; must be a valid agent key.
+
+    Returns:
+        Directory and file paths under the user agents root.
+
+    Raises:
+        ValueError: When *key* is not a valid agent key.
+    """
+    if not AGENT_KEY_RE.match(key):
+        raise ValueError(f"Invalid agent key: {key!r}")
+    directory = user_agents_dir() / key
+    return directory, directory / "IDENTITY.md"
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """Write *text* to *path* atomically (temp file + os.replace)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.tmp-{os.getpid()}"
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("agent catalog: cannot clean temp %s", tmp, exc_info=True)
+        raise
+
+
+def render_definition(frontmatter: dict[str, Any], body: str) -> str:
+    """Render frontmatter + body as one Markdown definition.
+
+    Args:
+        frontmatter: YAML mapping for the ``---`` block.
+        body: Markdown body, written after the frontmatter.
+
+    Returns:
+        The full file text.
+    """
+    dumped = (
+        yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True)
+        if frontmatter
+        else ""
+    )
+    text = f"---\n{dumped}---\n"
+    if body.strip():
+        text += f"\n{body.rstrip()}\n"
+    return text
+
+
+def write_agent_definition(
+    key: str,
+    *,
+    name: str = "",
+    description: str = "",
+    mode: str = "subagent",
+    model: str = "",
+    provider: str = "",
+    reasoning_effort: str | None = None,
+    tools: list[str] | None = None,
+    posture: str = "",
+    hidden: bool = False,
+    workspace_dir: str = "",
+    body: str = "",
+) -> Path:
+    """Write (or rewrite) a user-scope definition file atomically.
+
+    Args:
+        key: Agent key.
+        name: Display name; defaults to the key.
+        description: One-line description.
+        mode: ``primary`` or ``subagent``.
+        model: Model id.
+        provider: Provider key.
+        reasoning_effort: Default reasoning level.
+        tools: Exact tool allowlist.
+        posture: ``full`` or ``read_only``; omitted when empty.
+        hidden: Whether the agent is hidden from sub-agent listings.
+        workspace_dir: Explicit workspace override.
+        body: Markdown body (the persona).
+
+    Returns:
+        Path of the written IDENTITY.md.
+    """
+    frontmatter: dict[str, Any] = {"name": name or key}
+    if description:
+        frontmatter["description"] = description
+    frontmatter["mode"] = mode
+    if provider and model:
+        frontmatter["model"] = f"{provider}/{model}"
+    elif model:
+        frontmatter["model"] = model
+    if provider and not model:
+        frontmatter["provider"] = provider
+    if reasoning_effort:
+        frontmatter["reasoning_effort"] = reasoning_effort
+    if tools:
+        frontmatter["tools"] = list(tools)
+    if posture:
+        frontmatter["posture"] = posture
+    if hidden:
+        frontmatter["hidden"] = True
+    if workspace_dir:
+        frontmatter["workspace_dir"] = workspace_dir
+    _directory, path = agent_paths(key)
+    _atomic_write(path, render_definition(frontmatter, body))
+    invalidate_catalog()
+    return path
+
+
+def _read_frontmatter(path: Path) -> tuple[dict[str, Any], str]:
+    """Split a definition file into ``(frontmatter, body)``; bare files yield ``({}, text)``."""
+    from nova.config.agent_import import _FRONTMATTER_RE
+
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    match = _FRONTMATTER_RE.match(text)
+    if match is None:
+        return {}, text.strip()
+    loaded = yaml.safe_load(match.group("frontmatter")) or {}
+    frontmatter = (
+        {str(k): v for k, v in loaded.items()} if isinstance(loaded, dict) else {}
+    )
+    return frontmatter, text[match.end() :].strip()
+
+
+def update_agent_frontmatter(key: str, updates: dict[str, Any]) -> Path:
+    """Merge *updates* into a user-scope definition's frontmatter, keeping its body.
+
+    A value of None removes the key.
+
+    Args:
+        key: Agent key (user scope).
+        updates: Frontmatter keys to set or (with None) remove.
+
+    Returns:
+        Path of the rewritten IDENTITY.md.
+    """
+    _directory, path = agent_paths(key)
+    frontmatter, body = _read_frontmatter(path)
+    for update_key, value in updates.items():
+        if value is None:
+            frontmatter.pop(update_key, None)
+        else:
+            frontmatter[update_key] = value
+    _atomic_write(path, render_definition(frontmatter, body))
+    invalidate_catalog()
+    return path
+
+
+def delete_agent_definition(key: str) -> bool:
+    """Delete a user-scope definition directory.
+
+    Args:
+        key: Agent key.
+
+    Returns:
+        True when a directory was removed.
+    """
+    directory, _path = agent_paths(key)
+    if not directory.is_dir():
+        return False
+    shutil.rmtree(directory)
+    invalidate_catalog()
+    return True
+
+
+def definition_record(definition: AgentDefinition) -> dict[str, Any]:
+    """Return *definition* as a plain record dict (alias of ``to_record``).
+
+    Args:
+        definition: The definition to serialize.
+
+    Returns:
+        The record dict.
+    """
+    return definition.to_record()
+
+
+__all__ = [
+    "RESERVED_KEYS",
+    "AgentDefinition",
+    "agent_paths",
+    "builtin_agents_dir",
+    "catalog_fingerprint",
+    "definition_record",
+    "delete_agent_definition",
+    "discover_agent_dir",
+    "discover_agent_roots",
+    "get_agent_definition",
+    "get_catalog",
+    "invalidate_catalog",
+    "load_catalog",
+    "primary_definitions",
+    "render_definition",
+    "subagent_definitions",
+    "update_agent_frontmatter",
+    "user_agents_dir",
+    "write_agent_definition",
+]

@@ -1,12 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import {
-    createAgent,
-    listAgents,
-    setAgentParents,
-    updateAgent,
-} from "../../../lib/nova-api";
+import { createAgent, listAgents, updateAgent } from "../../../lib/nova-api";
 import type {
     NovaAgent,
     NovaAgentMode,
@@ -31,7 +26,6 @@ type AgentDialogProps = {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     mode: { type: "create" } | { type: "edit"; agent: NovaAgent };
-    agents: NovaAgent[];
     models: NovaModelRecord[];
     onMutated: (nextAgents: NovaAgent[]) => void;
 };
@@ -63,15 +57,10 @@ function agentModeOf(agent: NovaAgent): NovaAgentMode {
     return agent.kind === "sub" ? "subagent" : "primary";
 }
 
-function agentParentsOf(agent: NovaAgent): string[] {
-    return Array.isArray(agent.parents) ? agent.parents : [];
-}
-
 export function AgentDialog({
     open,
     onOpenChange,
     mode,
-    agents,
     models,
     onMutated,
 }: AgentDialogProps) {
@@ -96,9 +85,6 @@ export function AgentDialog({
     const [agentMode, setAgentMode] = useState<NovaAgentMode>(
         editing ? agentModeOf(editing) : "primary",
     );
-    const [parentKeys, setParentKeys] = useState<string[]>(() =>
-        editing ? agentParentsOf(editing) : [],
-    );
     const [posture, setPosture] = useState<NovaAgentPosture>(
         editing?.posture ?? "full",
     );
@@ -106,20 +92,6 @@ export function AgentDialog({
     const [saving, setSaving] = useState(false);
 
     const isSubagent = editing ? editingMode === "subagent" : agentMode === "subagent";
-
-    const primaryOptions = agents.filter(
-        (agent) =>
-            agentModeOf(agent) === "primary" &&
-            agent.key !== editing?.key,
-    );
-
-    function toggleParent(parentKey: string) {
-        setParentKeys((prev) =>
-            prev.includes(parentKey)
-                ? prev.filter((item) => item !== parentKey)
-                : [...prev, parentKey],
-        );
-    }
 
     async function handleSave() {
         setError(null);
@@ -143,20 +115,6 @@ export function AgentDialog({
                     provider: split.provider,
                     model: split.model,
                 });
-                if (editingMode === "subagent") {
-                    const nextParents = parentKeys.filter(
-                        (parent) => parent !== editing.key,
-                    );
-                    const current = agentParentsOf(editing);
-                    const changed =
-                        nextParents.length !== current.length ||
-                        nextParents.some(
-                            (parent) => !current.includes(parent),
-                        );
-                    if (changed) {
-                        await setAgentParents(editing.key, nextParents);
-                    }
-                }
             } else {
                 const subagent = agentMode === "subagent";
                 await createAgent({
@@ -167,7 +125,6 @@ export function AgentDialog({
                     model: split.model,
                     mode: agentMode,
                     posture: subagent ? posture : undefined,
-                    parent_ids: subagent ? parentKeys : undefined,
                 });
             }
             onMutated(await listAgents());
@@ -330,51 +287,6 @@ export function AgentDialog({
                                 {t("agentManager.postureHint")}
                             </span>
                         </label>
-                    ) : null}
-                    {isSubagent ? (
-                        <fieldset className="block space-y-1">
-                            <legend className="text-xs font-medium text-foreground">
-                                {t("agentManager.parents")}
-                            </legend>
-                            {primaryOptions.length === 0 ? (
-                                <p className="text-[11px] text-muted-foreground">
-                                    {t("agentManager.noPrimaryAgents")}
-                                </p>
-                            ) : (
-                                <div className="max-h-32 space-y-1 overflow-y-auto rounded-md border p-2">
-                                    {primaryOptions.map((agent) => {
-                                        const checked = parentKeys.includes(
-                                            agent.key,
-                                        );
-                                        return (
-                                            <label
-                                                key={agent.key}
-                                                className="flex cursor-pointer items-center gap-2 text-xs"
-                                            >
-                                                <input
-                                                    type="checkbox"
-                                                    checked={checked}
-                                                    onChange={() =>
-                                                        toggleParent(
-                                                            agent.key,
-                                                        )
-                                                    }
-                                                />
-                                                <span className="truncate">
-                                                    {agent.name || agent.key}
-                                                    <span className="ml-1 font-mono text-[11px] text-muted-foreground">
-                                                        {agent.key}
-                                                    </span>
-                                                </span>
-                                            </label>
-                                        );
-                                    })}
-                                </div>
-                            )}
-                            <span className="block text-[11px] text-muted-foreground">
-                                {t("agentManager.parentsHint")}
-                            </span>
-                        </fieldset>
                     ) : null}
                     {editing && editingMode === "subagent" ? (
                         <div className="block space-y-1">

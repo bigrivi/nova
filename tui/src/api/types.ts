@@ -275,8 +275,9 @@ export type NovaAgentRecord = {
     workspace_dir: string | null;
     mode?: "primary" | "subagent";
     kind?: "main" | "sub";
-    /** Agents this one may be delegated to by; absent on older payloads. */
     parents?: string[];
+    source?: "builtin" | "user" | "project";
+    hidden?: boolean;
     created_at: number;
     updated_at: number;
 };
@@ -288,9 +289,8 @@ export type NovaAgentCreateRequest = {
     model?: string;
     provider?: string;
     tools?: string[];
-    /** Primary agents this record belongs to; supplying it makes the backend
-     *  create a sub-agent (mode=subagent) instead of a primary one. */
-    parent_ids?: string[];
+    mode?: "primary" | "subagent";
+    posture?: "full" | "read_only";
 };
 
 export type NovaProviderPreset = {

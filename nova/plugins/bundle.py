@@ -9,11 +9,8 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from pathlib import Path
 from typing import Any
-
-import yaml
 
 from nova.config.agent_import import (
     AGENT_KEY_RE,
@@ -25,10 +22,6 @@ from nova.plugins.context import AgentSpec, HookSpec, PluginContext, SkillSpec
 log = logging.getLogger(__name__)
 
 _BUNDLE_FILES = ("skills", "agents", "hooks.json", "mcp.json")
-_FRONTMATTER_RE = re.compile(
-    r"\A---[ \t]*\r?\n(?P<frontmatter>.*?)(?:\r?\n)---[ \t]*(?:\r?\n|$)",
-    re.DOTALL,
-)
 
 
 def is_bundle_dir(entry: Path) -> bool:
@@ -57,28 +50,6 @@ def bundle_mtime(entry: Path) -> int:
                 except OSError:
                     pass
     return latest
-
-
-def _frontmatter_parents(text: str) -> list[str] | None:
-    """``parents`` from the agent file's frontmatter, or None when absent."""
-    match = _FRONTMATTER_RE.match(text)
-    if match is None:
-        return None
-    try:
-        loaded = yaml.safe_load(match.group("frontmatter")) or {}
-    except yaml.YAMLError:
-        return None
-    if not isinstance(loaded, dict):
-        return None
-    raw = loaded.get("parents")
-    if raw is None:
-        return None
-    if isinstance(raw, str):
-        raw = [raw]
-    if not isinstance(raw, (list, tuple)):
-        return None
-    parents = [str(item).strip() for item in raw if str(item).strip()]
-    return parents or None
 
 
 def _load_skills(entry: Path, ctx: PluginContext, plugin_name: str) -> None:
@@ -122,7 +93,12 @@ def _load_agents(entry: Path, ctx: PluginContext, plugin_name: str) -> None:
                 exc_info=True,
             )
             continue
-        tools = [name for name, allowed in parsed.tools.items() if allowed]
+        tools = [
+            name
+            for name, allowed in parsed.tools.items()
+            if allowed
+            and name.split("(", 1)[0].strip().lower() not in parsed.denied_tools
+        ]
         ctx.register_agent(
             AgentSpec(
                 key=key,
@@ -131,7 +107,6 @@ def _load_agents(entry: Path, ctx: PluginContext, plugin_name: str) -> None:
                 posture=parsed.posture,
                 tools=tools or None,
                 identity_md=parsed.body,
-                parents=_frontmatter_parents(text) or ["main"],
             )
         )
 

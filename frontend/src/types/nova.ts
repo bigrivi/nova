@@ -284,7 +284,9 @@ export type NovaAgent = {
     reasoning_effort?: string | null;
     tools?: string | string[] | null;
     posture?: NovaAgentPosture;
-    parents: string[];
+    parents?: string[];
+    source?: "builtin" | "user" | "project";
+    hidden?: boolean;
     workspace_dir?: string | null;
     created_at: number;
     updated_at: number;
@@ -303,7 +305,6 @@ export type NovaAgentCreateRequest = {
     workspace_dir?: string;
     posture?: string;
     mode?: NovaAgentMode;
-    parent_ids?: string[];
 };
 
 export type NovaThreadSummary = {

@@ -12,7 +12,6 @@ import inspect
 
 import pytest
 
-from nova.db.in_memory.agent import InMemoryAgentMixin
 from nova.db.in_memory.memory import InMemoryMemoryMixin
 from nova.db.in_memory.message import InMemoryMessageMixin
 from nova.db.in_memory.project import InMemoryProjectMixin
@@ -20,14 +19,12 @@ from nova.db.in_memory.repository import InMemoryRepository
 from nova.db.in_memory.schedule import InMemoryScheduleMixin
 from nova.db.in_memory.session import InMemorySessionMixin
 from nova.db.repository import (
-    AgentStore,
     MemoryStore,
     MessageStore,
     ProjectStore,
     ScheduleStore,
     SessionStore,
 )
-from nova.db.sqlite.agent import SqliteAgentMixin
 from nova.db.sqlite.memory import SqliteMemoryMixin
 from nova.db.sqlite.message import SqliteMessageMixin
 from nova.db.sqlite.project import SqliteProjectMixin
@@ -47,13 +44,11 @@ def _store_methods(protocol: type) -> list[str]:
 @pytest.mark.parametrize(
     ("repository", "mixin", "protocol"),
     [
-        (SqliteRepository, SqliteAgentMixin, AgentStore),
         (SqliteRepository, SqliteMessageMixin, MessageStore),
         (SqliteRepository, SqliteMemoryMixin, MemoryStore),
         (SqliteRepository, SqliteScheduleMixin, ScheduleStore),
         (SqliteRepository, SqliteProjectMixin, ProjectStore),
         (SqliteRepository, SqliteSessionMixin, SessionStore),
-        (InMemoryRepository, InMemoryAgentMixin, AgentStore),
         (InMemoryRepository, InMemoryMessageMixin, MessageStore),
         (InMemoryRepository, InMemoryMemoryMixin, MemoryStore),
         (InMemoryRepository, InMemoryScheduleMixin, ScheduleStore),

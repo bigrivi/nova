@@ -43,7 +43,6 @@ export function Composer({
 }) {
     const theme = useTheme();
     const isStreaming = useChatStore((state) => state.isStreaming);
-    const activeAgentKey = useChatStore((state) => state.agentKey);
     const askActive = useAskUserStore((state) => state.active) !== null;
     const approvalPending = useApprovalStore((state) => state.pending) !== null;
     const screenCurrent = useScreenStore((state) => state.current) !== null;
@@ -66,7 +65,6 @@ export function Composer({
     });
     const suggestions = useComposerSuggestions({
         textareaRef,
-        activeAgentKey,
     });
     const drafts = useComposerDrafts({
         textareaRef,
