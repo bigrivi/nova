@@ -291,6 +291,7 @@ def _console_exit_code(args: argparse.Namespace, settings: Settings) -> int:
             model=args.model,
             max_turns=args.max_turns,
             permission_mode=args.permission_mode,
+            temperature=args.temperature,
             as_json=args.json_output,
             output_format=args.output_format,
             effort=args.effort,
@@ -527,6 +528,15 @@ def main() -> None:
         help="[run] permission mode for this turn: ask (wait for a human), "
         "dontAsk (default; refuse instead of waiting), or acceptEdits "
         "(ask about everything except in-workspace edits)",
+    )
+    parser.add_argument(
+        "--temperature",
+        dest="temperature",
+        type=float,
+        default=None,
+        metavar="TEMP",
+        help="[run] sampling temperature for this turn (0..2; default: "
+        "the provider/agent configuration)",
     )
     parser.add_argument(
         "--output-format",

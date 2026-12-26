@@ -139,6 +139,7 @@ async def run_prompt(
     model: str | None = None,
     max_turns: int | None = None,
     permission_mode: PermissionMode = "dontAsk",
+    temperature: float | None = None,
     as_json: bool = False,
     output_format: str = "text",
     effort: str | None = None,
@@ -162,6 +163,9 @@ async def run_prompt(
             ``dontAsk`` because nobody is at the keyboard to answer an
             approval prompt; ``ask`` and ``acceptEdits`` are available for
             callers that can handle the ``ask`` outcome.
+        temperature: Sampling temperature for this turn's main model calls,
+            in ``0..2`` (the ``ChatRequest`` range); ``None`` keeps the
+            provider's configured behaviour.
         as_json: Emit one JSON object instead of streaming text to *out*.
         output_format: ``text`` (streamed deltas), ``json`` (one object, the
             same shape *as_json* emits) or ``ndjson`` (one JSON object per
@@ -181,9 +185,9 @@ async def run_prompt(
     Returns:
         ``0`` completed, ``1`` error or cancellation, ``2`` the turn needs a
         human (input or approval), ``130`` interrupted. A non-positive
-        *max_turns*, an empty *effort*, an unknown *output_format*, an unknown
-        *permission_mode* or an invalid entry in *config_overrides* is
-        rejected with ``1`` before
+        *max_turns*, a *temperature* outside ``0..2``, an empty *effort*, an
+        unknown *output_format*, an unknown *permission_mode* or an invalid
+        entry in *config_overrides* is rejected with ``1`` before
         anything runs, and a turn stopped by the cap surfaces as an ``error``
         frame, so it also exits ``1`` rather than growing a new code.
     """
@@ -198,6 +202,11 @@ async def run_prompt(
         err.write(
             f"nova run: --permission-mode must be ask, dontAsk or acceptEdits, "
             f"got {permission_mode!r}\n"
+        )
+        return EXIT_ERROR
+    if temperature is not None and not 0.0 <= temperature <= 2.0:
+        err.write(
+            f"nova run: --temperature must be between 0 and 2, got {temperature}\n"
         )
         return EXIT_ERROR
     if output_format not in ("text", "json", "ndjson"):
@@ -230,6 +239,7 @@ async def run_prompt(
         agent_key=agent_key,
         workspace_dir=workspace_dir or str(Path.cwd()),
         permission_mode=permission_mode,
+        temperature=temperature,
     )
 
     stream = service.chat_stream_ai_sdk(request)
