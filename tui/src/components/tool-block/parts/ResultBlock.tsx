@@ -70,13 +70,22 @@ export function ResultBlock({
         <box flexDirection="column">
             {view.hiddenAt === "top" ? hintRow : null}
             {visible.map((line, index) => (
-                <text
-                    key={index}
-                    fg={lineColor}
-                    content={`${index === 0 ? "  └ " : "    "}${
-                        expanded ? line : truncateToWidth(line, maxLineWidth)
-                    }`}
-                />
+                <box key={index} flexDirection="row">
+                    <text
+                        fg={lineColor}
+                        content={index === 0 ? "  └ " : "    "}
+                        flexShrink={0}
+                    />
+                    <text
+                        fg={lineColor}
+                        content={
+                            expanded ? line : truncateToWidth(line, maxLineWidth)
+                        }
+                        flexGrow={1}
+                        minWidth={0}
+                        wrapMode="word"
+                    />
+                </box>
             ))}
             {view.hiddenAt === "bottom" ? hintRow : null}
         </box>

@@ -175,3 +175,22 @@ test("collapsed lines truncate to the terminal width with an ellipsis", async ()
     ).join("\n");
     expect(expanded).toContain("TAILSENTINEL");
 });
+
+test("expanded wrapped lines keep the gutter on continuation rows", async () => {
+    const longLine = Array.from({ length: 20 }, (_, i) => `word${i}`).join(" ");
+    const rows = await frame(
+        await render(
+            { kind: "lines", lines: [longLine], hiddenAt: "top" },
+            true,
+            () => {},
+        ),
+    );
+    const start = rows.findIndex((line) => line.includes("word0"));
+    expect(start).toBeGreaterThanOrEqual(0);
+    const contentRows = rows.filter((line) => line.includes("word"));
+    expect(contentRows.length).toBeGreaterThan(1);
+    expect(contentRows[0]!.startsWith("  └ ")).toBe(true);
+    for (const row of contentRows.slice(1)) {
+        expect(row.startsWith("    ")).toBe(true);
+    }
+});
