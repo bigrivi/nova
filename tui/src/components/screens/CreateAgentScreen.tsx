@@ -1,8 +1,9 @@
-/** Create Agent screen: key → name → description → mode → create. */
+/** Create Agent screen: key → name → description → mode → scope → create. */
 import { useRef, useState } from "react";
 import { useKeyboard } from "@opentui/react";
 import type { InputRenderable } from "@opentui/core";
 import { createAgent } from "../../api/nova-api.ts";
+import { WORKSPACE_DIR } from "../../workspace.ts";
 import type { NovaAgentCreateRequest } from "../../api/types.ts";
 import { useScreenStore } from "../../stores/screen-store.ts";
 import { useTheme } from "../../context/theme.tsx";
@@ -17,6 +18,20 @@ const FIELDS = [
 type FieldKey = (typeof FIELDS)[number]["key"];
 type Values = Record<FieldKey, string>;
 type AgentMode = NonNullable<NovaAgentCreateRequest["mode"]>;
+type AgentScope = "user" | "project";
+
+const SCOPE_OPTIONS: { value: AgentScope; label: string; hint: string }[] = [
+    {
+        value: "user",
+        label: "User scope",
+        hint: "Available in every project (~/.nova/agents).",
+    },
+    {
+        value: "project",
+        label: "Project scope",
+        hint: "Written to this workspace's .nova/agents and shared with the repo.",
+    },
+];
 
 const MODE_OPTIONS: {
     value: AgentMode;
@@ -45,12 +60,15 @@ export function CreateAgentScreen() {
     });
     const [error, setError] = useState("");
     const [modeIndex, setModeIndex] = useState(0);
+    const [scopeIndex, setScopeIndex] = useState(0);
     const inputRef = useRef<InputRenderable>(null);
 
     const pickingMode = step === FIELDS.length;
+    const pickingScope = step === FIELDS.length + 1;
     // The render below only reaches `field` when the step is still an input one.
     const field = FIELDS[step]!;
     const mode = MODE_OPTIONS[modeIndex]!.value;
+    const scope = SCOPE_OPTIONS[scopeIndex]!.value;
 
     function moveMode(delta: number): void {
         setModeIndex((index) =>
@@ -58,19 +76,32 @@ export function CreateAgentScreen() {
         );
     }
 
-    async function submit(valuesToUse: Values, agentMode: AgentMode): Promise<void> {
+    function moveScope(delta: number): void {
+        setScopeIndex((index) =>
+            Math.min(Math.max(index + delta, 0), SCOPE_OPTIONS.length - 1),
+        );
+    }
+
+    async function submit(
+        valuesToUse: Values,
+        agentMode: AgentMode,
+        agentScope: AgentScope,
+    ): Promise<void> {
         if (!valuesToUse.key || !valuesToUse.name) {
             return;
         }
         useScreenStore.getState().close();
         try {
-            await createAgent({
-                key: valuesToUse.key,
-                name: valuesToUse.name,
-                description: valuesToUse.description,
-                mode: agentMode,
-                ...(agentMode === "subagent" ? { posture: "full" } : {}),
-            });
+            await createAgent(
+                {
+                    key: valuesToUse.key,
+                    name: valuesToUse.name,
+                    description: valuesToUse.description,
+                    mode: agentMode,
+                    ...(agentMode === "subagent" ? { posture: "full" } : {}),
+                },
+                { scope: agentScope, workspaceDir: WORKSPACE_DIR },
+            );
         } catch (err) {
             setError(err instanceof Error ? err.message : String(err));
         }
@@ -81,21 +112,57 @@ export function CreateAgentScreen() {
             useScreenStore.getState().close();
             return;
         }
-        if (!pickingMode) {
+        if (!pickingMode && !pickingScope) {
             return;
         }
         if (key.name === "up") {
-            moveMode(-1);
+            if (pickingMode) moveMode(-1);
+            else moveScope(-1);
             return;
         }
         if (key.name === "down") {
-            moveMode(1);
+            if (pickingMode) moveMode(1);
+            else moveScope(1);
             return;
         }
         if (key.name === "return" || key.name === "enter") {
-            void submit(values, mode);
+            if (pickingMode) {
+                setStep(FIELDS.length + 1);
+                return;
+            }
+            void submit(values, mode, scope);
         }
     });
+
+    if (pickingScope) {
+        return (
+            <ScreenPanel width="60%">
+                <text fg={theme.primary.muted}>Create Agent — Scope</text>
+                <box flexDirection="column">
+                    {SCOPE_OPTIONS.map((option, index) => {
+                        const active = index === scopeIndex;
+                        return (
+                            <text
+                                key={option.value}
+                                fg={
+                                    active
+                                        ? theme.primary.base
+                                        : theme.text.base
+                                }
+                                content={`${active ? ">" : " "} ${option.label}`}
+                            />
+                        );
+                    })}
+                </box>
+                <text fg={theme.text.muted} content={SCOPE_OPTIONS[scopeIndex]!.hint} />
+                <text
+                    fg={theme.text.muted}
+                    content="up/down changes • enter creates • esc cancels"
+                />
+                {error ? <text fg={theme.feedback.error} content={error} /> : null}
+            </ScreenPanel>
+        );
+    }
 
     if (pickingMode) {
         return (
@@ -163,7 +230,7 @@ export function CreateAgentScreen() {
             />
             {error ? <text fg={theme.feedback.error} content={error} /> : null}
             <text fg={theme.text.muted}>
-                {step + 1}/{FIELDS.length + 1} • enter next • esc cancel
+                {step + 1}/{FIELDS.length + 2} • enter next • esc cancel
             </text>
         </ScreenPanel>
     );

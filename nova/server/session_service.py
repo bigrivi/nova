@@ -153,11 +153,15 @@ class SessionService:
 
     @staticmethod
     def _is_subagent_session(session: dict) -> bool:
-        """Whether *session*'s agent is a catalog sub-agent.
+        """Whether *session* is a delegated child or runs a catalog sub-agent.
 
-        Project-scope definitions depend on the session's workspace, so the
-        lookup uses it and falls back to the workspace-less catalog.
+        A child session keeps its ``parent_id``, so it stays hidden even after
+        its sub-agent definition is deleted. Project-scope definitions depend
+        on the session's workspace, so the catalog lookup uses it and falls
+        back to the workspace-less catalog.
         """
+        if session.get("parent_id"):
+            return True
         from nova.agent.catalog import get_agent_definition
 
         key = session.get("agent_key", DEFAULT_AGENT_KEY)

@@ -268,8 +268,20 @@ export async function listAgents(
 
 export async function createAgent(
     payload: NovaAgentCreateRequest,
+    options?: { scope?: "user" | "project"; workspaceDir?: string | null },
 ): Promise<NovaAgentRecord> {
-    return request<NovaAgentRecord>("/api/agents", jsonInit("POST", payload));
+    const params: string[] = [];
+    if (options?.scope) {
+        params.push(`scope=${encodeURIComponent(options.scope)}`);
+    }
+    if (options?.workspaceDir) {
+        params.push(`workspace_dir=${encodeURIComponent(options.workspaceDir)}`);
+    }
+    const query = params.length > 0 ? `?${params.join("&")}` : "";
+    return request<NovaAgentRecord>(
+        `/api/agents${query}`,
+        jsonInit("POST", payload),
+    );
 }
 
 export async function deleteAgent(key: string): Promise<void> {

@@ -89,6 +89,17 @@ describe("nova-api", () => {
         expect(headers["Content-Type"]).toBe("application/json");
     });
 
+    test("createAgent carries project scope and workspace query", async () => {
+        mockFetch(() => jsonResponse({ key: "repo-bot", name: "Repo Bot" }));
+        await createAgent(
+            { key: "repo-bot", name: "Repo Bot" } as never,
+            { scope: "project", workspaceDir: "/repo with space" },
+        );
+        expect(calls[0]?.url).toContain(
+            "/api/agents?scope=project&workspace_dir=%2Frepo%20with%20space",
+        );
+    });
+
     test("updateAgent sends PATCH", async () => {
         mockFetch(() => jsonResponse({}));
         await updateAgent("main", { provider: "p", model: "m" });

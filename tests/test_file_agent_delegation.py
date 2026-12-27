@@ -118,3 +118,36 @@ async def test_project_subagent_is_delegable_from_its_workspace(
 
     assert result.success is True, result.content
     assert _session_and_tasks.submitted[0]["workspace"] == str(workspace)
+
+
+@pytest.mark.asyncio
+async def test_deleted_subagent_child_session_stays_hidden_from_session_list() -> None:
+    from nova.server.session_service import SessionService
+
+    class _Sessions:
+        async def get_all_sessions(self, agent_key: str | None = None) -> list[dict]:
+            return [
+                {
+                    "id": "child-1",
+                    "agent_key": "deleted-bot",
+                    "parent_id": "parent-1",
+                    "title": "child",
+                    "updated_at": 2,
+                    "workspace_dir": None,
+                },
+                {
+                    "id": "root-1",
+                    "agent_key": "deleted-bot",
+                    "parent_id": None,
+                    "title": "root",
+                    "updated_at": 1,
+                    "workspace_dir": None,
+                },
+            ]
+
+    from nova.settings import get_settings
+
+    service = SessionService(settings=get_settings(), data_source=_Sessions())  # type: ignore[arg-type]
+    listed = await service.list_sessions()
+
+    assert [item.id for item in listed.items] == ["root-1"]
