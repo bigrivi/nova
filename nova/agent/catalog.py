@@ -131,6 +131,38 @@ def user_agents_dir() -> Path:
     return get_settings().home / "agents"
 
 
+def project_agents_root(workspace_dir: str | Path) -> Path:
+    """Return the project agents root for writing under *workspace_dir*.
+
+    The workspace is resolved (``expanduser`` + ``resolve``; a file path
+    contributes its parent). The write root is the nearest ancestor
+    containing ``.git`` (inclusive) — so a workspace inside a repository
+    writes at the repository root — or the workspace itself when no
+    ancestor has ``.git``.
+
+    Args:
+        workspace_dir: Target workspace directory (or a file inside it).
+
+    Returns:
+        ``<root>/.nova/agents`` for the resolved write root.
+
+    Raises:
+        ValueError: When *workspace_dir* is empty or invalid.
+    """
+    if workspace_dir is None or not str(workspace_dir).strip():
+        raise ValueError("Project scope requires a workspace_dir.")
+    start = Path(workspace_dir).expanduser().resolve()
+    if start.is_file():
+        start = start.parent
+    current = start
+    while True:
+        if (current / ".git").exists():
+            return (current / ".nova" / "agents").resolve()
+        if current.parent == current:
+            return (start / ".nova" / "agents").resolve()
+        current = current.parent
+
+
 def _project_roots(workspace_dir: str | Path | None) -> list[Path]:
     """Project ``.nova/agents`` roots, far to near, for *workspace_dir*.
 
@@ -535,21 +567,40 @@ def read_identity_body(path: Path) -> str:
     return text.strip()
 
 
-def agent_paths(key: str) -> tuple[Path, Path]:
-    """Return the user-scope ``(directory, IDENTITY.md)`` paths for *key*.
+def agent_paths(
+    key: str,
+    *,
+    scope: str = "user",
+    workspace_dir: str | Path | None = None,
+) -> tuple[Path, Path]:
+    """Return the ``(directory, IDENTITY.md)`` paths for *key* in *scope*.
 
     Args:
         key: Agent key; must be a valid agent key.
+        scope: ``user`` (default) or ``project``.
+        workspace_dir: Target workspace for ``project`` scope; required
+            there and ignored for ``user`` scope. This is the directory the
+            project definition is written under (see
+            :func:`project_agents_root`), not a frontmatter override.
 
     Returns:
-        Directory and file paths under the user agents root.
+        Directory and file paths under the chosen scope's agents root.
 
     Raises:
-        ValueError: When *key* is not a valid agent key.
+        ValueError: When *key* is invalid, *scope* is not ``user``/``project``,
+            or ``project`` scope has no *workspace_dir*.
     """
     if not AGENT_KEY_RE.match(key):
         raise ValueError(f"Invalid agent key: {key!r}")
-    directory = user_agents_dir() / key
+    if scope == "user":
+        base = user_agents_dir()
+    elif scope == "project":
+        if workspace_dir is None or not str(workspace_dir).strip():
+            raise ValueError("Project scope requires workspace_dir.")
+        base = project_agents_root(workspace_dir)
+    else:
+        raise ValueError(f"Invalid agent scope: {scope!r}")
+    directory = base / key
     return directory, directory / "IDENTITY.md"
 
 
@@ -601,10 +652,12 @@ def write_agent_definition(
     tools: list[str] | None = None,
     posture: str = "",
     hidden: bool = False,
-    workspace_dir: str = "",
+    workspace_dir: str | Path = "",
     body: str = "",
+    scope: str = "user",
+    project_workspace_dir: str | Path | None = None,
 ) -> Path:
-    """Write (or rewrite) a user-scope definition file atomically.
+    """Write (or rewrite) a definition file atomically in the chosen scope.
 
     Args:
         key: Agent key.
@@ -617,12 +670,28 @@ def write_agent_definition(
         tools: Exact tool allowlist.
         posture: ``full`` or ``read_only``; omitted when empty.
         hidden: Whether the agent is hidden from sub-agent listings.
-        workspace_dir: Explicit workspace override.
+        workspace_dir: Explicit workspace override written to frontmatter.
+            For ``project`` scope, when *project_workspace_dir* is omitted,
+            a non-empty value is instead read as the target workspace (the
+            historical single-parameter spelling) and not written to
+            frontmatter.
         body: Markdown body (the persona).
+        scope: ``user`` (default) or ``project``.
+        project_workspace_dir: Target workspace for ``project`` scope,
+            separate from the frontmatter *workspace_dir* override above.
 
     Returns:
         Path of the written IDENTITY.md.
+
+    Raises:
+        ValueError: When *scope* is invalid, or ``project`` scope has no
+            target workspace.
     """
+    target_workspace: str | Path | None = project_workspace_dir
+    frontmatter_workspace = str(workspace_dir or "")
+    if scope == "project" and target_workspace is None and frontmatter_workspace:
+        target_workspace = frontmatter_workspace
+        frontmatter_workspace = ""
     frontmatter: dict[str, Any] = {"name": name or key}
     if description:
         frontmatter["description"] = description
@@ -641,9 +710,9 @@ def write_agent_definition(
         frontmatter["posture"] = posture
     if hidden:
         frontmatter["hidden"] = True
-    if workspace_dir:
-        frontmatter["workspace_dir"] = workspace_dir
-    _directory, path = agent_paths(key)
+    if frontmatter_workspace:
+        frontmatter["workspace_dir"] = frontmatter_workspace
+    _directory, path = agent_paths(key, scope=scope, workspace_dir=target_workspace)
     _atomic_write(path, render_definition(frontmatter, body))
     invalidate_catalog()
     return path
@@ -732,6 +801,7 @@ __all__ = [
     "invalidate_catalog",
     "load_catalog",
     "primary_definitions",
+    "project_agents_root",
     "render_definition",
     "subagent_definitions",
     "update_agent_frontmatter",

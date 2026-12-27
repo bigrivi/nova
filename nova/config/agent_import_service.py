@@ -4,7 +4,7 @@ One implementation, two front doors: ``POST /api/agents/import`` and
 ``nova agent-import``. Key derivation, conflict policy, threat screening, and
 the warning list have to agree between them, so none of that lives in the
 route or in the CLI. The import is file to file: a parsed definition becomes
-a user-scope ``<key>/IDENTITY.md``.
+a ``<key>/IDENTITY.md`` in the chosen (``user`` or ``project``) scope.
 """
 
 from __future__ import annotations
@@ -139,8 +139,10 @@ async def import_agent_definition(
     model: str | None = None,
     update: bool = False,
     dry_run: bool = False,
+    scope: str = "user",
+    workspace_dir: str | None = None,
 ) -> ImportOutcome:
-    """Parse *content* and write a user-scope agent definition file.
+    """Parse *content* and write an agent definition file in *scope*.
 
     Args:
         settings: Settings, for the agent directory under ``home``.
@@ -153,17 +155,29 @@ async def import_agent_definition(
             cannot be resolved without the local provider list, so the caller
             supplies the pair.
         model: Model override.
-        update: Replace an existing user definition instead of refusing.
+        update: Replace an existing definition in the chosen scope instead of
+            refusing. Conflicts are checked against that scope only, so a
+            project import may shadow a user key of the same name.
         dry_run: Parse and resolve only; touches nothing on disk.
+        scope: ``user`` (default) or ``project``.
+        workspace_dir: Target workspace for ``project`` scope; required
+            there. Distinct from any frontmatter ``workspace_dir`` carried
+            by the definition itself.
 
     Returns:
         The outcome, including the warnings the definition produced.
 
     Raises:
-        AgentImportError: The Markdown cannot be parsed, or carries a threat.
+        AgentImportError: The Markdown cannot be parsed, carries a threat,
+            the scope is invalid, or ``project`` scope lacks *workspace_dir*.
         AgentKeyError: The derived or supplied key is not a valid agent key.
-        AgentExistsError: The key is taken and *update* is False.
+        AgentExistsError: The key is taken in the chosen scope and
+            *update* is False.
     """
+    if scope not in {"user", "project"}:
+        raise AgentImportError(f"Invalid agent scope: {scope!r}.")
+    if scope == "project" and not (workspace_dir and workspace_dir.strip()):
+        raise AgentImportError("Project scope requires workspace_dir.")
     parsed = parse_agent_markdown(content)
     if model or provider:
         parsed = replace(
@@ -189,7 +203,7 @@ async def import_agent_definition(
         invalidate_catalog,
     )
 
-    _directory, path = agent_paths(derived)
+    _directory, path = agent_paths(derived, scope=scope, workspace_dir=workspace_dir)
     user_exists = path.is_file()
     if user_exists and not update:
         raise AgentExistsError(f"Agent '{derived}' already exists")
@@ -231,7 +245,9 @@ async def import_agent_definition(
     _catalog_atomic_write(path, render_definition(frontmatter, body))
     invalidate_catalog()
 
-    definition = get_agent_definition(derived)
+    definition = get_agent_definition(
+        derived, workspace_dir if scope == "project" else None
+    )
     agent_record = (
         definition.to_record()
         if definition is not None

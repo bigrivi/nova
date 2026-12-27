@@ -573,6 +573,13 @@ Agent 定义是 Markdown 文件，不再是数据库行（见[多 Agent](../adva
 
 通过写入 user 级定义文件（`$NOVA_HOME/agents/<key>/IDENTITY.md`）创建一个新 Agent。
 
+查询参数：`scope`（默认 `user` | `project`）与 `workspace_dir`。带
+`?scope=project&workspace_dir=<ws>` 时写入该工作区的 project 作用域
+（`<git 根或 ws>/.nova/agents/<key>/`）；project 作用域不带 `workspace_dir`
+返回 `400`，`scope` 非法同样返回 `400`。注意查询参数 `workspace_dir`（写入
+目标）与下方请求体的 `workspace_dir` 字段（Agent 的 frontmatter 工作区覆盖）
+相互独立。project 定义通过 `PATCH`/`DELETE` 仍只读（`403`）。
+
 请求（`AgentCreateRequest`）：
 
 ```json
@@ -603,6 +610,13 @@ key 形状非法返回 `400`，key 已存在返回 `409`。
 把一份 Markdown Agent 定义导入为 user 级文件。正文即 `IDENTITY.md` 内容
 （frontmatter 加人格）；Markdown 里已声明 key 时 `key` 可省略。定义不合法
 返回 `400`，key 已存在返回 `409`。
+
+查询参数：`scope`（默认 `user` | `project`）与 `workspace_dir`。带
+`?scope=project&workspace_dir=<ws>` 时导入到 project 作用域；冲突仅按
+project 作用域判定（已有 project 文件返回 `409`，覆盖同名 user key 则允许），
+返回的 Agent 带 `source: "project"`。project 作用域不带 `workspace_dir`
+返回 `400`。对应的命令行是
+`nova agent-import --scope project --workspace . file.md`。
 
 请求：
 

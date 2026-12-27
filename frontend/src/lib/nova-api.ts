@@ -639,6 +639,24 @@ export async function setSessionRoute(
     }
 }
 
+type AgentScope = "user" | "project";
+
+type AgentQueryOptions = {
+    scope?: AgentScope;
+    workspaceDir?: string | null;
+};
+
+function agentQuery(options: AgentQueryOptions = {}): string {
+    const params: string[] = [];
+    if (options.scope) {
+        params.push(`scope=${encodeURIComponent(options.scope)}`);
+    }
+    if (options.workspaceDir) {
+        params.push(`workspace_dir=${encodeURIComponent(options.workspaceDir)}`);
+    }
+    return params.length > 0 ? `?${params.join("&")}` : "";
+}
+
 export async function updateAgent(
     key: string,
     data: {
@@ -647,34 +665,41 @@ export async function updateAgent(
         /** Default level for new conversations; null clears it. */
         reasoningEffort?: string | null;
     },
+    workspaceDir?: string | null,
 ): Promise<void> {
-    const response = await apiFetch(`/api/agents/${encodeURIComponent(key)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            model: data.model,
-            provider: data.provider,
-            ...(data.reasoningEffort !== undefined
-                ? { reasoning_effort: data.reasoningEffort }
-                : {}),
-        }),
-    });
+    const response = await apiFetch(
+        `/api/agents/${encodeURIComponent(key)}${agentQuery({ workspaceDir })}`,
+        {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                model: data.model,
+                provider: data.provider,
+                ...(data.reasoningEffort !== undefined
+                    ? { reasoning_effort: data.reasoningEffort }
+                    : {}),
+            }),
+        },
+    );
     if (!response.ok) {
         throw new Error(await parseErrorMessage(response));
     }
 }
 
-export async function listAgents(): Promise<NovaAgent[]> {
+export async function listAgents(
+    workspaceDir?: string | null,
+): Promise<NovaAgent[]> {
     const payload = await parseJson<JsonResponse<NovaAgent>>(
-        await apiFetch("/api/agents"),
+        await apiFetch(`/api/agents${agentQuery({ workspaceDir })}`),
     );
     return payload.items;
 }
 
 export async function createAgent(
     payload: NovaAgentCreateRequest,
+    options?: AgentQueryOptions,
 ): Promise<NovaAgent> {
-    const response = await apiFetch("/api/agents", {
+    const response = await apiFetch(`/api/agents${agentQuery(options)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -687,9 +712,9 @@ export async function createAgent(
 
 export async function importAgent(
     content: string,
-    options?: { key?: string },
+    options?: AgentQueryOptions & { key?: string },
 ): Promise<{ agent: NovaAgent; warnings: string[] }> {
-    const response = await apiFetch("/api/agents/import", {
+    const response = await apiFetch(`/api/agents/import${agentQuery(options)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -707,10 +732,16 @@ export async function importAgent(
     return { agent: payload.agent, warnings: payload.warnings ?? [] };
 }
 
-export async function deleteAgent(key: string): Promise<void> {
-    const response = await apiFetch(`/api/agents/${encodeURIComponent(key)}`, {
-        method: "DELETE",
-    });
+export async function deleteAgent(
+    key: string,
+    workspaceDir?: string | null,
+): Promise<void> {
+    const response = await apiFetch(
+        `/api/agents/${encodeURIComponent(key)}${agentQuery({ workspaceDir })}`,
+        {
+            method: "DELETE",
+        },
+    );
     if (!response.ok) {
         throw new Error(await parseErrorMessage(response));
     }
@@ -718,12 +749,15 @@ export async function deleteAgent(key: string): Promise<void> {
 
 export async function getAgent(
     key: string,
+    workspaceDir?: string | null,
 ): Promise<{
     model: string;
     provider: string;
     reasoning_effort?: string | null;
 } | null> {
-    const response = await apiFetch(`/api/agents/${encodeURIComponent(key)}`);
+    const response = await apiFetch(
+        `/api/agents/${encodeURIComponent(key)}${agentQuery({ workspaceDir })}`,
+    );
     if (!response.ok) return null;
     return response.json();
 }

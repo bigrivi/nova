@@ -63,6 +63,15 @@ describe("nova-api", () => {
     test("listAgents unwraps items", async () => {
         mockFetch(() => jsonResponse({ items: [{ key: "main" }] }));
         expect(await listAgents()).toEqual([{ key: "main" }] as never);
+        expect(calls[0]?.url).toEndWith("/api/agents");
+    });
+
+    test("listAgents encodes the workspace query", async () => {
+        mockFetch(() => jsonResponse({ items: [] }));
+        await listAgents("/tmp/a b");
+        expect(calls[0]?.url).toContain(
+            "/api/agents?workspace_dir=%2Ftmp%2Fa%20b",
+        );
     });
 
     test("createAgent posts JSON and returns the record", async () => {

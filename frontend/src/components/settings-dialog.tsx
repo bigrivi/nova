@@ -95,6 +95,7 @@ export interface SettingsDialogProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     agents: NovaAgent[];
+    workspaceDir?: string | null;
     models: NovaModelRecord[];
     providers: NovaProviderRecord[];
     onAgentsChanged: (agents: NovaAgent[]) => void;
@@ -113,6 +114,7 @@ export function SettingsDialog({
     open,
     onOpenChange,
     agents,
+    workspaceDir = null,
     models,
     providers,
     onAgentsChanged,
@@ -434,6 +436,7 @@ export function SettingsDialog({
                             {section === "agents" ? (
                                 <AgentsManagerContent
                                     agents={agents}
+                                    workspaceDir={workspaceDir}
                                     models={models}
                                     onAgentsChanged={onAgentsChanged}
                                 />

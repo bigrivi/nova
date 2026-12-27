@@ -1,4 +1,5 @@
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
+import { useEffect } from "react";
 import { LoginDialog } from "../components/auth/login-dialog";
 import { resolveModelEffort } from "../components/assistant-ui/elements/model-selector";
 import { TooltipProvider } from "../components/ui/tooltip";
@@ -77,10 +78,8 @@ export function NovaAppShell() {
         setProviders: modelConfig.setProviders,
         setThreads: conversations.setThreads,
         setProjects: projects.setProjects,
-        setAgents: agentSelection.setAgents,
         setSelectedModelId: modelConfig.setSelectedModelId,
         setReasoningEffort,
-        setSelectedAgentKey: agentSelection.setSelectedAgentKey,
     });
 
     const { runtime, config, handleComposerSubmit } = useNovaRuntime({
@@ -99,6 +98,20 @@ export function NovaAppShell() {
     const activeThread = conversations.threads.find(
         (thread) => thread.id === conversations.currentThreadId,
     );
+    const activeWorkspace = isNewChat
+        ? (projects.projects.find(
+              (project) => project.id === conversations.draftProjectId,
+          )?.path ?? null)
+        : (activeThread?.workspace_dir ??
+          projects.projects.find(
+              (project) => project.id === activeThread?.project_id,
+          )?.path ??
+          null);
+    useEffect(() => {
+        agentSelection.reloadAgents(activeWorkspace);
+        // reloadAgents is a fresh closure each render; the workspace drives it.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeWorkspace]);
     const draftProjectName = isNewChat
         ? (projects.projects.find(
               (project) => project.id === conversations.draftProjectId,
@@ -128,6 +141,7 @@ export function NovaAppShell() {
                         collapsed={viewport.isSidebarCollapsed}
                         projects={projects.projects}
                         agents={agentSelection.agents}
+                        workspaceDir={activeWorkspace}
                         models={modelConfig.models}
                         providers={modelConfig.providers}
                         appVersion={appVersion}

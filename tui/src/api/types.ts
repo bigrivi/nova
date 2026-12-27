@@ -277,6 +277,7 @@ export type NovaAgentRecord = {
     kind?: "main" | "sub";
     parents?: string[];
     source?: "builtin" | "user" | "project";
+    editable_fields?: string[];
     hidden?: boolean;
     created_at: number;
     updated_at: number;

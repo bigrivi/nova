@@ -3,17 +3,13 @@ import { startTransition, useEffect, useRef, useState } from "react";
 import { subscribeToUnauthorized } from "../../lib/auth";
 import {
     getAgent,
-    listAgents,
     listModels,
     listProjects,
     listProviders,
     listSessions,
 } from "../../lib/nova-api";
-import { readStoredAgentKey } from "../../lib/agent-preference";
-import { DEFAULT_AGENT_KEY } from "../../lib/nova-constants";
 import { toThreadSummary } from "../../lib/thread-summary";
 import type {
-    NovaAgent,
     NovaModelRecord,
     NovaProject,
     NovaProviderRecord,
@@ -25,11 +21,9 @@ export interface BootstrapSetters {
     setProviders: (providers: NovaProviderRecord[]) => void;
     setThreads: (threads: NovaThreadSummary[]) => void;
     setProjects: (projects: NovaProject[]) => void;
-    setAgents: (agents: NovaAgent[]) => void;
     setSelectedModelId: (modelId: string) => void;
     /** Adopt the agent's stored level, so a new chat opens on it. */
     setReasoningEffort: (effort: string | null) => void;
-    setSelectedAgentKey: (agentKey: string) => void;
 }
 
 export interface BootstrapControls {
@@ -64,13 +58,11 @@ export function useBootstrap(setters: BootstrapSetters): BootstrapControls {
                     providersResult,
                     sessionsResult,
                     projectsResult,
-                    agentsResult,
                 ] = await Promise.allSettled([
                     listModels(),
                     listProviders(),
                     listSessions(),
                     listProjects(),
-                    listAgents(),
                 ]);
 
                 if (cancelled) {
@@ -91,16 +83,11 @@ export function useBootstrap(setters: BootstrapSetters): BootstrapControls {
                     projectsResult.status === "fulfilled"
                         ? projectsResult.value
                         : [];
-                const savedAgents =
-                    agentsResult.status === "fulfilled"
-                        ? agentsResult.value
-                        : [];
                 for (const result of [
                     modelsResult,
                     providersResult,
                     sessionsResult,
                     projectsResult,
-                    agentsResult,
                 ]) {
                     if (result.status === "rejected") {
                         console.error("Bootstrap request failed:", result.reason);
@@ -125,21 +112,11 @@ export function useBootstrap(setters: BootstrapSetters): BootstrapControls {
                     // is unavailable so the shell still boots.
                 }
 
-                const storedAgentKey = readStoredAgentKey();
-                const storedAgentKnown = savedAgents.some(
-                    (agent) =>
-                        agent.key === storedAgentKey && agent.kind === "main",
-                );
-
                 startTransition(() => {
                     setters.setModels(availableModels);
                     setters.setProviders(availableProviders);
                     setters.setThreads(savedSessions.map(toThreadSummary));
                     setters.setProjects(savedProjects);
-                    setters.setAgents(savedAgents);
-                    if (!storedAgentKnown) {
-                        setters.setSelectedAgentKey(DEFAULT_AGENT_KEY);
-                    }
                 });
             } catch (error) {
                 if (!cancelled) {

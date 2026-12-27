@@ -3,8 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { NovaScheduleJob } from "../types/nova";
 import {
+    createAgent,
     createSchedule,
     deleteSchedule,
+    importAgent,
+    listAgents,
     listSchedules,
     runScheduleNow,
     updateSchedule,
@@ -120,5 +123,73 @@ describe("schedule api", () => {
         const [url, init] = fetchMock.mock.calls[0];
         expect(url).toBe("/api/schedules/job-1/run");
         expect(init).toMatchObject({ method: "POST" });
+    });
+});
+
+describe("agent api workspace scope", () => {
+    it("lists agents for a workspace", async () => {
+        const fetchMock = stubFetch(jsonResponse({ items: [] }));
+
+        await listAgents("/repo with space");
+
+        const [url] = fetchMock.mock.calls[0];
+        expect(url).toBe("/api/agents?workspace_dir=%2Frepo%20with%20space");
+    });
+
+    it("passes project scope and workspace when creating an agent", async () => {
+        const fetchMock = stubFetch(
+            jsonResponse({
+                key: "repo-helper",
+                name: "Repo helper",
+                description: "",
+                model: "m",
+                provider: "p",
+                created_at: 1,
+                updated_at: 1,
+            }),
+        );
+
+        await createAgent(
+            {
+                key: "repo-helper",
+                name: "Repo helper",
+                provider: "p",
+                model: "m",
+                mode: "subagent",
+            },
+            { scope: "project", workspaceDir: "/repo" },
+        );
+
+        const [url, init] = fetchMock.mock.calls[0];
+        expect(url).toBe("/api/agents?scope=project&workspace_dir=%2Frepo");
+        expect(init).toMatchObject({ method: "POST" });
+    });
+
+    it("passes scope and workspace on import", async () => {
+        const fetchMock = stubFetch(
+            jsonResponse({
+                agent: {
+                    key: "x",
+                    name: "X",
+                    description: "",
+                    model: "",
+                    provider: "",
+                    created_at: 1,
+                    updated_at: 1,
+                },
+                warnings: [],
+            }),
+        );
+
+        await importAgent("---\nname: X\n---\n", {
+            key: "x",
+            scope: "project",
+            workspaceDir: "/repo",
+        });
+
+        const [url] = fetchMock.mock.calls[0];
+        expect(url).toBe(
+            "/api/agents/import?scope=project&workspace_dir=%2Frepo",
+        );
     });
 });

@@ -27,6 +27,7 @@ type AgentDialogProps = {
     onOpenChange: (open: boolean) => void;
     mode: { type: "create" } | { type: "edit"; agent: NovaAgent };
     models: NovaModelRecord[];
+    workspaceDir?: string | null;
     onMutated: (nextAgents: NovaAgent[]) => void;
 };
 
@@ -62,6 +63,7 @@ export function AgentDialog({
     onOpenChange,
     mode,
     models,
+    workspaceDir = null,
     onMutated,
 }: AgentDialogProps) {
     const { t } = useTranslation();
@@ -88,6 +90,8 @@ export function AgentDialog({
     const [posture, setPosture] = useState<NovaAgentPosture>(
         editing?.posture ?? "full",
     );
+    const [scope, setScope] = useState<"user" | "project">("user");
+    const effectiveScope = workspaceDir ? scope : "user";
     const [error, setError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
 
@@ -111,23 +115,30 @@ export function AgentDialog({
         setSaving(true);
         try {
             if (editing) {
-                await updateAgent(editing.key, {
-                    provider: split.provider,
-                    model: split.model,
-                });
+                await updateAgent(
+                    editing.key,
+                    {
+                        provider: split.provider,
+                        model: split.model,
+                    },
+                    workspaceDir,
+                );
             } else {
                 const subagent = agentMode === "subagent";
-                await createAgent({
-                    key,
-                    name: name.trim(),
-                    description: description.trim(),
-                    provider: split.provider,
-                    model: split.model,
-                    mode: agentMode,
-                    posture: subagent ? posture : undefined,
-                });
+                await createAgent(
+                    {
+                        key,
+                        name: name.trim(),
+                        description: description.trim(),
+                        provider: split.provider,
+                        model: split.model,
+                        mode: agentMode,
+                        posture: subagent ? posture : undefined,
+                    },
+                    { scope: effectiveScope, workspaceDir },
+                );
             }
-            onMutated(await listAgents());
+            onMutated(await listAgents(workspaceDir));
             onOpenChange(false);
         } catch (saveError) {
             setError(
@@ -235,6 +246,31 @@ export function AgentDialog({
                             ))}
                         </select>
                     </label>
+                    {!editing && workspaceDir ? (
+                        <label className="block space-y-1">
+                            <span className="text-xs font-medium text-foreground">
+                                {t("agentManager.scope")}
+                            </span>
+                            <select
+                                value={effectiveScope}
+                                onChange={(event) =>
+                                    setScope(
+                                        event.target.value as
+                                            | "user"
+                                            | "project",
+                                    )
+                                }
+                                className={inputClassName}
+                            >
+                                <option value="user">
+                                    {t("agentManager.sourceUser")}
+                                </option>
+                                <option value="project">
+                                    {t("agentManager.sourceProject")}
+                                </option>
+                            </select>
+                        </label>
+                    ) : null}
                     <label className="block space-y-1">
                         <span className="text-xs font-medium text-foreground">
                             {t("agentManager.mode")}

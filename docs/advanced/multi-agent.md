@@ -137,8 +137,10 @@ Agents are managed over HTTP as files (see the [Server API](../api/index.md)):
 
 - `GET /api/agents` (optional `?workspace_dir=`) — list the catalog for a workspace
 - `GET /api/agents/{key}` — fetch one definition
-- `POST /api/agents` — write a user-level definition (`409` if the key exists)
-- `POST /api/agents/import` — import a Markdown definition as a user-level file
+- `POST /api/agents` — write a user-level definition (`409` if the key exists);
+  add `?scope=project&workspace_dir=<ws>` to write a project definition instead
+- `POST /api/agents/import` — import a Markdown definition as a user-level file;
+  add `?scope=project&workspace_dir=<ws>` to import into project scope
 - `PATCH /api/agents/{key}` — update `model`/`provider`/`reasoning_effort` in the
   definition frontmatter; user scope only (builtin/project return `403`)
 - `DELETE /api/agents/{key}` — delete the user definition directory (`main` and
@@ -148,6 +150,22 @@ Responses carry `source` (`builtin` | `user` | `project`), `hidden`, and
 `editable_fields` (`[]` for builtin/project) for backward compatibility, plus
 `parents: []` — the old parent table is gone, and `PUT /api/agents/{key}/parents`
 no longer exists.
+
+### Creating a project agent
+
+Pass `?scope=project&workspace_dir=<ws>` to `POST /api/agents` or
+`POST /api/agents/import` to write into `<git-root or ws>/.nova/agents/<key>/`
+instead of the user scope (the nearest ancestor containing `.git` wins; without
+one, the workspace itself is the root). Project scope without `workspace_dir`
+returns `400`, and an existing project file returns `409` on import. The query
+`workspace_dir` is only the write target — a create body's `workspace_dir`
+field remains the agent's own frontmatter workspace override.
+
+From the CLI: `nova agent-import --scope project --workspace . file.md`
+(`--workspace` is required with `--scope project`).
+
+Project definitions stay read-only through the API: `PATCH` and `DELETE`
+return `403` for them, so edit the file in the repo directly.
 
 ## Session Hierarchy
 

@@ -254,8 +254,15 @@ export async function getSessionRoute(
     }
 }
 
-export async function listAgents(): Promise<NovaAgentRecord[]> {
-    const payload = await request<JsonResponse<NovaAgentRecord>>("/api/agents");
+export async function listAgents(
+    workspaceDir?: string | null,
+): Promise<NovaAgentRecord[]> {
+    const query = workspaceDir
+        ? `?workspace_dir=${encodeURIComponent(workspaceDir)}`
+        : "";
+    const payload = await request<JsonResponse<NovaAgentRecord>>(
+        `/api/agents${query}`,
+    );
     return payload.items;
 }
 

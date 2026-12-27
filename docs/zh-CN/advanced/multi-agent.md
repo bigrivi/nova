@@ -124,8 +124,10 @@ Agent 通过 HTTP 按文件管理（见[服务端 API](../api/index.md)）：
 
 - `GET /api/agents`（可选 `?workspace_dir=`）——列出某工作区的目录
 - `GET /api/agents/{key}`——获取一份定义
-- `POST /api/agents`——写入 user 级定义（key 已存在返回 `409`）
-- `POST /api/agents/import`——把 Markdown 定义导入为 user 级文件
+- `POST /api/agents`——写入 user 级定义（key 已存在返回 `409`）；加
+  `?scope=project&workspace_dir=<ws>` 则写入 project 定义
+- `POST /api/agents/import`——把 Markdown 定义导入为 user 级文件；加
+  `?scope=project&workspace_dir=<ws>` 则导入到 project 作用域
 - `PATCH /api/agents/{key}`——更新定义 frontmatter 的 `model`/`provider`/`reasoning_effort`；
   仅 user 作用域（builtin/project 返回 `403`）
 - `DELETE /api/agents/{key}`——删除 user 定义目录（`main` 与其他 builtin 返回 `400`；
@@ -134,6 +136,22 @@ Agent 通过 HTTP 按文件管理（见[服务端 API](../api/index.md)）：
 响应带 `source`（`builtin` | `user` | `project`）、`hidden` 和 `editable_fields`
 （builtin/project 为 `[]`），并保留 `parents: []` 兼容旧客户端——旧的父子表已删除，
 `PUT /api/agents/{key}/parents` 不再存在。
+
+### 创建 project Agent {#creating-a-project-agent}
+
+给 `POST /api/agents` 或 `POST /api/agents/import` 带上
+`?scope=project&workspace_dir=<ws>`，即可写到
+`<git 根或 ws>/.nova/agents/<key>/` 而不是 user 作用域（取最近的含 `.git`
+的祖先；没有则用工作区本身）。project 作用域不带 `workspace_dir` 返回 `400`，
+导入时与已有 project 文件冲突返回 `409`。查询参数 `workspace_dir` 只是写入
+目标；创建请求体里的 `workspace_dir` 字段仍是该 Agent 自己的 frontmatter
+工作区覆盖。
+
+命令行：`nova agent-import --scope project --workspace . file.md`
+（`--scope project` 时 `--workspace` 必填）。
+
+project 定义通过 API 仍只读：`PATCH` 与 `DELETE` 对其返回 `403`，请直接
+编辑仓库里的文件。
 
 ## 会话层级 {#session-hierarchy}
 

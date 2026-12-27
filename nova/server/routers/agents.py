@@ -111,17 +111,50 @@ async def get_agent(
     return _record(settings, definition)
 
 
+def _validate_scope(scope: str, workspace_dir: str | None) -> None:
+    """Validate the ``scope``/``workspace_dir`` query pair for creation.
+
+    Args:
+        scope: Requested target scope, ``user`` or ``project``.
+        workspace_dir: Target workspace for ``project`` scope. Distinct
+            from the ``workspace_dir`` field in a create body, which is an
+            agent frontmatter override, not the write target.
+
+    Raises:
+        HTTPException: 400 when the scope is invalid, or ``project`` scope
+            has no *workspace_dir*.
+    """
+    if scope not in {"user", "project"}:
+        raise HTTPException(status_code=400, detail=f"Invalid scope: {scope!r}")
+    if scope == "project" and not (workspace_dir and workspace_dir.strip()):
+        raise HTTPException(
+            status_code=400, detail="Project scope requires workspace_dir."
+        )
+
+
 @router.post("/api/agents/import")
 async def import_agent(
-    body: AgentImportRequest, settings: Settings = Depends(get_settings)
+    body: AgentImportRequest,
+    scope: str = "user",
+    workspace_dir: str | None = None,
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, object]:
-    """Create an agent from a Markdown definition (file to file)."""
+    """Create an agent from a Markdown definition (file to file).
+
+    Query ``scope=project&workspace_dir=...`` imports into the project
+    scope of that workspace; the default is user scope. The query
+    ``workspace_dir`` is the write target and is unrelated to any
+    frontmatter ``workspace_dir`` inside the definition.
+    """
+    _validate_scope(scope, workspace_dir)
     try:
         outcome = await import_agent_definition(
             settings,
             content=body.content,
             key=body.key,
             parent_ids=body.parent_ids,
+            scope=scope,
+            workspace_dir=workspace_dir,
         )
     except AgentImportError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -133,13 +166,25 @@ async def import_agent(
 
 @router.post("/api/agents")
 async def create_agent(
-    body: AgentCreateRequest, settings: Settings = Depends(get_settings)
+    body: AgentCreateRequest,
+    scope: str = "user",
+    workspace_dir: str | None = None,
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, object]:
+    """Create an agent definition in the chosen scope.
+
+    Query ``scope=project&workspace_dir=...`` writes a project definition
+    under that workspace. The query ``workspace_dir`` is the write target;
+    the body's ``workspace_dir`` field remains the separate frontmatter
+    workspace override for the agent itself.
+    """
+    _validate_scope(scope, workspace_dir)
     if not AGENT_KEY_RE.match(body.key):
         raise HTTPException(
             status_code=400, detail="Agent key must be 3-32 chars: [a-z0-9-]"
         )
-    if get_agent_definition(body.key) is not None:
+    lookup_workspace = workspace_dir if scope == "project" else None
+    if get_agent_definition(body.key, lookup_workspace) is not None:
         raise HTTPException(
             status_code=409, detail=f"Agent '{body.key}' already exists"
         )
@@ -157,8 +202,10 @@ async def create_agent(
         hidden=body.hidden,
         workspace_dir=body.workspace_dir or "",
         body="",
+        scope=scope,
+        project_workspace_dir=workspace_dir if scope == "project" else None,
     )
-    definition = get_agent_definition(body.key)
+    definition = get_agent_definition(body.key, lookup_workspace)
     if definition is None:  # pragma: no cover - just written
         raise HTTPException(status_code=500, detail="Agent could not be read back")
     return _record(settings, definition)

@@ -535,6 +535,14 @@ Fetch a single agent. Optional `workspace_dir` query parameter, as above.
 Create a new agent by writing a user-level definition file
 (`$NOVA_HOME/agents/<key>/IDENTITY.md`).
 
+Query parameters: `scope` (`user` default | `project`) and `workspace_dir`.
+With `?scope=project&workspace_dir=<ws>` the definition is written to the
+project scope of that workspace (`<git-root or ws>/.nova/agents/<key>/`);
+project scope without `workspace_dir` returns `400`, as does an invalid
+`scope`. Note the query `workspace_dir` (the write target) is separate from
+the body's `workspace_dir` field below (the agent's frontmatter workspace
+override). Project definitions remain read-only via `PATCH`/`DELETE` (`403`).
+
 Request (`AgentCreateRequest`):
 
 ```json
@@ -566,6 +574,14 @@ Import a Markdown agent definition as a user-level file. The body is the
 `IDENTITY.md` content (frontmatter plus persona); `key` is optional when the
 Markdown names one. `400` on an invalid definition, `409` if the key already
 exists.
+
+Query parameters: `scope` (`user` default | `project`) and `workspace_dir`.
+With `?scope=project&workspace_dir=<ws>` the import writes to project scope;
+conflicts are checked against the project scope only (`409` on an existing
+project file, while shadowing a user key is allowed), and the returned agent
+carries `source: "project"`. Project scope without `workspace_dir` returns
+`400`. The CLI equivalent is
+`nova agent-import --scope project --workspace . file.md`.
 
 Request:
 

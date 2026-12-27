@@ -4,6 +4,7 @@ import { deleteAgent, listAgents } from "../../api/nova-api.ts";
 import { useChatStore } from "../../stores/chat-store.ts";
 import { useScreenStore } from "../../stores/screen-store.ts";
 import { useToastStore } from "../../stores/toast-store.ts";
+import { WORKSPACE_DIR } from "../../workspace.ts";
 import { SearchableList } from "./SearchableList.tsx";
 import { ScreenLoading } from "./ScreenLoading.tsx";
 import { useListScreen } from "./use-list-screen.ts";
@@ -13,7 +14,9 @@ export function AgentsScreen({ deletable }: { deletable: boolean }) {
     const { items: agents, ready, error, defaultValue, reload } =
         useListScreen(
             async () =>
-                (await listAgents()).filter((agent) => agent.kind !== "sub"),
+                (await listAgents(WORKSPACE_DIR)).filter(
+                    (agent) => agent.kind !== "sub",
+                ),
             (items) =>
                 items.find((agent) => agent.key === currentAgentKey)?.key,
         );
@@ -34,6 +37,12 @@ export function AgentsScreen({ deletable }: { deletable: boolean }) {
             useToastStore.getState().show("Cannot delete the main agent");
             return;
         }
+        // Legacy records without a source predate project agents; only a
+        // known non-user source is read-only.
+        if (agent.source != null && agent.source !== "user") {
+            useToastStore.getState().show("Cannot delete read-only agent");
+            return;
+        }
         try {
             await deleteAgent(agent.key);
             reload();
@@ -52,7 +61,11 @@ export function AgentsScreen({ deletable }: { deletable: boolean }) {
         <SearchableList
             title={deletable ? "Delete Agent (select to delete)" : "Agents"}
             items={agents.map((agent) => ({
-                label:`${agent.key}  —  ${agent.name}`,
+                label: `${agent.key}  —  ${agent.name}${
+                    agent.source != null && agent.source !== "user"
+                        ? ` [${agent.source}]`
+                        : ""
+                }`,
                 value: agent.key,
             }))}
             onSelect={(value) => void handleSelect(value)}

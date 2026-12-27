@@ -22,6 +22,7 @@ export interface NovaSidebarPanelProps {
     collapsed: boolean;
     projects: NovaProject[];
     agents: NovaAgent[];
+    workspaceDir?: string | null;
     models: NovaModelRecord[];
     providers: NovaProviderRecord[];
     appVersion: string | null;
@@ -127,12 +128,20 @@ export function NovaSidebarPanel(props: NovaSidebarPanelProps) {
                 open={isSettingsDialogOpen}
                 onOpenChange={setIsSettingsDialogOpen}
                 agents={agents}
+                workspaceDir={props.workspaceDir ?? null}
                 models={models}
                 providers={providers}
                 {...settingsHandlers}
             />
         ),
-        [isSettingsDialogOpen, agents, models, providers, settingsHandlers],
+        [
+            isSettingsDialogOpen,
+            agents,
+            models,
+            providers,
+            props.workspaceDir,
+            settingsHandlers,
+        ],
     );
 
     return (

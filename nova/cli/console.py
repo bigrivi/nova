@@ -563,6 +563,8 @@ async def import_agent(
     strict: bool = False,
     update: bool = False,
     as_json: bool = False,
+    scope: str = "user",
+    workspace_dir: str | None = None,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
@@ -584,6 +586,9 @@ async def import_agent(
             definition loses information in translation.
         update: Replace an existing agent with the same key.
         as_json: Emit JSON instead of text.
+        scope: ``user`` (default) or ``project``.
+        workspace_dir: Target workspace for ``project`` scope, passed as
+            ``--workspace``; required there.
         out: Stream for the report, defaults to stdout.
         err: Stream for warnings, defaults to stderr.
 
@@ -600,6 +605,9 @@ async def import_agent(
 
     out = out or sys.stdout
     err = err or sys.stderr
+    if scope == "project" and not (workspace_dir and workspace_dir.strip()):
+        err.write("Project scope requires --workspace.\n")
+        return EXIT_ERROR
     source = Path(path).expanduser()
     try:
         content = source.read_text(encoding="utf-8")
@@ -618,6 +626,8 @@ async def import_agent(
             model=model,
             update=update,
             dry_run=dry,
+            scope=scope,
+            workspace_dir=workspace_dir,
         )
 
     try:

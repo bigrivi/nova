@@ -23,6 +23,7 @@ import { AgentDialog } from "./agent-dialog";
 export interface AgentsManagerContentProps {
     agents: NovaAgent[];
     models: NovaModelRecord[];
+    workspaceDir?: string | null;
     onAgentsChanged: (agents: NovaAgent[]) => void;
 }
 
@@ -40,13 +41,29 @@ function agentModeOf(agent: NovaAgent): NovaAgentMode {
     return agent.kind === "sub" ? "subagent" : "primary";
 }
 
+function agentSource(agent: NovaAgent): "builtin" | "user" | "project" {
+    return agent.source ?? "user";
+}
+
 function isEditable(agent: NovaAgent): boolean {
-    return agent.source !== "project" && agent.source !== "builtin";
+    if (agentSource(agent) !== "user") {
+        return false;
+    }
+    return agent.editable_fields?.length !== 0;
 }
 
 function canDelete(agent: NovaAgent): boolean {
     return isEditable(agent) && agent.kind !== "main";
 }
+
+const SOURCE_LABEL_KEY: Record<
+    "builtin" | "user" | "project",
+    string
+> = {
+    builtin: "agentManager.sourceBuiltin",
+    user: "agentManager.sourceUser",
+    project: "agentManager.sourceProject",
+};
 
 function AgentRow({
     agent,
@@ -74,6 +91,7 @@ function AgentRow({
     const editable = isEditable(agent);
     const deletable = canDelete(agent);
     const isSubagent = agentModeOf(agent) === "subagent";
+    const source = agentSource(agent);
 
     return (
         <div className="rounded-lg border bg-card p-3">
@@ -86,6 +104,14 @@ function AgentRow({
                         <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
                             {agent.key}
                         </span>
+                        <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                            {t(SOURCE_LABEL_KEY[source])}
+                        </span>
+                        {!editable ? (
+                            <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                                {t("agentManager.readOnly")}
+                            </span>
+                        ) : null}
                         {isSubagent && agent.posture ? (
                             <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">
                                 {agent.posture === "read_only"
@@ -145,6 +171,7 @@ function AgentRow({
 export function AgentsManagerContent({
     agents,
     models,
+    workspaceDir = null,
     onAgentsChanged,
 }: AgentsManagerContentProps) {
     const { t } = useTranslation();
@@ -157,7 +184,9 @@ export function AgentsManagerContent({
     const [actionError, setActionError] = useState<string | null>(null);
     const [importing, setImporting] = useState(false);
     const [importNotice, setImportNotice] = useState<string | null>(null);
+    const [importScope, setImportScope] = useState<"user" | "project">("user");
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const effectiveImportScope = workspaceDir ? importScope : "user";
 
     async function handleImportFile(event: ChangeEvent<HTMLInputElement>) {
         const file = event.target.files?.[0];
@@ -172,8 +201,10 @@ export function AgentsManagerContent({
             const baseName = file.name.replace(/\.(md|markdown)$/i, "");
             const { warnings } = await importAgent(await file.text(), {
                 key: baseName || undefined,
+                scope: effectiveImportScope,
+                workspaceDir,
             });
-            onAgentsChanged(await listAgents());
+            onAgentsChanged(await listAgents(workspaceDir));
             setImportNotice(
                 warnings.length > 0
                     ? t("agentManager.importedWithWarnings", {
@@ -197,8 +228,8 @@ export function AgentsManagerContent({
         setDeleting(true);
         setDeleteError(null);
         try {
-            await deleteAgent(agentToDelete.key);
-            onAgentsChanged(await listAgents());
+            await deleteAgent(agentToDelete.key, workspaceDir);
+            onAgentsChanged(await listAgents(workspaceDir));
             setAgentToDelete(null);
         } catch (error) {
             setDeleteError(
@@ -220,6 +251,30 @@ export function AgentsManagerContent({
                         className="hidden"
                         onChange={handleImportFile}
                     />
+                    {workspaceDir ? (
+                        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                            {t("agentManager.scope")}
+                            <select
+                                value={effectiveImportScope}
+                                onChange={(event) =>
+                                    setImportScope(
+                                        event.target.value as
+                                            | "user"
+                                            | "project",
+                                    )
+                                }
+                                aria-label={t("agentManager.scope")}
+                                className="h-7 rounded-md border border-border bg-background px-1.5 text-xs text-foreground"
+                            >
+                                <option value="user">
+                                    {t("agentManager.sourceUser")}
+                                </option>
+                                <option value="project">
+                                    {t("agentManager.sourceProject")}
+                                </option>
+                            </select>
+                        </label>
+                    ) : null}
                     <Button
                         type="button"
                         size="sm"
@@ -316,6 +371,7 @@ export function AgentsManagerContent({
                     }}
                     mode={dialogMode}
                     models={models}
+                    workspaceDir={workspaceDir}
                     onMutated={(nextAgents) => {
                         onAgentsChanged(nextAgents);
                         setActionError(null);

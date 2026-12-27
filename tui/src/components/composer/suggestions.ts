@@ -79,7 +79,7 @@ export function useComposerSuggestions({
     }
 
     function loadAgentCatalog(): void {
-        void listAgents()
+        void listAgents(WORKSPACE_DIR)
             .then(applyAgentCatalog)
             .catch(() => {
                 // An empty catalog only costs the agent suggestions; the file
@@ -103,7 +103,7 @@ export function useComposerSuggestions({
 
     useEffect(() => {
         let cancelled = false;
-        void listAgents()
+        void listAgents(WORKSPACE_DIR)
             .then((agents) => {
                 if (!cancelled) applyAgentCatalog(agents);
             })

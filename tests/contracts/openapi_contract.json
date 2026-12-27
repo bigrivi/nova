@@ -1026,7 +1026,18 @@
     }
   },
   "POST /api/agents": {
-    "parameters": [],
+    "parameters": [
+      [
+        "scope",
+        "query",
+        false
+      ],
+      [
+        "workspace_dir",
+        "query",
+        false
+      ]
+    ],
     "request": [
       "application/json"
     ],
@@ -1046,7 +1057,18 @@
     }
   },
   "POST /api/agents/import": {
-    "parameters": [],
+    "parameters": [
+      [
+        "scope",
+        "query",
+        false
+      ],
+      [
+        "workspace_dir",
+        "query",
+        false
+      ]
+    ],
     "request": [
       "application/json"
     ],

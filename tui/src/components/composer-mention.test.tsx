@@ -10,6 +10,7 @@ mock.module("../context/theme.tsx", mockedThemeModule);
 // mocking the module — `mock.module` is process-wide and would leak this
 // stub into nova-api.test.ts, which runs in the same `bun test` process.
 const realFetch = globalThis.fetch;
+const agentUrls: string[] = [];
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url =
         typeof input === "string"
@@ -17,7 +18,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
             : input instanceof URL
               ? input.href
               : input.url;
-    if (url.endsWith("/api/agents")) {
+    agentUrls.push(url);
+    if (url.split("?")[0]?.endsWith("/api/agents")) {
         return new Response(
             JSON.stringify({
                 items: [
@@ -30,6 +32,20 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
                         tools: null,
                         workspace_dir: null,
                         mode: "subagent",
+                        created_at: 0,
+                        updated_at: 0,
+                    },
+                    {
+                        key: "projhelper",
+                        name: "Proj Helper",
+                        description: "project specialist",
+                        model: "",
+                        provider: "",
+                        tools: null,
+                        workspace_dir: null,
+                        mode: "subagent",
+                        source: "project",
+                        editable_fields: [],
                         created_at: 0,
                         updated_at: 0,
                     },
@@ -115,6 +131,22 @@ test("a path query lists the directory before its files", async () => {
     expect(frame).toContain("@src/lib");
     expect(frame).not.toContain("@coder");
     expect(WORKSPACE_DIR.length).toBeGreaterThan(0);
+});
+
+test("a project sub-agent is offered and the catalog is scoped to the workspace", async () => {
+    const setup = await composer();
+
+    await type(setup, "@proj");
+    await settle(setup);
+
+    expect(setup.captureCharFrame()).toContain("@projhelper");
+    expect(
+        agentUrls.some((url) =>
+            url.includes(
+                `/api/agents?workspace_dir=${encodeURIComponent(WORKSPACE_DIR)}`,
+            ),
+        ),
+    ).toBe(true);
 });
 
 test("Enter accepts the highlighted path instead of sending a bare @", async () => {

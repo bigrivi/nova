@@ -213,6 +213,8 @@ def _console_exit_code(args: argparse.Namespace, settings: Settings) -> int:
             strict=args.strict,
             update=args.update,
             as_json=args.json_output,
+            scope=args.agent_scope,
+            workspace_dir=args.workspace,
         )
     elif args.mode == "delete":
         if not args.target:
@@ -239,11 +241,11 @@ def _console_exit_code(args: argparse.Namespace, settings: Settings) -> int:
         elif action == "disable":
             if not args.subject:
                 raise SystemExit("nova plugins disable needs a name")
-            coro = plugins_cli.disable_plugin(args.subject, settings, args.scope)
+            coro = plugins_cli.disable_plugin(args.subject, settings, args.agent_scope)
         elif action == "enable":
             if not args.subject:
                 raise SystemExit("nova plugins enable needs a name")
-            coro = plugins_cli.enable_plugin(args.subject, settings, args.scope)
+            coro = plugins_cli.enable_plugin(args.subject, settings, args.agent_scope)
         elif action == "validate":
             coro = plugins_cli.validate_plugins(args.subject, settings)
         elif action == "new":
@@ -408,7 +410,8 @@ def main() -> None:
     parser.add_argument(
         "--workspace",
         default=None,
-        help="[run|sessions] workspace directory (default: current directory)",
+        help="[run|sessions] workspace directory (default: current directory); "
+        "[agent-import] target workspace for --scope project (required there)",
     )
     parser.add_argument(
         "--key",
@@ -483,9 +486,11 @@ def main() -> None:
     )
     parser.add_argument(
         "--scope",
+        dest="agent_scope",
         default="user",
         choices=["user", "project"],
-        help="[plugins disable|enable] where to record it: "
+        help="[agent-import] target scope (default: user); "
+        "[plugins disable|enable] where to record it: "
         "user (~/.nova/config.json, default) or project (./.nova/plugins.json)",
     )
     parser.add_argument(
