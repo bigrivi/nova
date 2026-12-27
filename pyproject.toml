@@ -55,6 +55,10 @@ dependencies = [
     "pillow",
     "pywebview>=5,<7",
     "pyobjc-framework-AVFoundation; sys_platform == 'darwin'",
+    "pypdf>=7.4.2",
+    "python-docx>=1.2.0",
+    "openpyxl>=3.1.5",
+    "python-pptx>=1.0.2",
 ]
 
 [project.optional-dependencies]

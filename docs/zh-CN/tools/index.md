@@ -10,7 +10,7 @@ Nova 自带 30 个内置工具。调用哪个工具由模型根据你的请求�
 
 | 工具 | 说明 |
 |------|------|
-| [read](file-operations.md) | 读取文件内容 |
+| [read](file-operations.md) | 读取文件内容（含 ipynb/pdf/docx/xlsx/pptx 提取） |
 | [write](file-operations.md) | 创建或覆盖文件 |
 | [edit](file-operations.md) | 精确字符串匹配编辑 |
 | [glob](file-operations.md) | 按文件名模式查找文件 |

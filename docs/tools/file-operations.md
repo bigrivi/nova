@@ -10,6 +10,12 @@ Read src/main.py
 
 Supports optional `offset` and `limit` for reading specific line ranges.
 
+Also extracts `.ipynb`, `.pdf`, `.docx`, `.xlsx`/`.xlsm`, and `.pptx` to text
+lines (source files over 10 MB are refused; extracted output over 200k
+characters is truncated with a note). Known binary files (e.g. `.zip`, `.exe`)
+return a one-line placeholder instead of their bytes; `.odt`/`.ods`/`.odp`/
+`.epub`/`.rtf` are not parsed yet.
+
 ## `write`
 
 Create a new file or overwrite an existing one.

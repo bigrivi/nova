@@ -11,7 +11,7 @@ tools nor `delegate_to_agent`.
 
 | Tool | Description |
 |------|-------------|
-| [read](file-operations.md) | Read file contents |
+| [read](file-operations.md) | Read file contents, incl. ipynb/pdf/docx/xlsx/pptx extraction |
 | [write](file-operations.md) | Create or overwrite files |
 | [edit](file-operations.md) | Precise string-match editing |
 | [glob](file-operations.md) | Find files by name pattern |
