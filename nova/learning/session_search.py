@@ -11,6 +11,8 @@ from novakit.llm.provider import Done, Error, TextDelta
 if TYPE_CHECKING:
     from novakit.llm.provider import LLMProvider
 
+    from nova.db.repository import LearningStore
+
 
 @dataclass
 class SearchHit:
@@ -22,11 +24,16 @@ class SearchHit:
 class SessionSearch:
     """Incremental FTS5 index over session messages."""
 
-    def __init__(self, db_path: str) -> None:
+    def __init__(
+        self, db_path: str = "", *, data_source: LearningStore | None = None
+    ) -> None:
         self.db_path = db_path
+        self.data_source = data_source
         self._conn: aiosqlite.Connection | None = None
 
     async def connect(self) -> None:
+        if self.data_source is not None:
+            return
         self._conn = await aiosqlite.connect(self.db_path)
         self._conn.row_factory = aiosqlite.Row
         await self._conn.execute(
@@ -42,15 +49,20 @@ class SessionSearch:
         return self._conn
 
     async def close(self) -> None:
+        if self.data_source is not None:
+            return
         if self._conn is not None:
             await self._conn.close()
             self._conn = None
 
     async def index_turn(self, session_id: str, messages: list[dict]) -> None:
-        connection = await self._connection()
         content = "\n".join(m.get("content", "") for m in messages if m.get("content"))
         if not content.strip():
             return
+        if self.data_source is not None:
+            await self.data_source.index_session_text(session_id, content)
+            return
+        connection = await self._connection()
         await connection.execute(
             "INSERT INTO session_fts(session_id, content) VALUES (?, ?)",
             (session_id, content),
@@ -58,9 +70,22 @@ class SessionSearch:
         await connection.commit()
 
     async def search(self, query: str, limit: int = 5) -> list[SearchHit]:
-        connection = await self._connection()
         if not query.strip():
             return []
+        if self.data_source is not None:
+            try:
+                store_rows = await self.data_source.search_session_text(query, limit)
+                return [
+                    SearchHit(
+                        session_id=str(row["session_id"]),
+                        snippet=str(row["snippet"]),
+                        rank=float(row["rank"]),
+                    )
+                    for row in store_rows
+                ]
+            except Exception:
+                return []
+        connection = await self._connection()
         try:
             cursor = await connection.execute(
                 "SELECT session_id, snippet(session_fts, 1, '', '', '...', 20) AS snip, "

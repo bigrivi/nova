@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     import aiosqlite
     from novakit.llm.provider import LLMProvider
 
+    from nova.db.repository import LearningStore
     from nova.learning.skill_extractor import EditSignal, TurnContext
 
 log = logging.getLogger(__name__)
@@ -348,22 +349,49 @@ class UserProfile:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+def _profile_from_json(user_id: str, profile_json: str) -> UserProfile:
+    """Parse a stored profile JSON string into a ``UserProfile``."""
+    data = json.loads(profile_json)
+    stored = data.get("preferences", [])
+    preferences = (
+        [
+            pref
+            for pref in (_migrate_preference(item) for item in stored)
+            if pref is not None
+        ]
+        if isinstance(stored, list)
+        else []
+    )
+    return UserProfile(
+        user_id=user_id,
+        preferences=preferences,
+        working_style=data.get("working_style", ""),
+        extra=data.get("extra", {}),
+    )
+
+
 class UserModel:
     def __init__(
         self,
-        db_path: str,
+        db_path: str = "",
         llm: LLMProvider | None = None,
         model: str = "",
         taste_md_path: str = "",
+        *,
+        data_source: LearningStore | None = None,
     ) -> None:
         self.db_path = db_path
         self.llm = llm
         self.model = model
         #: Export view path; empty disables the taste.md side-effect.
         self.taste_md_path = taste_md_path
+        #: When set, profiles live in the data source instead of aiosqlite.
+        self.data_source = data_source
         self._conn: aiosqlite.Connection | None = None
 
     async def connect(self) -> None:
+        if self.data_source is not None:
+            return
         import aiosqlite
 
         self._conn = await aiosqlite.connect(self.db_path)
@@ -381,6 +409,8 @@ class UserModel:
         return self._conn
 
     async def close(self) -> None:
+        if self.data_source is not None:
+            return
         if self._conn is not None:
             await self._conn.close()
             self._conn = None
@@ -394,6 +424,11 @@ class UserModel:
         Returns:
             The stored profile, or an empty profile when none was saved.
         """
+        if self.data_source is not None:
+            profile_json = await self.data_source.get_user_profile(user_id)
+            if profile_json is None:
+                return UserProfile(user_id=user_id)
+            return _profile_from_json(user_id, profile_json)
         connection = await self._connection()
         cursor = await connection.execute(
             "SELECT profile_json FROM user_profiles WHERE user_id = ?", (user_id,)
@@ -401,23 +436,7 @@ class UserModel:
         row = await cursor.fetchone()
         if row is None:
             return UserProfile(user_id=user_id)
-        data = json.loads(row["profile_json"])
-        stored = data.get("preferences", [])
-        preferences = (
-            [
-                pref
-                for pref in (_migrate_preference(item) for item in stored)
-                if pref is not None
-            ]
-            if isinstance(stored, list)
-            else []
-        )
-        return UserProfile(
-            user_id=user_id,
-            preferences=preferences,
-            working_style=data.get("working_style", ""),
-            extra=data.get("extra", {}),
-        )
+        return _profile_from_json(user_id, row["profile_json"])
 
     async def update(self, user_id: str, turn: TurnContext) -> None:
         """Extract stable preferences from one turn and persist them.
@@ -495,24 +514,25 @@ class UserModel:
         """
         import datetime
 
-        connection = await self._connection()
-        await connection.execute(
-            "INSERT INTO user_profiles(user_id, profile_json, updated_at) "
-            "VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET "
-            "profile_json=excluded.profile_json, updated_at=excluded.updated_at",
-            (
-                user_id,
-                json.dumps(
-                    {
-                        "preferences": [asdict(p) for p in profile.preferences],
-                        "working_style": profile.working_style,
-                        "extra": profile.extra,
-                    }
-                ),
-                datetime.datetime.now(datetime.UTC).isoformat(),
-            ),
+        profile_json = json.dumps(
+            {
+                "preferences": [asdict(p) for p in profile.preferences],
+                "working_style": profile.working_style,
+                "extra": profile.extra,
+            }
         )
-        await connection.commit()
+        updated_at = datetime.datetime.now(datetime.UTC).isoformat()
+        if self.data_source is not None:
+            await self.data_source.save_user_profile(user_id, profile_json, updated_at)
+        else:
+            connection = await self._connection()
+            await connection.execute(
+                "INSERT INTO user_profiles(user_id, profile_json, updated_at) "
+                "VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET "
+                "profile_json=excluded.profile_json, updated_at=excluded.updated_at",
+                (user_id, profile_json, updated_at),
+            )
+            await connection.commit()
         if self.taste_md_path:
             try:
                 await asyncio.to_thread(

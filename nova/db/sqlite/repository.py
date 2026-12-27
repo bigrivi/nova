@@ -17,6 +17,7 @@ import aiosqlite
 from nova.db.config import DatabaseConfig
 from nova.db.repository import NovaRepository
 from nova.db.sqlite.goal import SqliteGoalMixin
+from nova.db.sqlite.learning import SqliteLearningMixin
 from nova.db.sqlite.memory import SqliteMemoryMixin
 from nova.db.sqlite.message import SqliteMessageMixin
 from nova.db.sqlite.plan import SqlitePlanMixin
@@ -260,6 +261,7 @@ class SqliteRepository(
     SqliteSessionMixin,
     SqlitePlanMixin,
     SqliteGoalMixin,
+    SqliteLearningMixin,
     NovaRepository,
 ):
     def __init__(self, config: DatabaseConfig | None = None) -> None:

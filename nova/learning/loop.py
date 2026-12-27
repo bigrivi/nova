@@ -15,6 +15,7 @@ from nova.settings import nova_home
 if TYPE_CHECKING:
     from novakit.llm.provider import LLMProvider
 
+    from nova.db.repository import LearningStore
     from nova.settings import LearningSettings
 
 log = logging.getLogger(__name__)
@@ -33,9 +34,10 @@ def get_learning_loop(
     agent_key: str,
     settings: LearningSettings,
     skills_dir: Path | str,
-    db_path: str,
+    db_path: str = "",
     llm: LLMProvider | None = None,
     model: str = "",
+    data_source: LearningStore | None = None,
 ) -> LearningLoop:
     """Return the process-wide loop for *agent_key*, creating it on first use.
 
@@ -50,6 +52,7 @@ def get_learning_loop(
             db_path=db_path,
             llm=llm,
             model=model,
+            data_source=data_source,
         )
         _loops[agent_key] = loop
     else:
@@ -60,6 +63,8 @@ def get_learning_loop(
         loop._user_model.model = model
         loop._skill_extractor.llm = llm
         loop._skill_extractor.model = model
+        if data_source is not None:
+            loop.bind_data_source(data_source)
     return loop
 
 
@@ -68,24 +73,36 @@ class LearningLoop:
         self,
         settings: LearningSettings,
         skills_dir: Path | str,
-        db_path: str,
+        db_path: str = "",
         llm: LLMProvider | None = None,
         model: str = "",
+        data_source: LearningStore | None = None,
     ) -> None:
         self.settings = settings
         self.skills_dir = skills_dir
         self.db_path = db_path
         self.llm = llm
         self.model = model
+        self.data_source = data_source
         self._bg_tasks: set[asyncio.Task] = set()
-        self._session_search = SessionSearch(db_path)
+        self._session_search = SessionSearch(db_path, data_source=data_source)
         self._user_model = UserModel(
-            db_path, llm, model, taste_md_path=str(nova_home() / "taste.md")
+            db_path,
+            llm,
+            model,
+            taste_md_path=str(nova_home() / "taste.md"),
+            data_source=data_source,
         )
         self._skill_extractor = SkillExtractor(
             skills_dir, settings.skill_extraction_min_tool_calls, llm, model
         )
         self._started = False
+
+    def bind_data_source(self, data_source: LearningStore | None) -> None:
+        """Point both collaborators at *data_source* (None restores db_path)."""
+        self.data_source = data_source
+        self._session_search.data_source = data_source
+        self._user_model.data_source = data_source
 
     async def start(self) -> None:
         await self._session_search.connect()

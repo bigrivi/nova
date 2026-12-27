@@ -109,6 +109,7 @@ def _build_learning_loop(
     llm: LLMProvider | None,
     model: str,
     provider: str = "",
+    data_source: DataSourceProtocol | None = None,
 ) -> LearningLoop | None:
     settings = get_settings()
     if getattr(settings, "learning", None) is None or not settings.learning.enabled:
@@ -127,6 +128,7 @@ def _build_learning_loop(
         db_path=str(settings.database_path),
         llm=aux_llm,
         model=aux_model,
+        data_source=data_source,
     )
 
 
@@ -217,6 +219,7 @@ def build_agent_dependencies(
             llm_provider,
             resolved_config.model,
             provider=resolved_config.provider,
+            data_source=data_source,
         )
     # Compaction planning stays on the main route (its window decides the
     # threshold); only the summary call is rerouted, via the adapter.

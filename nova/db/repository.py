@@ -151,6 +151,17 @@ class GoalStore(Protocol):
     async def list_active_goals(self) -> list[dict[str, Any]]: ...
 
 
+class LearningStore(Protocol):
+    async def get_user_profile(self, user_id: str) -> str | None: ...
+    async def save_user_profile(
+        self, user_id: str, profile_json: str, updated_at: str
+    ) -> None: ...
+    async def index_session_text(self, session_id: str, content: str) -> None: ...
+    async def search_session_text(
+        self, query: str, limit: int = 5
+    ) -> list[dict[str, Any]]: ...
+
+
 @runtime_checkable
 class NovaRepository(
     SessionStore,
@@ -160,6 +171,7 @@ class NovaRepository(
     ScheduleStore,
     PlanStore,
     GoalStore,
+    LearningStore,
     Protocol,
 ):
     async def connect(self) -> None: ...
@@ -171,6 +183,7 @@ DataSourceProtocol = NovaRepository
 __all__ = [
     "DataSourceProtocol",
     "GoalStore",
+    "LearningStore",
     "MemoryStore",
     "MessageStore",
     "NovaRepository",
