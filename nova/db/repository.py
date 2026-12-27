@@ -11,6 +11,10 @@ if TYPE_CHECKING:
     from nova.session.manager import SessionContext
 
 
+# Hard cap for ``get_recent_messages``: implementations clamp ``limit`` to it.
+MAX_RECENT_MESSAGES = 1000
+
+
 class SessionStore(Protocol):
     async def save_session(self, session: SessionContext) -> None: ...
     async def get_session(self, session_id: str) -> dict[str, Any] | None: ...
@@ -57,6 +61,18 @@ class MessageStore(Protocol):
     async def get_messages(
         self, session_id: str, msg_filter: MessageFilter | None = None
     ) -> list[Message]: ...
+    async def get_recent_messages(
+        self, session_id: str, limit: int = 50, *, role: str | None = None
+    ) -> list[Message]:
+        """Most recent messages of a session, oldest first.
+
+        At most ``limit`` rows (``limit <= 0`` yields ``[]``, values above
+        1000 are clamped to 1000 by the implementations); ``role`` keeps
+        only that role when non-empty. Compacted rows are excluded, as in
+        the default ``get_messages`` view.
+        """
+        ...
+
     async def compress_messages(
         self, session_id: str, target_count: int = 50
     ) -> None: ...

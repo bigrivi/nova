@@ -135,6 +135,24 @@ async def status(workspace: str) -> dict[str, Any]:
     }
 
 
+async def branch(workspace: str) -> str:
+    """Return the current branch name of a workspace.
+
+    Args:
+        workspace: Directory to inspect.
+
+    Returns:
+        Current branch name, or ``""`` when not in a git work tree or in
+        detached HEAD state.
+
+    Raises:
+        GitUnavailable: when git cannot be executed.
+    """
+    resolved = str(Path(workspace).expanduser())
+    code, out, _err = await _run(resolved, "branch", "--show-current")
+    return out.strip() if code == 0 else ""
+
+
 async def _changed_files(workspace: str) -> list[dict[str, Any]]:
     """Parse `git status --porcelain` into staged/unstaged entries."""
     _code, out, _err = await _run(workspace, "status", "--porcelain", "-z")

@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 
 _MAX_MESSAGE_CHARS = 4000
 _MAX_LISTED = 50
+_MAX_SUMMARY_CHARS = 80
 
 
 def _sender_id(injected: str) -> str:
@@ -68,6 +69,80 @@ async def _running_ids(chat_service: Any | None) -> set[str]:
     return set()
 
 
+def _message_field(message: Any, key: str) -> Any:
+    """Read *key* from a message record held as a dict or an object."""
+    if isinstance(message, dict):
+        return message.get(key)
+    return getattr(message, key, None)
+
+
+def _summarize_last_user_message(messages: Any) -> str:
+    """Collapse the most recent user message to a one-line summary.
+
+    Whitespace runs fold to single spaces; text longer than 80 chars is
+    cut to 79 chars plus an ellipsis, so the summary never exceeds 80.
+    """
+    from nova.server.export import _extract_text
+
+    for message in reversed(list(messages or [])):
+        if _message_field(message, "role") != "user":
+            continue
+        text = " ".join(
+            _extract_text(
+                _message_field(message, "content"),
+                _message_field(message, "images"),
+            ).split()
+        )
+        if len(text) > _MAX_SUMMARY_CHARS:
+            return text[: _MAX_SUMMARY_CHARS - 1] + "…"
+        return text
+    return ""
+
+
+async def _last_user_message(data_source: Any, session_id: str) -> str:
+    """Recent-user-message summary for one session; ``""`` on any failure.
+
+    Prefers the bounded ``get_recent_messages`` probe when the data source
+    offers it; sources without it (or answering ``TypeError`` for the
+    ``role`` filter, or nothing usable) fall back to the full
+    ``get_messages`` scan, so the summary is identical either way.
+    """
+    try:
+        getter = getattr(data_source, "get_recent_messages", None)
+        if callable(getter):
+            try:
+                recent = await getter(session_id, limit=1, role="user")
+            except TypeError:
+                recent = None
+            if recent:
+                summary = _summarize_last_user_message(recent)
+                if summary:
+                    return summary
+        messages = await data_source.get_messages(session_id)
+        return _summarize_last_user_message(messages)
+    except Exception:
+        log.exception("last-user-message lookup failed for %s", session_id)
+        return ""
+
+
+async def _workspace_branch(workspace: Any, cache: dict[str, str]) -> str:
+    """Current git branch of *workspace*, cached per list_sessions call."""
+    if not isinstance(workspace, str) or not workspace.strip():
+        return ""
+    key = _norm_workspace(workspace) or workspace
+    if key in cache:
+        return cache[key]
+    from nova.git import branch
+
+    try:
+        value = await branch(workspace)
+    except Exception as exc:
+        log.warning("branch lookup failed for %s: %s", workspace, exc)
+        value = ""
+    cache[key] = value
+    return value
+
+
 def _has_background(session_id: str) -> bool:
     from nova.tasks.manager import has_running
 
@@ -87,7 +162,15 @@ def _has_background(session_id: str) -> bool:
         "in the process. Each entry has session_id, title, workspace_dir, "
         "agent_key and status (running = a turn is streaming, background = "
         "a background task is running, idle = in the registry with no "
-        "current activity). This session itself is excluded. Note: "
+        "current activity), plus two matching signals: last_user_message "
+        "(the most recent user message in that session, whitespace-folded "
+        "and truncated to 80 chars; '' when it has none) and branch (the "
+        "current git branch of that session's workspace_dir; '' when not "
+        "a git workspace or detached). When titles are vague, match the "
+        "session the user means by what they are doing — last_user_message "
+        "says what they last asked, branch hints at the work stream — and "
+        "if still unsure, ask the user to confirm rather than guessing. "
+        "This session itself is excluded. Note: "
         "send_message only delivers within the same workspace, so an 'all' "
         "entry from another workspace is visible but not messageable."
     ),
@@ -116,8 +199,16 @@ async def list_sessions(scope: str = "repo", session_id: str = "") -> ToolResult
 
     Returns:
         JSON array (max 50, newest ``updated_at`` first) of peer sessions
-        with ``session_id``, ``title``, ``workspace_dir``, ``agent_key``
-        and ``status``; the calling session is excluded.
+        with ``session_id``, ``title``, ``workspace_dir``, ``agent_key``,
+        ``status``, ``last_user_message`` and ``branch``; the calling
+        session is excluded.
+
+    Privacy: ``last_user_message`` is an excerpt (whitespace-folded,
+    truncated to 80 chars) of that session's most recent user message,
+    read through the same data source as the session rows and visible
+    under exactly the existing scope rules ('repo' = caller's workspace,
+    'all' = every session, unchanged here) — this adds no wider
+    visibility, and a failed read degrades that one entry to ``""``.
     """
     if scope not in ("repo", "all"):
         return ToolResult(
@@ -171,9 +262,18 @@ async def list_sessions(scope: str = "repo", session_id: str = "") -> ToolResult
     peers.sort(key=lambda item: item["_updated_at"], reverse=True)
     for peer in peers:
         peer.pop("_updated_at", None)
+    listed = peers[:_MAX_LISTED]
+    branch_cache: dict[str, str] = {}
+    for peer in listed:
+        peer["last_user_message"] = await _last_user_message(
+            data_source, peer["session_id"]
+        )
+        peer["branch"] = await _workspace_branch(
+            peer.get("workspace_dir"), branch_cache
+        )
     return ToolResult(
         success=True,
-        content=json.dumps(peers[:_MAX_LISTED], ensure_ascii=False),
+        content=json.dumps(listed, ensure_ascii=False),
     )
 
 

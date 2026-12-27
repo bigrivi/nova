@@ -8,7 +8,7 @@ from typing import Any
 
 from novakit.session.models import Message, MessageFilter, NewMessage
 
-from nova.db.repository import MessageStore
+from nova.db.repository import MAX_RECENT_MESSAGES, MessageStore
 
 
 class InMemoryMessageMixin(MessageStore):
@@ -80,6 +80,34 @@ class InMemoryMessageMixin(MessageStore):
         if filter_value.limit is not None:
             messages = messages[: filter_value.limit]
         return messages
+
+    async def get_recent_messages(
+        self, session_id: str, limit: int = 50, *, role: str | None = None
+    ) -> list[Message]:
+        """Most recent messages of a session, oldest first.
+
+        Args:
+            session_id: Session to read.
+            limit: Maximum rows returned; ``<= 0`` returns ``[]`` and values
+                above ``MAX_RECENT_MESSAGES`` (1000) are clamped to it.
+            role: Keep only this role when non-empty.
+
+        Returns:
+            Up to ``limit`` messages in the same ascending order as
+            ``get_messages``, compacted rows excluded. The sort is stable,
+            so equal ``time_created`` values keep dict insertion order.
+        """
+        if limit <= 0:
+            return []
+        messages = [
+            m
+            for m in self._messages.values()
+            if m.session_id == session_id
+            and m.compacted == 0
+            and (not role or m.role == role)
+        ]
+        messages.sort(key=lambda message: message.time_created)
+        return messages[-min(limit, MAX_RECENT_MESSAGES) :]
 
     async def usage_by_model(
         self,

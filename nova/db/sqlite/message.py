@@ -16,7 +16,7 @@ from novakit.session.models import (
     decode_display_text,
 )
 
-from nova.db.repository import MessageStore
+from nova.db.repository import MAX_RECENT_MESSAGES, MessageStore
 
 
 def _legacy_content(data: str | None) -> str:
@@ -223,6 +223,40 @@ class SqliteMessageMixin(MessageStore):
             params.append(filter_value.limit)
 
         return await self._fetch_messages(sql, tuple(params))
+
+    async def get_recent_messages(
+        self, session_id: str, limit: int = 50, *, role: str | None = None
+    ) -> list[Message]:
+        """Most recent messages of a session, oldest first.
+
+        Args:
+            session_id: Session to read.
+            limit: Maximum rows returned; ``<= 0`` returns ``[]`` and values
+                above ``MAX_RECENT_MESSAGES`` (1000) are clamped to it.
+            role: Keep only this role when non-empty.
+
+        Returns:
+            Up to ``limit`` messages in the same ascending order as
+            ``get_messages``, compacted rows excluded. Equal
+            ``time_created`` values keep insertion order via ``rowid``
+            (``id`` is a random UUID, useless as a tie-break).
+        """
+        await self._ensure_connected()
+        if limit <= 0:
+            return []
+        conditions = ["session_id = ?", "compacted = 0"]
+        params: list[object] = [session_id]
+        if role:
+            conditions.append("role = ?")
+            params.append(role)
+        params.append(min(limit, MAX_RECENT_MESSAGES))
+        sql = (
+            f"SELECT * FROM messages WHERE {' AND '.join(conditions)}"
+            " ORDER BY time_created DESC, rowid DESC LIMIT ?"
+        )
+        messages = await self._fetch_messages(sql, tuple(params))
+        messages.reverse()
+        return messages
 
     async def compress_messages(self, session_id: str, target_count: int = 50) -> None:
         await self._ensure_connected()
