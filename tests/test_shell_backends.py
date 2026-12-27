@@ -9,6 +9,8 @@ import pytest
 
 from nova.tools.shell.backends import (
     get_backend,
+    get_pinned_backend,
+    pin_backend,
     register_backend,
     registered_backends,
     unregister_backend,
@@ -21,6 +23,7 @@ from nova.tools.shell.backends.ssh import SSHBackend
 @pytest.fixture(autouse=True)
 def _clean_custom_backends() -> Iterator[None]:
     yield
+    pin_backend(None)
     for name in registered_backends():
         unregister_backend(name)
 
@@ -150,3 +153,37 @@ def test_unregister_restores_unknown_name_error() -> None:
     assert "sandbox" not in registered_backends()
     with pytest.raises(ValueError, match="Unknown terminal backend"):
         get_backend("sandbox")
+
+
+def test_pin_backend_overrides_explicit_settings_and_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    register_backend("sandbox", FakeSandboxBackend)
+    monkeypatch.setenv("NOVA_TERMINAL_BACKEND", "local")
+    pin_backend("sandbox")
+    try:
+        assert get_pinned_backend() == "sandbox"
+        settings = SimpleNamespace(terminal=SimpleNamespace(backend="local"))
+        backend = get_backend("local", settings=settings)
+        assert isinstance(backend, FakeSandboxBackend)
+    finally:
+        pin_backend(None)
+    assert get_pinned_backend() is None
+
+
+@pytest.mark.parametrize("name", ["nope", "", "   "])
+def test_pin_backend_rejects_unknown_or_empty(name: str) -> None:
+    with pytest.raises(ValueError):
+        pin_backend(name)
+
+
+def test_pin_builtin_and_clear_restores_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NOVA_TERMINAL_BACKEND", "local")
+    pin_backend("docker")
+    try:
+        assert get_backend().name == "docker"
+    finally:
+        pin_backend(None)
+    assert get_backend().name == "local"

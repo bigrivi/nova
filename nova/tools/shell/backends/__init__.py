@@ -15,10 +15,41 @@ from nova.tools.shell.backends.base import ShellBackend
 
 _BUILTIN_BACKENDS = frozenset({"local", "ssh", "docker"})
 _custom_backends: dict[str, Callable[[], ShellBackend]] = {}
+_pinned_backend: str | None = None
 
 
 def _normalize_backend_name(name: str) -> str:
     return name.strip().lower()
+
+
+def pin_backend(name: str | None) -> None:
+    """Pin the backend every call uses, ignoring explicit/settings/env selection.
+
+    A deployment installs this when commands must always run in its own
+    execution environment (for example an enterprise sandbox), so neither a
+    tool argument nor a config edit can route a command back to the host.
+
+    Args:
+        name: Built-in or registered backend name; ``None`` clears the pin.
+
+    Raises:
+        ValueError: The name is empty or not a known backend.
+    """
+    global _pinned_backend
+    if name is None:
+        _pinned_backend = None
+        return
+    normalized = _normalize_backend_name(name)
+    if not normalized:
+        raise ValueError("Backend name must not be empty")
+    if normalized not in _BUILTIN_BACKENDS and normalized not in _custom_backends:
+        raise ValueError(f"Cannot pin unknown terminal backend: {normalized!r}")
+    _pinned_backend = normalized
+
+
+def get_pinned_backend() -> str | None:
+    """Return the pinned backend name, or ``None`` when no backend is pinned."""
+    return _pinned_backend
 
 
 def register_backend(name: str, factory: Callable[[], ShellBackend]) -> None:
@@ -59,12 +90,17 @@ def registered_backends() -> tuple[str, ...]:
 def get_backend(
     name: str | None = None, settings: object | None = None
 ) -> ShellBackend:
-    """Return the backend selected by *name*, settings, env var, or default (local)."""
-    if not name and settings is not None:
-        terminal = getattr(settings, "terminal", None)
-        if terminal is not None:
-            name = getattr(terminal, "backend", None)
-    resolved = (name or os.getenv("NOVA_TERMINAL_BACKEND") or "local").strip().lower()
+    """Return the backend selected by the pin, name, settings, env, or default."""
+    if _pinned_backend is not None:
+        resolved = _pinned_backend
+    else:
+        if not name and settings is not None:
+            terminal = getattr(settings, "terminal", None)
+            if terminal is not None:
+                name = getattr(terminal, "backend", None)
+        resolved = (
+            (name or os.getenv("NOVA_TERMINAL_BACKEND") or "local").strip().lower()
+        )
     if resolved in _custom_backends:
         return _custom_backends[resolved]()
     if resolved == "local":
@@ -108,6 +144,8 @@ def get_backend(
 __all__ = [
     "ShellBackend",
     "get_backend",
+    "get_pinned_backend",
+    "pin_backend",
     "register_backend",
     "registered_backends",
     "unregister_backend",
