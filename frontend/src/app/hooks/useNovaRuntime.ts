@@ -17,6 +17,9 @@ import {
     selectIsRunning,
     useConversationStore,
 } from "../../stores/conversation-store";
+import { fetchSlashCommands } from "../../lib/nova-api";
+import { DRAFT_THREAD_ID } from "../../lib/nova-constants";
+import { expandSlashPrompt } from "../../lib/slash-command";
 import type { NovaAttachmentData } from "../../types/nova";
 
 /** Stable empty buffer so an empty thread never churns the runtime's input. */
@@ -40,11 +43,17 @@ const attachmentsAdapter = new CompositeAttachmentAdapter([
 const config = AuiConfig({ tools: Tools({ toolkit }) });
 
 export interface NovaRuntimeDeps {
-    setThreadMessages: (threadId: string, messages: ThreadMessageLike[]) => void;
+    setThreadMessages: (
+        threadId: string,
+        messages: ThreadMessageLike[],
+    ) => void;
     submitPrompt: (
         prompt: string,
         attachments?: NovaAttachmentData[],
+        titlePrompt?: string,
     ) => Promise<void>;
+    /** Active workspace for slash-command expansion on submit. */
+    slashWorkspaceDir?: string | null;
     regenerate: () => Promise<void>;
     handleCancel: (threadId?: string) => Promise<void>;
     switchToDraftThread: (projectId?: string | null) => void;
@@ -126,9 +135,26 @@ export function useNovaRuntime(deps: NovaRuntimeDeps) {
     });
 
     async function handleComposerSubmit() {
-        const prompt = useComposerStore.getState().text.trim();
-        if (!prompt || isRunning) {
+        const rawPrompt = useComposerStore.getState().text.trim();
+        if (!rawPrompt || isRunning) {
             return;
+        }
+        let prompt = rawPrompt;
+        let titlePrompt: string | undefined;
+        if (rawPrompt.startsWith("/")) {
+            const state = useConversationStore.getState();
+            const catalog = await fetchSlashCommands({
+                sessionId:
+                    state.currentThreadId === DRAFT_THREAD_ID
+                        ? null
+                        : state.currentThreadId,
+                workspaceDir: deps.slashWorkspaceDir ?? null,
+            });
+            const expanded = expandSlashPrompt(rawPrompt, catalog);
+            if (expanded !== rawPrompt) {
+                prompt = expanded;
+                titlePrompt = rawPrompt;
+            }
         }
         const composerState = runtime.thread.composer.getState();
         const pendingAttachments = composerState.attachments;
@@ -151,7 +177,7 @@ export function useNovaRuntime(deps: NovaRuntimeDeps) {
             runtime.thread.composer.clearAttachments();
         }
 
-        await deps.submitPrompt(prompt, processedAttachments);
+        await deps.submitPrompt(prompt, processedAttachments, titlePrompt);
     }
 
     return { runtime, config, handleComposerSubmit };

@@ -38,6 +38,7 @@ from nova.server.routers import (
     projects,
     schedules,
     sessions,
+    slash_commands,
     speech,
     system,
     tasks,
@@ -242,6 +243,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tts,
         goal,
         loop,
+        slash_commands,
     ):
         app.include_router(module.router)
 

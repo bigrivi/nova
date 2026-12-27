@@ -43,6 +43,7 @@ type ThreadProps = {
     assistantAgentKey: string | null;
     /** Current session's context usage; null hides the composer pill. */
     contextUsage?: ContextUsage | null;
+    workspaceDir?: string | null;
 };
 
 export const Thread: FC<ThreadProps> = ({
@@ -54,6 +55,7 @@ export const Thread: FC<ThreadProps> = ({
     assistantName,
     assistantAgentKey,
     contextUsage = null,
+    workspaceDir = null,
 }) => {
     const zoomTargetRef = useZoom();
     const activeCall = useAskUserStore((s) => s.active);
@@ -73,6 +75,7 @@ export const Thread: FC<ThreadProps> = ({
                 agentSelection={agentSelection}
                 contextBar={contextBar}
                 contextUsage={contextUsage}
+                workspaceDir={workspaceDir}
             />
         ),
         [
@@ -82,6 +85,7 @@ export const Thread: FC<ThreadProps> = ({
             agentSelection,
             contextBar,
             contextUsage,
+            workspaceDir,
         ],
     );
     const composerNodeWithDisclaimer = useMemo(
@@ -94,6 +98,7 @@ export const Thread: FC<ThreadProps> = ({
                 contextBar={contextBar}
                 showDisclaimer
                 contextUsage={contextUsage}
+                workspaceDir={workspaceDir}
             />
         ),
         [
@@ -103,6 +108,7 @@ export const Thread: FC<ThreadProps> = ({
             agentSelection,
             contextBar,
             contextUsage,
+            workspaceDir,
         ],
     );
 

@@ -24,6 +24,7 @@ import type {
     NovaScheduleJob,
     NovaScheduleUpdateRequest,
     NovaSessionSummary,
+    NovaSlashCommands,
     NovaStreamEvent,
 } from "../types/nova";
 import { getAuthHeader, notifyUnauthorized } from "./auth";
@@ -423,10 +424,12 @@ export async function listMcpServers(): Promise<NovaMcpServerRecord[]> {
 export async function addMcpServer(
     payload: NovaMcpServerInput,
 ): Promise<NovaMcpServerRecord[]> {
-    return (await postJson<JsonResponse<NovaMcpServerRecord>>(
-        "/api/config/mcp/add",
-        payload,
-    )).items;
+    return (
+        await postJson<JsonResponse<NovaMcpServerRecord>>(
+            "/api/config/mcp/add",
+            payload,
+        )
+    ).items;
 }
 
 /**
@@ -440,20 +443,24 @@ export async function updateMcpServer(
     originalName: string,
     payload: NovaMcpServerInput,
 ): Promise<NovaMcpServerRecord[]> {
-    return (await postJson<JsonResponse<NovaMcpServerRecord>>(
-        "/api/config/mcp/update",
-        { original_name: originalName, ...payload },
-    )).items;
+    return (
+        await postJson<JsonResponse<NovaMcpServerRecord>>(
+            "/api/config/mcp/update",
+            { original_name: originalName, ...payload },
+        )
+    ).items;
 }
 
 export async function deleteMcpServer(
     name: string,
     scope: NovaMcpServerInput["scope"] = "user",
 ): Promise<NovaMcpServerRecord[]> {
-    return (await postJson<JsonResponse<NovaMcpServerRecord>>(
-        "/api/config/mcp/delete",
-        { name, scope },
-    )).items;
+    return (
+        await postJson<JsonResponse<NovaMcpServerRecord>>(
+            "/api/config/mcp/delete",
+            { name, scope },
+        )
+    ).items;
 }
 
 /** Whether this repository's project MCP servers may load. */
@@ -484,18 +491,18 @@ export async function setMcpTrustProject(trusted: boolean): Promise<boolean> {
 export async function getMcpAuthStatus(): Promise<
     Record<string, NovaMcpAuthStatus>
 > {
-    const payload = await parseJson<{ servers: Record<string, NovaMcpAuthStatus> }>(
-        await apiFetch("/api/config/mcp/auth/status"),
-    );
+    const payload = await parseJson<{
+        servers: Record<string, NovaMcpAuthStatus>;
+    }>(await apiFetch("/api/config/mcp/auth/status"));
     return payload.servers;
 }
 
 /** Begin OAuth for one server; the caller opens the returned URL itself. */
 export async function startMcpAuth(name: string): Promise<string> {
-    const payload = await postJson<{ authorization_url: string; expires_in: number }>(
-        "/api/config/mcp/auth/start",
-        { name },
-    );
+    const payload = await postJson<{
+        authorization_url: string;
+        expires_in: number;
+    }>("/api/config/mcp/auth/start", { name });
     return payload.authorization_url;
 }
 
@@ -585,9 +592,6 @@ export async function getSpeechStatus(): Promise<SpeechStatus> {
     }
 }
 
-
-
-
 /** Upload a client-recorded audio blob and return the transcript. */
 export async function transcribeAudioBlob(blob: Blob): Promise<string> {
     const suffix =
@@ -602,7 +606,9 @@ export async function transcribeAudioBlob(blob: Blob): Promise<string> {
         `/api/speech/transcribe?suffix=${encodeURIComponent(suffix)}`,
         {
             method: "POST",
-            headers: { "Content-Type": blob.type || "application/octet-stream" },
+            headers: {
+                "Content-Type": blob.type || "application/octet-stream",
+            },
             body: blob,
         },
     );
@@ -695,7 +701,9 @@ function agentQuery(options: AgentQueryOptions = {}): string {
         params.push(`scope=${encodeURIComponent(options.scope)}`);
     }
     if (options.workspaceDir) {
-        params.push(`workspace_dir=${encodeURIComponent(options.workspaceDir)}`);
+        params.push(
+            `workspace_dir=${encodeURIComponent(options.workspaceDir)}`,
+        );
     }
     return params.length > 0 ? `?${params.join("&")}` : "";
 }
@@ -757,14 +765,17 @@ export async function importAgent(
     content: string,
     options?: AgentQueryOptions & { key?: string },
 ): Promise<{ agent: NovaAgent; warnings: string[] }> {
-    const response = await apiFetch(`/api/agents/import${agentQuery(options)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            content,
-            key: options?.key,
-        }),
-    });
+    const response = await apiFetch(
+        `/api/agents/import${agentQuery(options)}`,
+        {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                content,
+                key: options?.key,
+            }),
+        },
+    );
     if (!response.ok) {
         throw new Error(await parseErrorMessage(response));
     }
@@ -803,6 +814,51 @@ export async function getAgent(
     );
     if (!response.ok) return null;
     return response.json();
+}
+
+const EMPTY_SLASH_COMMANDS: NovaSlashCommands = { commands: [], skills: [] };
+
+const slashCommandsCache = new Map<string, Promise<NovaSlashCommands>>();
+
+/**
+ * The slash-menu catalog for a session/workspace, cached per key. Never
+ * throws: a failed fetch degrades to an empty catalog so the composer keeps
+ * working as plain text.
+ */
+export function fetchSlashCommands(options: {
+    sessionId?: string | null;
+    workspaceDir?: string | null;
+}): Promise<NovaSlashCommands> {
+    const params: string[] = [];
+    if (options.sessionId) {
+        params.push(`session_id=${encodeURIComponent(options.sessionId)}`);
+    }
+    if (options.workspaceDir) {
+        params.push(
+            `workspace_dir=${encodeURIComponent(options.workspaceDir)}`,
+        );
+    }
+    const key = params.join("&");
+    let cached = slashCommandsCache.get(key);
+    if (!cached) {
+        cached = (async (): Promise<NovaSlashCommands> => {
+            try {
+                const payload = await parseJson<NovaSlashCommands>(
+                    await apiFetch(`/api/slash-commands?${key}`),
+                );
+                return {
+                    commands: Array.isArray(payload.commands)
+                        ? payload.commands
+                        : [],
+                    skills: Array.isArray(payload.skills) ? payload.skills : [],
+                };
+            } catch {
+                return EMPTY_SLASH_COMMANDS;
+            }
+        })();
+        slashCommandsCache.set(key, cached);
+    }
+    return cached;
 }
 
 export async function listSessions(): Promise<NovaSessionSummary[]> {
@@ -1047,7 +1103,8 @@ async function runStreamOnce(
     // The first regenerate attempt targets the session route; a retry goes
     // through the normal chat endpoint with the saved cursor, because the
     // server keys the buffered frames by session either way.
-    const regenerate = options.regenerate === true && resumeFromSequence == null;
+    const regenerate =
+        options.regenerate === true && resumeFromSequence == null;
     const path = regenerate
         ? `/api/sessions/${encodeURIComponent(sessionId ?? "")}/regenerate`
         : "/api/chat/stream";
@@ -1081,8 +1138,7 @@ async function runStreamOnce(
     });
 
     if (!response.ok) {
-        const retryable =
-            response.status >= 500 || response.status === 429;
+        const retryable = response.status >= 500 || response.status === 429;
         const error = new Error(await parseErrorMessage(response));
         if (!retryable) {
             (error as Error & { retryable?: boolean }).retryable = false;
@@ -1151,7 +1207,13 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
     let attempt = 0;
     for (;;) {
         try {
-            await runStreamOnce(options, cursor, trackSequence, onStreamEvent, liveSessionId);
+            await runStreamOnce(
+                options,
+                cursor,
+                trackSequence,
+                onStreamEvent,
+                liveSessionId,
+            );
             return;
         } catch (error) {
             if (isAbortError(error) || options.signal?.aborted) {

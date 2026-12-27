@@ -38,6 +38,7 @@ export interface NovaMainPanelProps {
     assistantName: string;
     assistantAgentKey: string | null;
     threadTitle: string | null;
+    workspaceDir?: string | null;
 }
 
 /**
@@ -67,6 +68,7 @@ export function NovaMainPanel({
     assistantName,
     assistantAgentKey,
     threadTitle,
+    workspaceDir = null,
 }: NovaMainPanelProps) {
     const { t } = useTranslation();
     // Conversation run-state and selection come straight from the store, so the
@@ -188,6 +190,7 @@ export function NovaMainPanel({
                     assistantName={assistantName}
                     assistantAgentKey={assistantAgentKey}
                     contextUsage={contextUsage ?? null}
+                    workspaceDir={workspaceDir}
                 />
             </div>
         </main>

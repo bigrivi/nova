@@ -398,6 +398,29 @@ export type NovaAttachmentData = {
     content: NovaAttachmentContent[];
 };
 
+/** A custom slash command discovered from `.nova/commands/`. */
+export type NovaSlashCommand = {
+    name: string;
+    description: string;
+    body: string;
+    scope: string;
+};
+
+/** A skill exposed as a slash command. */
+export type NovaSlashSkill = {
+    id: string;
+    name: string;
+    description: string;
+    body: string;
+    scope: string;
+};
+
+/** The slash-menu catalog for one workspace/session. */
+export type NovaSlashCommands = {
+    commands: NovaSlashCommand[];
+    skills: NovaSlashSkill[];
+};
+
 export type NovaStreamEvent = {
     type: string;
     /** SSE `id:` sequence assigned by the backend stream buffer. Absent when

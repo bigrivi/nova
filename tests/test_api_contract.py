@@ -134,6 +134,7 @@ ROUTES = {
     "GET /api/tts/voices",
     "POST /api/tts/synthesize",
     "GET /api/mcp-servers",
+    "GET /api/slash-commands",
 }
 
 

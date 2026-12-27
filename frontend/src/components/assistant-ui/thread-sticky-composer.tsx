@@ -3,6 +3,7 @@ import {
     type ChangeEvent,
     type ClipboardEvent,
     type KeyboardEvent,
+    useEffect,
     useLayoutEffect,
     useMemo,
     type RefObject,
@@ -22,6 +23,17 @@ import {
     type Mention,
     selectableSubagents,
 } from "../../lib/subagent-mention";
+import {
+    applySlashCommand,
+    detectSlash,
+    filterSlashCommands,
+    type SlashEntry,
+    type SlashMention,
+} from "../../lib/slash-command";
+import { fetchSlashCommands } from "../../lib/nova-api";
+import { DRAFT_THREAD_ID } from "../../lib/nova-constants";
+import { useConversationStore } from "../../stores/conversation-store";
+import type { NovaSlashCommands } from "../../types/nova";
 import { ContextRing } from "./context-ring";
 import type { NovaAgent, NovaModelRecord } from "../../types/nova";
 import type { ModelOption } from "./elements/model-selector";
@@ -32,6 +44,7 @@ import {
     type ComposerContextBarProps,
 } from "./composer-context-bar";
 import { ModelSelector } from "./model-selector";
+import { SlashCommandPicker } from "./slash-command-picker";
 import { SubagentMentionPicker } from "./subagent-mention-picker";
 import { TodoProgressPanel } from "./todo-progress-panel";
 import { VoiceErrorHint, VoiceInputButton } from "./voice-input-button";
@@ -66,6 +79,9 @@ type ThreadStickyComposerProps = {
     showDisclaimer?: boolean;
     /** Current session's context usage; null hides the ring (e.g. drafts). */
     contextUsage?: ContextUsage | null;
+    /** Active workspace for slash-command discovery; the session id is read
+     *  from the conversation store. */
+    workspaceDir?: string | null;
 };
 
 export function ThreadStickyComposer({
@@ -76,6 +92,7 @@ export function ThreadStickyComposer({
     contextBar,
     showDisclaimer = false,
     contextUsage = null,
+    workspaceDir = null,
 }: ThreadStickyComposerProps) {
     const { t } = useTranslation();
     const aui = useAui();
@@ -96,6 +113,33 @@ export function ThreadStickyComposer({
     // changes, or the next keystroke would reopen it.
     const [mentionDismissed, setMentionDismissed] = useState(false);
 
+    const currentThreadId = useConversationStore(
+        (state) => state.currentThreadId,
+    );
+    const slashSessionId =
+        currentThreadId === DRAFT_THREAD_ID ? null : currentThreadId;
+    const [slashCatalog, setSlashCatalog] = useState<NovaSlashCommands | null>(
+        null,
+    );
+    const [slash, setSlash] = useState<SlashMention | null>(null);
+    const [slashHighlight, setSlashHighlight] = useState(0);
+    const [slashDismissed, setSlashDismissed] = useState(false);
+
+    useEffect(() => {
+        let cancelled = false;
+        void fetchSlashCommands({
+            sessionId: slashSessionId,
+            workspaceDir,
+        }).then((catalog) => {
+            if (!cancelled) {
+                setSlashCatalog(catalog);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [slashSessionId, workspaceDir]);
+
     const matches = useMemo(
         () => (mention ? filterSubagentsByQuery(subagents, mention.query) : []),
         [subagents, mention],
@@ -106,6 +150,37 @@ export function ThreadStickyComposer({
         subagents.length > 0 &&
         !mentionDismissed &&
         !composer.isRunning;
+
+    const slashMatches = useMemo(
+        () =>
+            slash && slashCatalog
+                ? filterSlashCommands(slashCatalog, slash.query)
+                : [],
+        [slash, slashCatalog],
+    );
+    const slashActiveIndex = Math.min(
+        slashHighlight,
+        Math.max(slashMatches.length - 1, 0),
+    );
+    const slashPickerOpen =
+        slash !== null &&
+        slashCatalog !== null &&
+        !slashDismissed &&
+        !composer.isRunning;
+
+    const insertSlash = (entry: SlashEntry) => {
+        if (!slash) {
+            return;
+        }
+        const next = applySlashCommand(text, slash, entry);
+        setText(next.text);
+        setSlash(null);
+        setSlashDismissed(false);
+        requestAnimationFrame(() => {
+            composerRef.current?.focus();
+            composerRef.current?.setSelectionRange(next.caret, next.caret);
+        });
+    };
 
     const insertMention = (agent: NovaAgent) => {
         if (!mention) {
@@ -124,9 +199,17 @@ export function ThreadStickyComposer({
     const handleChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
         const value = event.target.value;
         setText(value);
-        setMention(detectMention(value, event.target.selectionStart));
+        const detectedSlash = detectSlash(value, event.target.selectionStart);
+        setSlash(detectedSlash);
+        setMention(
+            detectedSlash
+                ? null
+                : detectMention(value, event.target.selectionStart),
+        );
         setHighlight(0);
+        setSlashHighlight(0);
         setMentionDismissed(false);
+        setSlashDismissed(false);
     };
 
     const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -152,6 +235,31 @@ export function ThreadStickyComposer({
         if (pickerOpen && event.key === "Escape") {
             event.preventDefault();
             setMentionDismissed(true);
+            return;
+        }
+        if (slashPickerOpen && slashMatches.length > 0) {
+            if (event.key === "ArrowDown") {
+                event.preventDefault();
+                setSlashHighlight((index) => (index + 1) % slashMatches.length);
+                return;
+            }
+            if (event.key === "ArrowUp") {
+                event.preventDefault();
+                setSlashHighlight(
+                    (index) =>
+                        (index - 1 + slashMatches.length) % slashMatches.length,
+                );
+                return;
+            }
+            if (event.key === "Enter" || event.key === "Tab") {
+                event.preventDefault();
+                insertSlash(slashMatches[slashActiveIndex]);
+                return;
+            }
+        }
+        if (slashPickerOpen && event.key === "Escape") {
+            event.preventDefault();
+            setSlashDismissed(true);
             return;
         }
         composer.onKeyDown(event);
@@ -202,7 +310,14 @@ export function ThreadStickyComposer({
                         sessionProjectName={contextBar.sessionProjectName}
                         onRemoveProject={contextBar.onRemoveProject}
                     />
-                    {pickerOpen ? (
+                    {slashPickerOpen ? (
+                        <SlashCommandPicker
+                            entries={slashMatches}
+                            activeIndex={slashActiveIndex}
+                            onActiveIndexChange={setSlashHighlight}
+                            onSelect={insertSlash}
+                        />
+                    ) : pickerOpen ? (
                         <SubagentMentionPicker
                             agents={matches}
                             activeIndex={activeIndex}
@@ -220,7 +335,10 @@ export function ThreadStickyComposer({
                         className="max-h-40 min-h-10 w-full resize-none bg-transparent px-1 py-1 text-sm outline-none readOnly:cursor-default readOnly:opacity-60"
                         onChange={handleChange}
                         onKeyDown={handleKeyDown}
-                        onBlur={() => setMention(null)}
+                        onBlur={() => {
+                            setMention(null);
+                            setSlash(null);
+                        }}
                         onPaste={handlePaste}
                     />
 

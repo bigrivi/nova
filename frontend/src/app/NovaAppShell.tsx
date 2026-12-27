@@ -82,19 +82,7 @@ export function NovaAppShell() {
         setReasoningEffort,
     });
 
-    const { runtime, config, handleComposerSubmit } = useNovaRuntime({
-        setThreadMessages: conversations.setThreadMessages,
-        submitPrompt: conversations.submitPrompt,
-        regenerate: conversations.regenerate,
-        handleCancel: conversations.handleCancel,
-        switchToDraftThread: conversations.switchToDraftThread,
-        selectThread: conversations.selectThread,
-        handleRenameThread: conversations.handleRenameThread,
-        handleDeleteThread: conversations.handleDeleteThread,
-    });
-
     const isNewChat = conversations.isDraftThread;
-
     const activeThread = conversations.threads.find(
         (thread) => thread.id === conversations.currentThreadId,
     );
@@ -107,6 +95,19 @@ export function NovaAppShell() {
               (project) => project.id === activeThread?.project_id,
           )?.path ??
           null);
+
+    const { runtime, config, handleComposerSubmit } = useNovaRuntime({
+        setThreadMessages: conversations.setThreadMessages,
+        submitPrompt: conversations.submitPrompt,
+        slashWorkspaceDir: activeWorkspace,
+        regenerate: conversations.regenerate,
+        handleCancel: conversations.handleCancel,
+        switchToDraftThread: conversations.switchToDraftThread,
+        selectThread: conversations.selectThread,
+        handleRenameThread: conversations.handleRenameThread,
+        handleDeleteThread: conversations.handleDeleteThread,
+    });
+
     useEffect(() => {
         agentSelection.reloadAgents(activeWorkspace);
         // reloadAgents is a fresh closure each render; the workspace drives it.
@@ -204,6 +205,7 @@ export function NovaAppShell() {
                         assistantName={assistantName}
                         assistantAgentKey={assistantAgentKey}
                         threadTitle={activeThread?.title ?? null}
+                        workspaceDir={activeWorkspace}
                     />
                 </div>
 

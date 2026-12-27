@@ -50,6 +50,7 @@ export interface Conversations {
     submitPrompt: (
         prompt: string,
         attachments?: NovaAttachmentData[],
+        titlePrompt?: string,
     ) => Promise<void>;
     regenerate: () => Promise<void>;
     handleCancel: (threadId?: string) => Promise<void>;

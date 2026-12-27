@@ -121,7 +121,11 @@ export interface StreamControllerDeps {
  * `stream-engine`.
  */
 export interface StreamController {
-    submit: (prompt: string, attachments?: NovaAttachmentData[]) => Promise<void>;
+    submit: (
+        prompt: string,
+        attachments?: NovaAttachmentData[],
+        titlePrompt?: string,
+    ) => Promise<void>;
     /** Re-run the last answer without appending a user turn. */
     regenerate: () => Promise<void>;
     resume: (threadId: string, fromSequence: number | null) => Promise<void>;
@@ -172,6 +176,7 @@ export function createStreamController(
         originThreadId: string;
         assistantMessageId: string;
         prompt: string;
+        titlePrompt?: string;
         message: string;
         sessionId: string | null;
         projectId: string | null;
@@ -185,7 +190,7 @@ export function createStreamController(
     }) {
         const env: StreamHandlerEnv = {
             originThreadId: args.originThreadId,
-            prompt: args.prompt,
+            prompt: args.titlePrompt ?? args.prompt,
             draftProjectId: args.projectId,
             agentKey: args.agentKey,
             assistantMessageId: args.assistantMessageId,
@@ -214,7 +219,10 @@ export function createStreamController(
                 signal: controller.signal,
                 resumeFromSequence: args.resumeFromSequence,
                 onSequence: (sequence) =>
-                    deps.api.setLastSequence(env.state.activeThreadId, sequence),
+                    deps.api.setLastSequence(
+                        env.state.activeThreadId,
+                        sequence,
+                    ),
                 onEvent: (event) => handleStreamEvent(event, env, engineDeps),
             });
             if (!env.flags.requiresInput) {
@@ -267,7 +275,9 @@ export function createStreamController(
                     resume: (text: unknown) => {
                         void submit(String(text));
                         deps.askUser.clearActiveForSession(resumedThreadId);
-                        if (resumedThreadId === deps.currentThreadIdRef.current) {
+                        if (
+                            resumedThreadId === deps.currentThreadIdRef.current
+                        ) {
                             deps.askUser.setActive(null);
                         }
                     },
@@ -358,7 +368,11 @@ export function createStreamController(
         });
     }
 
-    async function submit(prompt: string, attachments?: NovaAttachmentData[]) {
+    async function submit(
+        prompt: string,
+        attachments?: NovaAttachmentData[],
+        titlePrompt?: string,
+    ) {
         if (!prompt) {
             return;
         }
@@ -401,7 +415,9 @@ export function createStreamController(
             // Optimistic placeholder: the real session id only arrives with
             // the first SSE frame, so list the draft immediately to avoid the
             // sidebar lagging one round-trip behind the composer.
-            const optimisticTitle = createOptimisticSessionTitle(prompt);
+            const optimisticTitle = createOptimisticSessionTitle(
+                titlePrompt ?? prompt,
+            );
             deps.conversation.setThreads((previous) =>
                 upsertThread(
                     previous.filter((thread) => thread.id !== DRAFT_THREAD_ID),
@@ -423,6 +439,7 @@ export function createStreamController(
             originThreadId,
             assistantMessageId,
             prompt,
+            titlePrompt,
             message: prompt,
             sessionId: submitSessionId,
             projectId: submitProjectId,

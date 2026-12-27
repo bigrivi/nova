@@ -852,6 +852,35 @@
       ]
     }
   },
+  "GET /api/slash-commands": {
+    "parameters": [
+      [
+        "session_id",
+        "query",
+        false
+      ],
+      [
+        "workspace_dir",
+        "query",
+        false
+      ]
+    ],
+    "request": [],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "object"
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
+        ]
+      ]
+    }
+  },
   "GET /api/speech/status": {
     "parameters": [],
     "request": [],
