@@ -133,6 +133,27 @@ export type NovaReviewResult = {
     truncated: boolean;
 };
 
+export type NovaPrComment = {
+    author: string;
+    kind: "comment" | "review" | string;
+    state?: string | null;
+    body: string;
+    path?: string | null;
+    line?: number | null;
+    url: string;
+    created_at: string;
+};
+
+export type NovaPrCommentsResult = {
+    number: number | null;
+    title: string;
+    url: string;
+    state: string;
+    comments: NovaPrComment[];
+    truncated: boolean;
+    review_comments_error: string;
+};
+
 /** One configured MCP server. Credential values are never sent, only their keys. */
 export type NovaMcpServer = {
     name: string;

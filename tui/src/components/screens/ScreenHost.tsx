@@ -17,6 +17,7 @@ import { McpScreen } from "./McpScreen.tsx";
 import { MemoryScreen } from "./MemoryScreen.tsx";
 import { ModelsScreen } from "./ModelsScreen.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
+import { PrCommentsScreen } from "./PrCommentsScreen.tsx";
 import { ReviewScreen } from "./ReviewScreen.tsx";
 import { RewindScreen } from "./RewindScreen.tsx";
 import { SessionsScreen } from "./SessionsScreen.tsx";
@@ -69,6 +70,7 @@ const SCREENS: Record<
     memory: () => <MemoryScreen />,
     diff: () => <DiffScreen />,
     review: () => <ReviewScreen />,
+    "pr-comments": () => <PrCommentsScreen />,
     commit: () => <CommitScreen />,
     btw: (screen) => {
         if (screen.kind !== "btw") return null;

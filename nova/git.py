@@ -8,7 +8,9 @@ agent and its tools, where the command is visible in the transcript.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +22,9 @@ MAX_DIFF_BYTES = 200 * 1024
 MAX_DIFF_LINES = 5000
 
 GIT_TIMEOUT_SECONDS = 15
+GH_TIMEOUT_SECONDS = 30
+MAX_PR_COMMENTS = 200
+MAX_PR_COMMENT_BODY_CHARS = 8000
 
 
 class NotARepository(RuntimeError):
@@ -34,6 +39,17 @@ class GitUnavailable(RuntimeError):
 
     def __init__(self, detail: str) -> None:
         super().__init__(f"git is not available: {detail}")
+
+
+class GhUnavailable(RuntimeError):
+    """Raised when the gh binary cannot be run at all."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(f"gh is not available: {detail}")
+
+
+class PrCommentsUnavailable(RuntimeError):
+    """Raised when gh cannot answer for the current branch's pull request."""
 
 
 async def _run(workspace: str, *args: str) -> tuple[int, str, str]:
@@ -249,3 +265,244 @@ async def commit(workspace: str, paths: list[str], message: str) -> dict[str, An
 
     _code, head, _err = await _run(resolved, "rev-parse", "--short", "HEAD")
     return {"commit": head.strip(), "message": message, "files": len(paths)}
+
+
+async def _run_gh(workspace: str, *args: str) -> tuple[int, str, str]:
+    """Run gh read-only in *workspace* with no prompt able to block the pipe."""
+    environment = _environment()
+    environment["GH_PROMPT_DISABLED"] = "1"
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "gh",
+            *args,
+            cwd=workspace,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=environment,
+        )
+    except FileNotFoundError as error:
+        raise GhUnavailable(str(error)) from error
+    try:
+        stdout, stderr = await asyncio.wait_for(
+            process.communicate(), timeout=GH_TIMEOUT_SECONDS
+        )
+    except TimeoutError as error:
+        process.kill()
+        await process.wait()
+        raise PrCommentsUnavailable(f"gh {args[0]} timed out") from error
+    return (
+        process.returncode or 0,
+        stdout.decode("utf-8", errors="replace"),
+        stderr.decode("utf-8", errors="replace"),
+    )
+
+
+def _first_line(text: str) -> str:
+    """First non-empty line of gh stderr; it must never echo environment data."""
+    for line in text.splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def _truncate_body(body: str) -> tuple[str, bool]:
+    if len(body) <= MAX_PR_COMMENT_BODY_CHARS:
+        return body, False
+    return body[:MAX_PR_COMMENT_BODY_CHARS] + "\n[truncated]", True
+
+
+def _login_of(value: Any) -> str:
+    if isinstance(value, dict):
+        login = value.get("login") or value.get("name")
+        if login:
+            return str(login)
+    return "unknown"
+
+
+def _pr_comment(
+    *,
+    author: str,
+    kind: str,
+    body: Any,
+    url: Any,
+    created_at: Any,
+    state: Any = None,
+    path: Any = None,
+    line: Any = None,
+) -> tuple[dict[str, Any], bool]:
+    text, truncated = _truncate_body(body if isinstance(body, str) else "")
+    comment: dict[str, Any] = {
+        "author": author,
+        "kind": kind,
+        "body": text,
+        "url": url if isinstance(url, str) else "",
+        "created_at": created_at if isinstance(created_at, str) else "",
+    }
+    if state:
+        comment["state"] = str(state)
+    if path:
+        comment["path"] = str(path)
+    if line is not None:
+        comment["line"] = line
+    return comment, truncated
+
+
+def _parse_json_pages(text: str) -> list[Any]:
+    """Parse one JSON value, or the concatenated pages `--paginate` emits."""
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        items: list[Any] = []
+        decoder = json.JSONDecoder()
+        index = 0
+        while index < len(text):
+            while index < len(text) and text[index].isspace():
+                index += 1
+            if index >= len(text):
+                break
+            page, index = decoder.raw_decode(text, index)
+            if isinstance(page, list):
+                items.extend(page)
+            else:
+                items.append(page)
+        return items
+    return parsed if isinstance(parsed, list) else [parsed]
+
+
+async def _review_comments(
+    workspace: str, number: Any
+) -> tuple[list[dict[str, Any]], str, bool]:
+    """Line comments via the REST API; a failure degrades instead of failing."""
+    try:
+        code, out, err = await _run_gh(
+            workspace, "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"
+        )
+        if code != 0:
+            raise PrCommentsUnavailable(_first_line(err) or "gh repo view failed")
+        repo = out.strip()
+        if "/" not in repo:
+            raise PrCommentsUnavailable("gh repo view returned no repository")
+        code, out, err = await _run_gh(
+            workspace,
+            "api",
+            f"repos/{repo}/pulls/{number}/comments",
+            "--paginate",
+        )
+        if code != 0:
+            raise PrCommentsUnavailable(_first_line(err) or "gh api failed")
+        items = _parse_json_pages(out)
+    except (GhUnavailable, PrCommentsUnavailable, json.JSONDecodeError) as error:
+        return [], _first_line(str(error)) or "could not load review comments", False
+
+    comments: list[dict[str, Any]] = []
+    truncated = False
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        line = item.get("line")
+        if line is None:
+            line = item.get("original_line")
+        comment, was_truncated = _pr_comment(
+            author=_login_of(item.get("user")),
+            kind="comment",
+            body=item.get("body"),
+            url=item.get("html_url") or item.get("url"),
+            created_at=item.get("created_at"),
+            path=item.get("path"),
+            line=line,
+        )
+        truncated = truncated or was_truncated
+        comments.append(comment)
+    return comments, "", truncated
+
+
+async def pr_comments(workspace: str) -> dict[str, Any]:
+    """Review and discussion comments of the current branch's pull request.
+
+    Args:
+        workspace: Directory to inspect; gh resolves the branch from here.
+
+    Returns:
+        ``{"number", "title", "url", "state", "comments", "truncated",
+        "review_comments_error"}`` with comments in ``created_at`` order
+        (missing timestamps last, insertion order kept).
+
+    Raises:
+        NotARepository: when the directory is not in a git work tree.
+        GhUnavailable: when gh cannot be executed.
+        GitUnavailable: when git cannot be executed.
+        PrCommentsUnavailable: when gh finds no PR for the branch or its
+            output cannot be read.
+    """
+    resolved = str(Path(workspace).expanduser())
+    if shutil.which("gh") is None:
+        raise GhUnavailable("gh was not found in PATH")
+    await _ensure_repository(resolved)
+
+    code, out, err = await _run_gh(
+        resolved,
+        "pr",
+        "view",
+        "--json",
+        "number,title,url,state,reviews,comments",
+    )
+    if code != 0:
+        raise PrCommentsUnavailable(
+            _first_line(err) or "no pull request found for current branch"
+        )
+    try:
+        pr = json.loads(out)
+    except json.JSONDecodeError as error:
+        raise PrCommentsUnavailable("could not parse gh pr view output") from error
+    if not isinstance(pr, dict):
+        raise PrCommentsUnavailable("could not parse gh pr view output")
+
+    comments: list[dict[str, Any]] = []
+    truncated = False
+    for review in pr.get("reviews") or []:
+        if not isinstance(review, dict):
+            continue
+        comment, was_truncated = _pr_comment(
+            author=_login_of(review.get("author")),
+            kind="review",
+            body=review.get("body"),
+            url=review.get("url"),
+            created_at=review.get("submittedAt") or review.get("createdAt"),
+            state=review.get("state"),
+        )
+        truncated = truncated or was_truncated
+        comments.append(comment)
+    for item in pr.get("comments") or []:
+        if not isinstance(item, dict):
+            continue
+        comment, was_truncated = _pr_comment(
+            author=_login_of(item.get("author")),
+            kind="comment",
+            body=item.get("body"),
+            url=item.get("url"),
+            created_at=item.get("createdAt") or item.get("created_at"),
+        )
+        truncated = truncated or was_truncated
+        comments.append(comment)
+
+    line_comments, review_error, comments_truncated = await _review_comments(
+        resolved, pr.get("number")
+    )
+    comments.extend(line_comments)
+    truncated = truncated or comments_truncated
+
+    # Stable sort: undated entries share one key and keep their merge order.
+    comments.sort(key=lambda c: (not c["created_at"], c["created_at"]))
+    if len(comments) > MAX_PR_COMMENTS:
+        comments = comments[:MAX_PR_COMMENTS]
+        truncated = True
+
+    return {
+        "number": pr.get("number"),
+        "title": pr.get("title") if isinstance(pr.get("title"), str) else "",
+        "url": pr.get("url") if isinstance(pr.get("url"), str) else "",
+        "state": pr.get("state") if isinstance(pr.get("state"), str) else "",
+        "comments": comments,
+        "truncated": truncated,
+        "review_comments_error": review_error,
+    }

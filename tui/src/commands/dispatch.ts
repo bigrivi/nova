@@ -18,6 +18,7 @@ import {
     findCustomCommand,
 } from "../lib/custom-commands.ts";
 import { findMenuSkill } from "../lib/skill-commands.ts";
+import { prCommentsOpenSession } from "../lib/pr-comments.ts";
 import { renameOpenSession } from "../lib/rename-session.ts";
 import { closeTab, openDraftTab, reopenLastClosed } from "../lib/tab-actions.ts";
 import { useChatStore } from "../stores/chat-store.ts";
@@ -166,6 +167,13 @@ const COMMAND_TABLE = new Map<string, CommandHandler>([
     ["tasks", openScreen({ kind: "tasks" })],
     ["diff", openScreen({ kind: "diff" })],
     ["review", openScreen({ kind: "review" })],
+    [
+        "pr-comments",
+        () => {
+            const notice = prCommentsOpenSession();
+            if (notice) useToastStore.getState().show(notice, 3000);
+        },
+    ],
     ["commit", openScreen({ kind: "commit" })],
     ["mcp", openScreen({ kind: "mcp" })],
     ["memory", openScreen({ kind: "memory" })],

@@ -116,6 +116,7 @@ ROUTES = {
     "GET /api/git/commit-plan",
     "POST /api/git/commit",
     "POST /api/git/review",
+    "POST /api/git/pr-comments",
     "GET /api/fs/list",
     # tasks, schedules, events, speech, mcp
     "GET /api/tasks",

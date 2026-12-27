@@ -23,6 +23,7 @@ from nova.tools.plan import plan_read, plan_update, plan_write
 from nova.tools.read import TOOL as read
 from nova.tools.report_to_parent import TOOL as report_to_parent
 from nova.tools.schedule_tools import cron_create, cron_delete, cron_list
+from nova.tools.session_message import list_sessions, send_message
 from nova.tools.shell import TOOL as shell
 from nova.tools.sleep_tool import sleep
 from nova.tools.subagent_status import TOOL as subagent_status
@@ -60,6 +61,7 @@ __all__ = [
     "glob",
     "grep",
     "kill_process",
+    "list_sessions",
     "message_subagent",
     "monitor_command",
     "monitor_events",
@@ -69,6 +71,7 @@ __all__ = [
     "read",
     "read_image",
     "report_to_parent",
+    "send_message",
     "shell",
     "sleep",
     "subagent_status",

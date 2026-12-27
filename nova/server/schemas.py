@@ -143,6 +143,31 @@ class GitReviewRequest(BaseModel):
     session_id: str
 
 
+class GitPrCommentsRequest(BaseModel):
+    session_id: str
+
+
+class GitPrComment(BaseModel):
+    author: str
+    kind: str
+    state: str | None = None
+    body: str
+    path: str | None = None
+    line: int | None = None
+    url: str
+    created_at: str
+
+
+class GitPrCommentsResponse(BaseModel):
+    number: int | None = None
+    title: str
+    url: str
+    state: str
+    comments: list[GitPrComment]
+    truncated: bool
+    review_comments_error: str
+
+
 class ForkSessionRequest(BaseModel):
     """Where to cut the copy; both optional, both default to "all of it"."""
 

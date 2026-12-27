@@ -31,6 +31,19 @@ describe("rename command", () => {
     });
 });
 
+describe("pr-comments command", () => {
+    test("is listed with its usage", () => {
+        expect(COMMANDS.find((cmd) => cmd.id === "pr-comments")).toEqual({
+            id: "pr-comments",
+            label: "PR comments",
+            description:
+                "Show review and discussion comments on this branch's pull request",
+            usage: "/pr-comments",
+            aliases: [],
+        });
+    });
+});
+
 describe("command resolution and unknown slash input", () => {
     test("resolves ids and aliases, rejects unknown ids", () => {
         expect(resolveCommandId("quit")).toBe("quit");

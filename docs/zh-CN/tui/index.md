@@ -71,6 +71,7 @@ cd tui && bun install && bun run build
 | `/fork` | 把当前对话复制成新会话并切过去 |
 | `/diff` | 显示本次会话在 git 里的改动 |
 | `/review` | 让模型评审未提交的 diff |
+| `/pr-comments` | 显示当前分支 PR 的评审与讨论评论 |
 | `/btw <question>` | 就当前对话问一个侧问题；答案只显示在面板里，不写入会话记录 |
 | `/commit` | 展示提交信息后提交本次会话的改动 |
 | `/mcp` | 显示 MCP 服务及其加载到的工具 |

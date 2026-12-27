@@ -5,6 +5,7 @@ import type {
     NovaCommitResult,
     NovaGitDiff,
     NovaGitStatus,
+    NovaPrCommentsResult,
     NovaReviewResult,
 } from "./types.ts";
 
@@ -41,6 +42,16 @@ export async function commitChanges(
     return request<NovaCommitResult>(
         "/api/git/commit",
         jsonInit("POST", { session_id: sessionId, message, paths }),
+    );
+}
+
+/** Review and discussion comments on the current branch's pull request. */
+export async function fetchPrComments(
+    sessionId: string,
+): Promise<NovaPrCommentsResult> {
+    return request<NovaPrCommentsResult>(
+        "/api/git/pr-comments",
+        jsonInit("POST", { session_id: sessionId }),
     );
 }
 

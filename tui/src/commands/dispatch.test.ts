@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { dispatchCommand } from "./dispatch.ts";
+import { useChatStore } from "../stores/chat-store.ts";
 import { useScreenStore, type Screen } from "../stores/screen-store.ts";
 import { useTabStore } from "../stores/tab-store.ts";
 import { useToastStore } from "../stores/toast-store.ts";
@@ -24,6 +25,7 @@ const SCREEN_COMMANDS: [string, Screen["kind"]][] = [
     ["tasks", "tasks"],
     ["diff", "diff"],
     ["review", "review"],
+    ["pr-comments", "pr-comments"],
     ["commit", "commit"],
     ["mcp", "mcp"],
     ["memory", "memory"],
@@ -31,10 +33,20 @@ const SCREEN_COMMANDS: [string, Screen["kind"]][] = [
 
 describe("dispatchCommand", () => {
     test("opens the screen a command asks for", () => {
+        useChatStore.setState({ sessionId: "s1" });
         for (const [id, kind] of SCREEN_COMMANDS) {
             dispatchCommand(id, "", { onExit: () => {} });
             expect(useScreenStore.getState().current?.kind).toBe(kind);
         }
+        useChatStore.setState({ sessionId: null });
+    });
+
+    test("pr-comments without a session toasts instead of opening", () => {
+        useChatStore.setState({ sessionId: null });
+        useScreenStore.setState({ current: null });
+        dispatchCommand("pr-comments", "", { onExit: () => {} });
+        expect(useScreenStore.getState().current).toBeNull();
+        expect(useToastStore.getState().message).toContain("No open session");
     });
 
     test("an unknown id reports a toast instead of failing silently", () => {

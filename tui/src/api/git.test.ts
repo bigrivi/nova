@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { commitChanges, planCommit, reviewChanges } from "./git.ts";
+import {
+    commitChanges,
+    fetchPrComments,
+    planCommit,
+    reviewChanges,
+} from "./git.ts";
 
 type Call = { url: string; init?: RequestInit };
 
@@ -63,6 +68,28 @@ describe("git api", () => {
         await expect(commitChanges("s1", "fix: a", ["a.txt"])).rejects.toThrow(
             "nothing to commit",
         );
+    });
+
+    test("fetchPrComments posts the session id", async () => {
+        mockFetch(() =>
+            jsonResponse({
+                number: 42,
+                title: "Fix",
+                url: "https://example.com/pr/42",
+                state: "OPEN",
+                comments: [],
+                truncated: false,
+                review_comments_error: "",
+            }),
+        );
+
+        const result = await fetchPrComments("s1");
+
+        expect(result.number).toBe(42);
+        expect(calls[0]?.url).toEndWith("/api/git/pr-comments");
+        expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+            session_id: "s1",
+        });
     });
 
     test("reviewChanges returns the review text", async () => {

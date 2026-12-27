@@ -25,6 +25,7 @@ export type Screen =
     | { kind: "diff" }
     | { kind: "commit" }
     | { kind: "review" }
+    | { kind: "pr-comments" }
     | { kind: "btw"; question: string };
 
 type ScreenState = {

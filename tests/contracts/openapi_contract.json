@@ -1605,6 +1605,26 @@
       ]
     }
   },
+  "POST /api/git/pr-comments": {
+    "parameters": [],
+    "request": [
+      "application/json"
+    ],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "#/components/schemas/GitPrCommentsResponse"
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
+        ]
+      ]
+    }
+  },
   "POST /api/git/review": {
     "parameters": [],
     "request": [

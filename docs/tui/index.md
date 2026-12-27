@@ -83,6 +83,7 @@ The server port defaults to `51789` and can be set with `server.port` in `~/.nov
 | `/fork` | Copy this conversation into a new session and switch to it |
 | `/diff` | Show what this session changed in git |
 | `/review` | Ask the model to review the uncommitted diff |
+| `/pr-comments` | Show review and discussion comments on this branch's pull request |
 | `/btw <question>` | Ask a side question about this conversation; the answer stays off the record |
 | `/commit` | Commit this session's changes after showing the message |
 | `/mcp` | Show MCP servers and the tools they loaded |

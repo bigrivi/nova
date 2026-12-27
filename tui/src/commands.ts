@@ -149,6 +149,13 @@ export const COMMANDS: CommandSpec[] = [
         aliases: [],
     },
     {
+        id: "pr-comments",
+        label: "PR comments",
+        description: "Show review and discussion comments on this branch's pull request",
+        usage: "/pr-comments",
+        aliases: [],
+    },
+    {
         id: "commit",
         label: "Commit",
         description: "Commit this session's changes after showing the message",

@@ -51,7 +51,17 @@ _DISPATCH_TOOL_NAMES = frozenset({"delegate_to_agent", "message_subagent"})
 # that. Children tick their own steps off with plan_update instead.
 # enter/exit_worktree rewrite the owning session's workspace; a sub-agent
 # must never move its parent's session.
-_PRIMARY_ONLY_TOOL_NAMES = frozenset({"plan_write", "enter_worktree", "exit_worktree"})
+# list_sessions/send_message address peer conversations; a sub-agent must
+# never message a session it does not own.
+_PRIMARY_ONLY_TOOL_NAMES = frozenset(
+    {
+        "plan_write",
+        "enter_worktree",
+        "exit_worktree",
+        "list_sessions",
+        "send_message",
+    }
+)
 
 # Tools that must never overlap another call in the same response: they run
 # arbitrary code, mutate shared session state (plan, memory, sub-agent
@@ -75,6 +85,7 @@ _SERIAL_TOOL_NAMES = frozenset(
         "plan_update",
         "plan_write",
         "save_memory",
+        "send_message",
         "shell",
         "sleep",
     }
