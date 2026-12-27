@@ -1,9 +1,22 @@
 from __future__ import annotations
 
+import json
+import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from nova.mcp.scopes import (
+    McpScope,
+    ScopedServer,
+    _is_secret_reference,
+    is_valid_scope,
+    load_scope_servers,
+    local_mcp_path,
+    merge_scoped_servers,
+    project_mcp_path,
+    validate_project_server_secrets,
+)
 from nova.settings import (
     Settings,
     _load_config_payload,
@@ -11,6 +24,8 @@ from nova.settings import (
     _write_credentials,
     _write_json,
 )
+
+log = logging.getLogger(__name__)
 
 
 class ConfigValidationError(ValueError):
@@ -102,6 +117,24 @@ def validate_mcp_config(config: McpServerConfig) -> McpServerConfig:
     args = tuple(a for a in config.args if a != "")
     env = tuple((k.strip(), v) for k, v in config.env if k.strip())
     headers = tuple((k.strip(), v) for k, v in config.headers if k.strip())
+    oauth_client_secret = config.oauth_client_secret.strip()
+    if oauth_client_secret and not _is_secret_reference(oauth_client_secret):
+        # A literal secret in a config file is a credential anyone who can read
+        # the file owns -- project files get committed, user files get shared
+        # in bug reports. The reference form is the only shape allowed, in
+        # every layer, so the rule never depends on which file held it.
+        raise ConfigValidationError(
+            "OAuth client_secret must be a whole-value {env:NAME} or "
+            "{file:path} reference, not a literal value."
+        )
+    oauth_scopes = tuple(s.strip() for s in config.oauth_scopes if s.strip())
+    has_oauth = bool(
+        config.oauth_client_id.strip()
+        or oauth_client_secret
+        or config.oauth_authorization_endpoint.strip()
+        or config.oauth_token_endpoint.strip()
+        or oauth_scopes
+    )
     return McpServerConfig(
         name=normalize_mcp_name(config.name),
         command=command,
@@ -109,6 +142,15 @@ def validate_mcp_config(config: McpServerConfig) -> McpServerConfig:
         env=env if command else (),
         url=url,
         headers=headers if url else (),
+        oauth_client_id=config.oauth_client_id.strip() if url and has_oauth else "",
+        oauth_client_secret=oauth_client_secret if url and has_oauth else "",
+        oauth_authorization_endpoint=(
+            config.oauth_authorization_endpoint.strip() if url and has_oauth else ""
+        ),
+        oauth_token_endpoint=(
+            config.oauth_token_endpoint.strip() if url and has_oauth else ""
+        ),
+        oauth_scopes=oauth_scopes if url and has_oauth else (),
     )
 
 
@@ -168,13 +210,35 @@ class McpServerConfig:
     env: tuple[tuple[str, str], ...] = ()
     url: str = ""
     headers: tuple[tuple[str, str], ...] = ()
+    # OAuth for a remote server. ``oauth_client_secret`` is a secret like a
+    # header value: it is stored only as a {env:}/{file:} reference (enforced
+    # in validate_mcp_config) and never echoed back by the API.
+    oauth_client_id: str = ""
+    oauth_client_secret: str = ""
+    oauth_authorization_endpoint: str = ""
+    oauth_token_endpoint: str = ""
+    oauth_scopes: tuple[str, ...] = ()
+
+    @property
+    def has_oauth(self) -> bool:
+        """Whether any OAuth field is set -- the gate on writing ``oauth``."""
+        return bool(
+            self.oauth_client_id
+            or self.oauth_client_secret
+            or self.oauth_authorization_endpoint
+            or self.oauth_token_endpoint
+            or self.oauth_scopes
+        )
 
     def to_payload(self) -> dict[str, Any]:
         """The JSON object stored under ``mcp_servers[name]``.
 
         Only the keys that belong to the chosen transport are written: a stdio
         server with a stray empty ``url`` would make ``create_transport``'s
-        command/url check ambiguous.
+        command/url check ambiguous. The ``oauth`` block likewise appears only
+        when at least one OAuth field is set, as a sub-object holding just the
+        fields that are set -- an ``oauth: {}`` would say a server needs OAuth
+        and then leave the transport nothing to work with.
         """
         if self.command:
             payload: dict[str, Any] = {"command": self.command}
@@ -186,7 +250,68 @@ class McpServerConfig:
         payload = {"url": self.url}
         if self.headers:
             payload["headers"] = dict(self.headers)
+        if self.has_oauth:
+            oauth: dict[str, Any] = {}
+            if self.oauth_client_id:
+                oauth["client_id"] = self.oauth_client_id
+            if self.oauth_client_secret:
+                oauth["client_secret"] = self.oauth_client_secret
+            if self.oauth_authorization_endpoint:
+                oauth["authorization_endpoint"] = self.oauth_authorization_endpoint
+            if self.oauth_token_endpoint:
+                oauth["token_endpoint"] = self.oauth_token_endpoint
+            if self.oauth_scopes:
+                oauth["scopes"] = list(self.oauth_scopes)
+            payload["oauth"] = oauth
         return payload
+
+    @classmethod
+    def from_payload(cls, name: str, payload: dict[str, Any]) -> McpServerConfig:
+        """The config a stored payload describes, OAuth block included.
+
+        Tolerant by design: a hand-edited file with a non-object ``oauth`` or
+        ``scopes`` of the wrong shape reads as unset fields rather than an
+        exception, the same fail-open stance ``load_scope_servers`` takes.
+
+        Args:
+            name: The server name the payload is stored under.
+            payload: The JSON object under ``mcp_servers[name]``.
+
+        Returns:
+            The parsed config, validated by neither name nor secret rules --
+            callers that persist it run it through ``validate_mcp_config``.
+        """
+        oauth_raw = payload.get("oauth")
+        oauth: dict[str, Any] = oauth_raw if isinstance(oauth_raw, dict) else {}
+        scopes_raw = oauth.get("scopes")
+        scopes: tuple[str, ...] = ()
+        if isinstance(scopes_raw, (list, tuple)):
+            scopes = tuple(str(s) for s in scopes_raw if str(s).strip())
+
+        def pairs(section: str) -> tuple[tuple[str, str], ...]:
+            raw = payload.get(section)
+            if not isinstance(raw, dict):
+                return ()
+            return tuple((str(k), str(v)) for k, v in raw.items())
+
+        args_raw = payload.get("args")
+        return cls(
+            name=name,
+            command=str(payload.get("command") or ""),
+            args=(
+                tuple(str(a) for a in args_raw)
+                if isinstance(args_raw, (list, tuple))
+                else ()
+            ),
+            env=pairs("env"),
+            url=str(payload.get("url") or ""),
+            headers=pairs("headers"),
+            oauth_client_id=str(oauth.get("client_id") or ""),
+            oauth_client_secret=str(oauth.get("client_secret") or ""),
+            oauth_authorization_endpoint=str(oauth.get("authorization_endpoint") or ""),
+            oauth_token_endpoint=str(oauth.get("token_endpoint") or ""),
+            oauth_scopes=scopes,
+        )
 
 
 class ConfigService:
@@ -549,23 +674,124 @@ class ConfigService:
             )
         return servers
 
-    def list_mcp_servers(self) -> dict[str, Any]:
-        """Every configured server, by name, in its stored form."""
-        payload = _load_config_payload(self._config_path)
-        return dict(self._mcp_servers(payload))
+    # ── scopes ──────────────────────────────────────────────────────
+    #
+    # A server lives in exactly one layer file (see nova.mcp.scopes). CRUD
+    # always addresses one layer: there is no cross-layer move, so renaming
+    # across layers or changing a server's layer is delete-then-add. The
+    # default scope is "user" -- config.json, the historical behaviour --
+    # because every caller written before scopes existed means that layer.
 
-    def add_mcp_server(self, config: McpServerConfig) -> dict[str, Any]:
-        payload = _load_config_payload(self._config_path)
+    def _check_scope(self, scope: McpScope) -> McpScope:
+        if not is_valid_scope(scope):
+            raise ConfigValidationError(
+                f"Unknown MCP scope {scope!r}; expected 'user', 'project' or 'local'."
+            )
+        return scope
+
+    def _mcp_home(self) -> Path:
+        home = getattr(self._settings, "home", None)
+        return Path(home) if home else self._config_path.parent
+
+    def _mcp_workspace(self) -> Path:
+        workspace = getattr(self._settings, "workspace_dir", None)
+        return Path(workspace) if workspace else self._mcp_home() / "workspace"
+
+    def _scope_path(self, scope: McpScope) -> Path:
+        if scope == "project":
+            return project_mcp_path(self._mcp_workspace())
+        if scope == "local":
+            return local_mcp_path(self._mcp_home(), self._mcp_workspace())
+        return self._config_path
+
+    def _load_scope_payload(self, scope: McpScope) -> dict[str, Any]:
+        """The layer file as a payload, for writing.
+
+        Stricter than ``load_scope_servers`` on purpose: reads fail open so a
+        broken file cannot stop startup, but a write that silently replaced a
+        broken file would destroy whatever the user hand-edited into it.
+        """
+        if scope == "user":
+            return _load_config_payload(self._config_path)
+        path = self._scope_path(scope)
+        if not path.exists():
+            return {"mcp_servers": {}}
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ConfigValidationError(f"Invalid MCP config at {path}: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise ConfigValidationError(
+                f"Invalid MCP config at {path}: top-level JSON value must be an object."
+            )
+        return payload
+
+    def _check_project_secrets(self, scope: McpScope, payload: dict[str, Any]) -> None:
+        if scope != "project":
+            return
+        violation = validate_project_server_secrets(payload)
+        if violation is not None:
+            raise ConfigValidationError(violation)
+
+    def list_mcp_servers(self, scope: McpScope = "user") -> dict[str, Any]:
+        """Every configured server in one layer, by name, in its stored form.
+
+        The user layer keeps its historical raw read; project/local go through
+        ``load_scope_servers``, so a malformed entry or a project server with
+        literal secrets is skipped rather than surfaced.
+        """
+        scope = self._check_scope(scope)
+        if scope == "user":
+            payload = _load_config_payload(self._config_path)
+            return dict(self._mcp_servers(payload))
+        return load_scope_servers(self._scope_path(scope), scope=scope)
+
+    def list_mcp_servers_scoped(self) -> list[ScopedServer]:
+        """Every server across the layers, with its winning scope and activity.
+
+        Names are deduplicated by precedence (user < project < local, project
+        only when trusted): the entry carries the config that would actually
+        connect. A project-only server under an untrusted project layer is
+        still listed with ``active=False`` so the user can see -- and trust --
+        what the repository is asking to run.
+        """
+        user = load_scope_servers(self._config_path, scope="user")
+        project = load_scope_servers(self._scope_path("project"), scope="project")
+        local = load_scope_servers(self._scope_path("local"), scope="local")
+        trusted = getattr(self._settings, "mcp_trust_project_servers", False) is True
+        effective = merge_scoped_servers(user, project if trusted else {}, local)
+        items: list[ScopedServer] = []
+        for name in sorted(set(user) | set(project) | set(local)):
+            winner = effective.get(name)
+            if winner is not None:
+                config, scope = winner
+                items.append(ScopedServer(name, dict(config), scope, True))
+            else:
+                items.append(ScopedServer(name, dict(project[name]), "project", False))
+        return items
+
+    def add_mcp_server(
+        self, config: McpServerConfig, scope: McpScope = "user"
+    ) -> dict[str, Any]:
+        """Add a server to one layer; a project save must pass secret discipline."""
+        scope = self._check_scope(scope)
+        payload = self._load_scope_payload(scope)
         servers = self._mcp_servers(payload)
         name = normalize_mcp_name(config.name)
         if name in servers:
             raise ConfigValidationError(f"MCP server '{name}' already exists.")
-        servers[name] = validate_mcp_config(config).to_payload()
-        _write_json(self._config_path, payload)
+        server_payload = validate_mcp_config(config).to_payload()
+        self._check_project_secrets(scope, server_payload)
+        servers[name] = server_payload
+        _write_json(self._scope_path(scope), payload)
         return payload
 
-    def update_mcp_server(self, name: str, config: McpServerConfig) -> dict[str, Any]:
-        payload = _load_config_payload(self._config_path)
+    def update_mcp_server(
+        self, name: str, config: McpServerConfig, scope: McpScope = "user"
+    ) -> dict[str, Any]:
+        """Update a server within its own layer; layers are never migrated."""
+        scope = self._check_scope(scope)
+        payload = self._load_scope_payload(scope)
         servers = self._mcp_servers(payload)
         existing = normalize_mcp_name(name)
         if existing not in servers:
@@ -582,22 +808,47 @@ class ConfigService:
         # blind overwrite would destroy a token whenever someone fixed a typo in
         # the command line. _merge_secrets reads a dropped row as a removal and a
         # blank value as "keep what you have", which is what those two moves mean.
+        # The client_secret merges the same way env/header values do: blank
+        # keeps the stored reference (the API never returns it, so a blank is
+        # "not retyped", not "removed"), a value replaces it.
+        stored_oauth = stored.get("oauth")
+        stored_secret = (
+            str(stored_oauth.get("client_secret") or "")
+            if isinstance(stored_oauth, dict)
+            else ""
+        )
         merged = replace(
             validated,
             env=tuple(_merge_secrets(stored.get("env"), validated.env)),
             headers=tuple(_merge_secrets(stored.get("headers"), validated.headers)),
+            oauth_client_secret=validated.oauth_client_secret or stored_secret,
         )
+        merged_payload = merged.to_payload()
+        self._check_project_secrets(scope, merged_payload)
         del servers[existing]
-        servers[renamed] = merged.to_payload()
-        _write_json(self._config_path, payload)
+        servers[renamed] = merged_payload
+        _write_json(self._scope_path(scope), payload)
         return payload
 
-    def delete_mcp_server(self, name: str) -> dict[str, Any]:
-        payload = _load_config_payload(self._config_path)
+    def delete_mcp_server(self, name: str, scope: McpScope = "user") -> dict[str, Any]:
+        """Delete a server from one layer only; other layers keep their copy."""
+        scope = self._check_scope(scope)
+        payload = self._load_scope_payload(scope)
         servers = self._mcp_servers(payload)
         existing = normalize_mcp_name(name)
         if existing not in servers:
             raise ConfigNotFound(f"MCP server '{existing}' does not exist.")
         del servers[existing]
-        _write_json(self._config_path, payload)
+        _write_json(self._scope_path(scope), payload)
+        # The token belonged to this server alone: leaving it behind would
+        # keep a credential usable by anything that re-adds the same name, and
+        # the status endpoint only reports configured servers, so it would
+        # never even be visible. Best-effort -- the delete already succeeded,
+        # and a token-store write failure must not undo it.
+        try:
+            from nova.mcp.token_store import delete_token
+
+            delete_token(existing)
+        except OSError:
+            log.warning("MCP server '%s' deleted; its token was not cleared", existing)
         return payload

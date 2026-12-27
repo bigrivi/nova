@@ -146,6 +146,18 @@ export type NovaMcpServer = {
     loaded_tools: string[] | null;
     skipped_tools: NovaMcpSkippedTool[] | null;
     error: string | null;
+    /** Winning layer's scope; absent on older responses. */
+    scope?: string;
+    /** False for a project server under an untrusted project layer. */
+    active?: boolean;
+};
+
+/** One server's stored-token state from the auth status endpoint. */
+export type NovaMcpAuthState = "none" | "valid" | "expired";
+
+export type NovaMcpAuthStatus = {
+    state: NovaMcpAuthState;
+    expires_at: number | null;
 };
 
 /** One stored memory. */

@@ -4,6 +4,7 @@ import type {
     NovaAgentCreateRequest,
     NovaAttachmentData,
     NovaDirectoryListing,
+    NovaMcpAuthStatus,
     NovaMcpServerInput,
     NovaMcpServerRecord,
     NovaMcpTestResult,
@@ -461,6 +462,30 @@ export async function deleteMcpServer(
  * an exception -- so the caller renders the failure instead of catching it. Only
  * a malformed request reaches here as a throw.
  */
+/** Every configured server's stored-token state, keyed by server name. */
+export async function getMcpAuthStatus(): Promise<
+    Record<string, NovaMcpAuthStatus>
+> {
+    const payload = await parseJson<{ servers: Record<string, NovaMcpAuthStatus> }>(
+        await apiFetch("/api/config/mcp/auth/status"),
+    );
+    return payload.servers;
+}
+
+/** Begin OAuth for one server; the caller opens the returned URL itself. */
+export async function startMcpAuth(name: string): Promise<string> {
+    const payload = await postJson<{ authorization_url: string; expires_in: number }>(
+        "/api/config/mcp/auth/start",
+        { name },
+    );
+    return payload.authorization_url;
+}
+
+/** Forget one server's stored token; the server reconnects without it. */
+export async function clearMcpAuth(name: string): Promise<void> {
+    await postJson("/api/config/mcp/auth/clear", { name });
+}
+
 export async function testMcpServer(
     payload: NovaMcpServerInput,
 ): Promise<NovaMcpTestResult> {

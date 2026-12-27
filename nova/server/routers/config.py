@@ -6,9 +6,12 @@ helpers and ``refresh_settings``; splitting them would only add an import cycle.
 
 from __future__ import annotations
 
+import html
 from collections.abc import Callable
+from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse
 
 from nova.config.service import (
     ConfigNotFound,
@@ -25,6 +28,7 @@ from nova.config.service import (
     ProviderCreateRequest as ConfigProviderCreateRequest,
 )
 from nova.mcp.manager import MCPManager
+from nova.mcp.scopes import McpScope, is_valid_scope
 from nova.registry.discovery import (
     DiscoveredModel,
     DiscoveryError,
@@ -34,6 +38,9 @@ from nova.registry.discovery import (
 from nova.server.deps import get_settings, refresh_settings
 from nova.server.schemas import (
     AvailableModelListResponse,
+    McpAuthClearRequest,
+    McpAuthStartRequest,
+    McpAuthStartResponse,
     McpServerCreateRequest,
     McpServerDeleteRequest,
     McpServerListResponse,
@@ -498,6 +505,16 @@ def _transport_of(payload: dict) -> str:
     return "http" if "url" in payload else "stdio"
 
 
+def _scope_of(scope: str) -> McpScope:
+    """The request's layer, or a 400: an unknown scope names no file to write."""
+    if not is_valid_scope(scope):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown MCP scope {scope!r}; expected 'user', 'project' or 'local'.",
+        )
+    return cast(McpScope, scope)
+
+
 async def _apply_mcp_change(http_request: Request) -> McpServerListResponse:
     """Reflect a just-written config in the running process, then return the list.
 
@@ -537,23 +554,41 @@ async def build_mcp_list_response(settings: Settings) -> McpServerListResponse:
     await manager.ensure_initialized()
     report = {entry.server: entry for entry in manager.load_report()}
     items: list[McpServerRecord] = []
-    for name, payload in service.list_mcp_servers().items():
-        if not isinstance(payload, dict):
-            continue
+    for scoped in service.list_mcp_servers_scoped():
+        name = scoped.name
+        payload = scoped.config
         env_value = payload.get("env")
         env = env_value if isinstance(env_value, dict) else {}
         headers_value = payload.get("headers")
         headers = headers_value if isinstance(headers_value, dict) else {}
+        oauth_value = payload.get("oauth")
+        oauth = oauth_value if isinstance(oauth_value, dict) else {}
+        scopes_value = oauth.get("scopes")
         loaded = report.get(name)
         items.append(
             McpServerRecord(
                 name=name,
                 transport=_transport_of(payload),
+                scope=scoped.scope,
+                active=scoped.active,
                 command=str(payload.get("command", "")),
                 args=[str(a) for a in payload.get("args", []) or []],
                 url=str(payload.get("url", "")),
                 env_keys=list(env.keys()),
                 header_keys=list(headers.keys()),
+                oauth_client_id=str(oauth.get("client_id") or ""),
+                oauth_authorization_endpoint=str(
+                    oauth.get("authorization_endpoint") or ""
+                ),
+                oauth_token_endpoint=str(oauth.get("token_endpoint") or ""),
+                oauth_scopes=(
+                    [str(s) for s in scopes_value]
+                    if isinstance(scopes_value, list)
+                    else []
+                ),
+                oauth_has_client_secret=bool(
+                    str(oauth.get("client_secret") or "").strip()
+                ),
                 # Absent before an agent has built a toolset, which is not the
                 # same as zero: nothing has looked yet.
                 loaded_tools=list(loaded.names) if loaded else None,
@@ -579,6 +614,11 @@ def _config_of(body: McpServerCreateRequest, name: str) -> ConfigMcpServerConfig
         env=tuple((pair.key, pair.value) for pair in body.env),
         url=body.url,
         headers=tuple((pair.key, pair.value) for pair in body.headers),
+        oauth_client_id=body.oauth_client_id,
+        oauth_client_secret=body.oauth_client_secret,
+        oauth_authorization_endpoint=body.oauth_authorization_endpoint,
+        oauth_token_endpoint=body.oauth_token_endpoint,
+        oauth_scopes=tuple(body.oauth_scopes),
     )
 
 
@@ -597,7 +637,7 @@ async def add_mcp_server(
 ) -> McpServerListResponse:
     service = ConfigService(settings)
     try:
-        service.add_mcp_server(_config_of(body, body.name))
+        service.add_mcp_server(_config_of(body, body.name), scope=_scope_of(body.scope))
     except ConfigValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return await _apply_mcp_change(http_request)
@@ -611,7 +651,9 @@ async def update_mcp_server(
 ) -> McpServerListResponse:
     service = ConfigService(settings)
     try:
-        service.update_mcp_server(body.original_name, _config_of(body, body.name))
+        service.update_mcp_server(
+            body.original_name, _config_of(body, body.name), scope=_scope_of(body.scope)
+        )
     except ConfigValidationError as exc:
         message = str(exc)
         if "does not exist" in message:
@@ -628,13 +670,211 @@ async def delete_mcp_server(
 ) -> McpServerListResponse:
     service = ConfigService(settings)
     try:
-        service.delete_mcp_server(body.name)
+        service.delete_mcp_server(body.name, scope=_scope_of(body.scope))
     except ConfigValidationError as exc:
         message = str(exc)
         if "does not exist" in message:
             raise HTTPException(status_code=404, detail=message) from exc
         raise HTTPException(status_code=400, detail=message) from exc
     return await _apply_mcp_change(http_request)
+
+
+@router.get("/api/config/mcp/auth/status", response_model=dict)
+async def mcp_auth_status(
+    settings: Settings = Depends(get_settings),
+) -> dict[str, object]:
+    """Each configured server's stored-token state: none, valid, or expired.
+
+    Only configured servers are reported. A token whose server was deleted by
+    hand (leaving the entry behind in the store) is ignored rather than
+    listed: there is no server left to reconnect with it, and deleting a
+    server through the API already clears its token. Token values are never
+    part of the answer, only the state and expiry instant.
+    """
+    from nova.mcp.token_store import token_status
+
+    service = ConfigService(settings)
+    servers = {
+        scoped.name: token_status(scoped.name)
+        for scoped in service.list_mcp_servers_scoped()
+    }
+    return {"servers": servers}
+
+
+@router.post("/api/config/mcp/auth/clear", response_model=dict)
+async def mcp_auth_clear(
+    body: McpAuthClearRequest,
+    http_request: Request,
+    settings: Settings = Depends(get_settings),
+) -> dict[str, object]:
+    """Forget one server's stored OAuth token and reconnect without it.
+
+    Idempotent: clearing a server that has no token (or does not exist)
+    answers ``state: "none"`` exactly like a successful clear, because both
+    leave the user in the state they asked for. The reload follows the same
+    path as a config change, so the next connect provably happens without the
+    forgotten token.
+    """
+    from nova.app.runtime import reload_mcp_servers
+    from nova.mcp.token_store import delete_token
+
+    try:
+        delete_token(body.name)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=500, detail="The stored token could not be cleared."
+        ) from exc
+    refresh_settings(http_request)
+    await reload_mcp_servers()
+    return {"name": body.name, "state": "none", "expires_at": None}
+
+
+@router.post("/api/config/mcp/auth/start", response_model=McpAuthStartResponse)
+async def mcp_auth_start(
+    body: McpAuthStartRequest,
+    http_request: Request,
+    settings: Settings = Depends(get_settings),
+) -> McpAuthStartResponse:
+    """Begin OAuth for one remote server; the browser does not auto-open.
+
+    The answer carries the authorization URL for the UI to open, and the
+    attempt expires ten minutes later -- the issuer's redirect lands on our
+    callback with a state only this attempt knows, so a stray or replayed
+    redirect cannot mint a token for a server nobody started authorizing.
+    """
+    from nova.mcp.oauth import (
+        PENDING_TTL_SECONDS,
+        OAuthDiscoveryError,
+        build_authorization_url,
+        create_pending,
+        discover,
+    )
+
+    service = ConfigService(settings)
+    scoped = next(
+        (
+            entry
+            for entry in service.list_mcp_servers_scoped()
+            if entry.name == body.name and entry.active
+        ),
+        None,
+    )
+    if scoped is None:
+        raise HTTPException(
+            status_code=404, detail=f"MCP server '{body.name}' not found."
+        )
+    url = str(scoped.config.get("url") or "")
+    if _transport_of(scoped.config) != "http" or not url.startswith(
+        ("http://", "https://")
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"MCP server '{body.name}' is a local (stdio) server: OAuth "
+                "authorization only applies to remote http(s) servers."
+            ),
+        )
+    oauth = scoped.config.get("oauth")
+    config_oauth = oauth if isinstance(oauth, dict) else {}
+    try:
+        discovery = await discover(url, config_oauth)
+    except OAuthDiscoveryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    config_scopes = config_oauth.get("scopes")
+    scopes = (
+        [str(s) for s in config_scopes]
+        if isinstance(config_scopes, list) and config_scopes
+        else list(discovery.scopes_supported)
+    )
+    redirect_uri = (
+        str(http_request.base_url).rstrip("/") + "/api/config/mcp/auth/callback"
+    )
+    state, pending = create_pending(
+        body.name,
+        client_id=str(config_oauth.get("client_id") or ""),
+        client_secret=str(config_oauth.get("client_secret") or ""),
+        token_endpoint=discovery.token_endpoint,
+        redirect_uri=redirect_uri,
+        scopes=scopes,
+    )
+    return McpAuthStartResponse(
+        authorization_url=build_authorization_url(discovery, pending, state),
+        expires_in=PENDING_TTL_SECONDS,
+    )
+
+
+def _auth_callback_page(title: str, message: str) -> str:
+    """A self-contained result page; values are escaped, none reflected raw."""
+    return (
+        "<!doctype html><title>"
+        + html.escape(title)
+        + '</title><body style="font-family:system-ui;text-align:center;'
+        'padding:4rem 1rem"><h1>'
+        + html.escape(title)
+        + "</h1><p>"
+        + html.escape(message)
+        + "</p></body>"
+    )
+
+
+@router.get("/api/config/mcp/auth/callback")
+async def mcp_auth_callback(
+    http_request: Request,
+    code: str = "",
+    state: str = "",
+    error: str = "",
+) -> object:
+    """The issuer's redirect home: exchange the code, store it, reconnect.
+
+    Every failure answers plain text and stores nothing -- an unknown state,
+    a refusal, a missing code, or a token endpoint that answers without an
+    access token all leave the token store exactly as it was.
+    """
+    from nova.app.runtime import reload_mcp_servers
+    from nova.mcp.oauth import OAuthExchangeError, exchange_code, take_pending
+    from nova.mcp.token_store import put_token
+
+    if error:
+        if state:
+            take_pending(state)
+        return PlainTextResponse(
+            f"Authorization was refused by the issuer ({html.escape(error)}). "
+            "You can close this tab and try again from Nova settings.",
+            status_code=400,
+        )
+    pending = take_pending(state) if state else None
+    if pending is None:
+        return PlainTextResponse(
+            "This authorization link is unknown or has expired. "
+            "You can close this tab and start again from Nova settings.",
+            status_code=400,
+        )
+    if not code:
+        return PlainTextResponse(
+            "The issuer redirected back without an authorization code. "
+            "You can close this tab and try again from Nova settings.",
+            status_code=400,
+        )
+    try:
+        record = await exchange_code(pending, code)
+    except OAuthExchangeError as exc:
+        return PlainTextResponse(str(exc), status_code=400)
+    try:
+        put_token(pending.server_name, record)
+    except OSError:
+        return PlainTextResponse(
+            "The authorization succeeded but the token could not be stored. "
+            "You can close this tab and try again from Nova settings.",
+            status_code=500,
+        )
+    refresh_settings(http_request)
+    await reload_mcp_servers()
+    return HTMLResponse(
+        _auth_callback_page(
+            "Authorization complete, you can close this tab",
+            "Nova will now reconnect to the server with the new token.",
+        )
+    )
 
 
 @router.post("/api/config/mcp/test", response_model=McpTestResponse)
@@ -653,7 +893,7 @@ async def test_mcp_server(body: McpTestRequest) -> McpTestResponse:
         config = validate_mcp_config(_config_of(body, body.name or "probe"))
     except ConfigValidationError as exc:
         return McpTestResponse(ok=False, error=str(exc))
-    result = await probe_mcp_server(config.to_payload())
+    result = await probe_mcp_server(config.to_payload(), body.name or "probe")
     return McpTestResponse(
         ok=result.ok,
         server_name=result.server_name,

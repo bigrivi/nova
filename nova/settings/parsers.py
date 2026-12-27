@@ -379,6 +379,28 @@ def _parse_learning_config(raw: object) -> LearningSettings:
     )
 
 
+def _parse_mcp_trust_project_servers(raw: object) -> bool:
+    """Read the top-level ``mcp_trust_project_servers`` flag, fail-closed.
+
+    The project MCP layer (``<workspace>/.mcp.json``) is a file a cloned
+    repository can plant, so it only loads on an explicit opt-in. Anything
+    that is not a real bool -- a stray string, a number -- is treated as
+    False with a warning rather than stopping Nova from starting: a typo in
+    an opt-in must not take the whole config down, and trusting by accident
+    is the one failure this flag exists to prevent.
+    """
+    if raw is None:
+        return False
+    if isinstance(raw, bool):
+        return raw
+    logging.getLogger(__name__).warning(
+        "Invalid Nova config: 'mcp_trust_project_servers' must be a boolean, "
+        "got %r; treating it as false",
+        raw,
+    )
+    return False
+
+
 def _parse_budget_config(raw: object) -> BudgetSettings:
     """Parse the ``budget`` block; a bad field falls back to 0 (unlimited).
 

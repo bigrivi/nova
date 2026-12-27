@@ -17,7 +17,7 @@ import logging
 from dataclasses import dataclass, field
 
 from nova.mcp.client import McpClient
-from nova.mcp.transport import McpError, create_transport
+from nova.mcp.transport import McpError, create_transport_async
 
 log = logging.getLogger(__name__)
 
@@ -44,19 +44,22 @@ class ProbeResult:
     error: str = ""
 
 
-async def probe_mcp_server(config: dict) -> ProbeResult:
+async def probe_mcp_server(config: dict, server_name: str = "") -> ProbeResult:
     """Try the connection described by *config* and return what it offered.
 
     Args:
         config: The same ``{command|url, ...}`` object stored under
             ``mcp_servers[name]``.
+        server_name: The name under which the config is (or would be) stored,
+            so a probe presents the same stored OAuth token a real connect
+            would. ``""`` (the default) injects nothing.
 
     Returns:
         A :class:`ProbeResult`. Never raises: a probe's failure is its result,
         and the caller is a request handler that wants a value either way.
     """
     try:
-        transport = create_transport(config)
+        transport = await create_transport_async(config, server_name)
     except ValueError as exc:
         return ProbeResult(ok=False, error=str(exc))
 

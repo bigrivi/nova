@@ -425,11 +425,24 @@ class McpServerRecord(BaseModel):
 
     name: str
     transport: str  # "stdio" | "http"
+    # The layer the winning config came from ("user" | "project" | "local"),
+    # and whether it is in the effective set at all: a project server under an
+    # untrusted project layer is listed with active=False so it stays visible
+    # without ever connecting. Defaults keep older clients source-compatible.
+    scope: str = "user"
+    active: bool = True
     command: str = ""
     args: list[str] = []
     url: str = ""
     env_keys: list[str] = []
     header_keys: list[str] = []
+    # OAuth as configured, minus the secret: the client secret is a credential
+    # like a header value, so the list reports only that one is stored.
+    oauth_client_id: str = ""
+    oauth_authorization_endpoint: str = ""
+    oauth_token_endpoint: str = ""
+    oauth_scopes: list[str] = []
+    oauth_has_client_secret: bool = False
     loaded_tools: list[str] | None = None
     skipped_tools: list[McpSkippedTool] | None = None
     error: str | None = None
@@ -446,6 +459,18 @@ class McpServerCreateRequest(BaseModel):
     env: list[McpKeyValue] = []
     url: str = ""
     headers: list[McpKeyValue] = []
+    # OAuth for a remote server. The client secret is accepted only as a
+    # {env:NAME}/{file:path} reference (enforced at save, like header secrets
+    # on the project layer) and is never returned; on update a blank keeps
+    # the stored reference, exactly like an env/header value.
+    oauth_client_id: str = ""
+    oauth_client_secret: str = ""
+    oauth_authorization_endpoint: str = ""
+    oauth_token_endpoint: str = ""
+    oauth_scopes: list[str] = []
+    # Which layer file the server is written to. Defaults to "user"
+    # (config.json) so older clients keep addressing the layer they always did.
+    scope: str = "user"
 
 
 class McpServerUpdateRequest(McpServerCreateRequest):
@@ -456,6 +481,26 @@ class McpServerUpdateRequest(McpServerCreateRequest):
 
 class McpServerDeleteRequest(BaseModel):
     name: str
+    scope: str = "user"
+
+
+class McpAuthClearRequest(BaseModel):
+    """Forget one server's stored OAuth token (idempotent by design)."""
+
+    name: str
+
+
+class McpAuthStartRequest(BaseModel):
+    """Begin the OAuth authorization-code flow for one configured server."""
+
+    name: str
+
+
+class McpAuthStartResponse(BaseModel):
+    """Where the browser goes to authorize, and how long the attempt lives."""
+
+    authorization_url: str
+    expires_in: int
 
 
 class McpTestRequest(McpServerCreateRequest):

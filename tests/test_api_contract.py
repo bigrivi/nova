@@ -98,6 +98,10 @@ ROUTES = {
     "POST /api/config/mcp/update",
     "POST /api/config/mcp/delete",
     "POST /api/config/mcp/test",
+    "GET /api/config/mcp/auth/status",
+    "POST /api/config/mcp/auth/clear",
+    "POST /api/config/mcp/auth/start",
+    "GET /api/config/mcp/auth/callback",
     "POST /api/registry/refresh",
     # memories, permissions, git, filesystem
     "GET /api/memories",

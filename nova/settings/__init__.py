@@ -66,6 +66,9 @@ from nova.settings.parsers import (
     _parse_loops_config as _parse_loops_config,
 )
 from nova.settings.parsers import (
+    _parse_mcp_trust_project_servers as _parse_mcp_trust_project_servers,
+)
+from nova.settings.parsers import (
     _parse_orchestration_profiles as _parse_orchestration_profiles,
 )
 from nova.settings.parsers import (

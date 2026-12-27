@@ -224,10 +224,26 @@ export type NovaMcpServerRecord = {
     url: string;
     env_keys: string[];
     header_keys: string[];
+    /** OAuth as configured, minus the secret; absent on older responses. */
+    scope?: string;
+    active?: boolean;
+    oauth_client_id?: string;
+    oauth_authorization_endpoint?: string;
+    oauth_token_endpoint?: string;
+    oauth_scopes?: string[];
+    oauth_has_client_secret?: boolean;
     loaded_tools: string[] | null;
     skipped_tools: { tool: string; reason: string }[] | null;
     /** Set when the server could not be connected at all. */
     error: string | null;
+};
+
+/** One server's stored-token state from the auth status endpoint. */
+export type NovaMcpAuthState = "none" | "valid" | "expired";
+
+export type NovaMcpAuthStatus = {
+    state: NovaMcpAuthState;
+    expires_at: number | null;
 };
 
 /** One env var or header: a name and a value. */

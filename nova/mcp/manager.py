@@ -11,24 +11,60 @@ from novakit.tools.registry import ToolRegistry
 
 from nova.mcp.client import McpClient
 from nova.mcp.naming import allocate
-from nova.mcp.transport import McpError, create_transport
+from nova.mcp.transport import McpError, create_transport_async
 from nova.settings import get_settings
 
 log = logging.getLogger(__name__)
 
 
 def _effective_server_configs() -> dict[str, dict]:
-    """Config ``mcp_servers`` plus bundle plugin servers; settings wins."""
-    from nova.plugins.manager import PluginManager, merge_mcp_servers
+    """Every layer merged by precedence: plugin < user < project < local.
+
+    Plugin servers stay at the bottom, so ``settings.mcp_servers`` keeps
+    winning over them exactly as it did before scopes existed; project and
+    local layers stack on top. The project layer only participates when the
+    user opted in via ``mcp_trust_project_servers`` -- an untrusted project's
+    servers are listed as inactive elsewhere, never connected here.
+    """
+    from nova.mcp.scopes import (
+        load_scope_servers,
+        local_mcp_path,
+        merge_scoped_servers,
+        project_mcp_path,
+    )
+    from nova.plugins.manager import PluginManager
 
     settings = get_settings()
     try:
         plugin_servers = PluginManager.get_shared().plugin_mcp_servers()
-    except Exception:
-        return dict(settings.mcp_servers)
-    if not plugin_servers:
-        return dict(settings.mcp_servers)
-    return merge_mcp_servers(dict(settings.mcp_servers), plugin_servers)
+    except Exception as exc:
+        log.warning("plugin MCP servers unavailable: %s", exc)
+        plugin_servers = {}
+    # getattr rather than attribute access: settings doubles in tests predate
+    # the trust flag, and a missing flag must read as "not trusted" (the
+    # fail-closed default), never as a crash on the connect path.
+    home = getattr(settings, "home", None)
+    workspace = getattr(settings, "workspace_dir", None)
+    project_servers: dict[str, dict] = {}
+    if (
+        getattr(settings, "mcp_trust_project_servers", False) is True
+        and workspace is not None
+    ):
+        project_servers = load_scope_servers(
+            project_mcp_path(workspace), scope="project"
+        )
+    local_servers: dict[str, dict] = {}
+    if home is not None and workspace is not None:
+        local_servers = load_scope_servers(
+            local_mcp_path(home, workspace), scope="local"
+        )
+    merged = merge_scoped_servers(
+        dict(settings.mcp_servers),
+        project_servers,
+        local_servers,
+        plugin=plugin_servers or {},
+    )
+    return {name: config for name, (config, _scope) in merged.items()}
 
 
 def effective_mcp_codemode(
@@ -75,7 +111,7 @@ async def init_mcp_servers(
     code_mode_enabled = get_settings().code_mode.enabled
     for server_name, config in server_configs.items():
         try:
-            transport = create_transport(config)
+            transport = await create_transport_async(config, server_name)
             await transport.connect()
             client = McpClient(server_name, transport)
             await client.initialize()
@@ -201,7 +237,7 @@ class MCPManager:
                 only symptom is a tool that has stopped working.
                 """
                 try:
-                    transport = create_transport(config)
+                    transport = await create_transport_async(config, server_name)
                     await asyncio.wait_for(
                         transport.connect(), timeout=_PER_SERVER_TIMEOUT
                     )

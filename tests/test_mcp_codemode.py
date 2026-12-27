@@ -54,6 +54,13 @@ def _settings_double(mcp_servers: dict, *, code_mode_enabled: bool) -> SimpleNam
     )
 
 
+def _fake_create_transport() -> AsyncMock:
+    """An async transport factory whose transport connects instantly."""
+    factory = AsyncMock()
+    factory.return_value.connect = AsyncMock()
+    return factory
+
+
 class TestInitMcpServersCodemode:
     @pytest.mark.asyncio
     async def test_opted_out_server_registers_direct_tool(self) -> None:
@@ -62,10 +69,9 @@ class TestInitMcpServersCodemode:
         settings = _settings_double(configs, code_mode_enabled=True)
         with (
             patch("nova.mcp.manager.McpClient") as mock_client,
-            patch("nova.mcp.manager.create_transport") as mock_transport,
+            patch("nova.mcp.manager.create_transport_async", _fake_create_transport()),
             patch("nova.mcp.manager.get_settings", return_value=settings),
         ):
-            mock_transport.return_value.connect = AsyncMock()
             instance = mock_client.return_value
             instance.initialize = AsyncMock()
             instance.list_tools = AsyncMock(return_value=[_dummy_schema("tool-a")])
@@ -83,10 +89,9 @@ class TestInitMcpServersCodemode:
         settings = _settings_double(configs, code_mode_enabled=False)
         with (
             patch("nova.mcp.manager.McpClient") as mock_client,
-            patch("nova.mcp.manager.create_transport") as mock_transport,
+            patch("nova.mcp.manager.create_transport_async", _fake_create_transport()),
             patch("nova.mcp.manager.get_settings", return_value=settings),
         ):
-            mock_transport.return_value.connect = AsyncMock()
             instance = mock_client.return_value
             instance.initialize = AsyncMock()
             instance.list_tools = AsyncMock(return_value=[_dummy_schema("tool-a")])
@@ -103,10 +108,9 @@ class TestInitMcpServersCodemode:
         settings = _settings_double(configs, code_mode_enabled=True)
         with (
             patch("nova.mcp.manager.McpClient") as mock_client,
-            patch("nova.mcp.manager.create_transport") as mock_transport,
+            patch("nova.mcp.manager.create_transport_async", _fake_create_transport()),
             patch("nova.mcp.manager.get_settings", return_value=settings),
         ):
-            mock_transport.return_value.connect = AsyncMock()
             instance = mock_client.return_value
             instance.initialize = AsyncMock()
             instance.list_tools = AsyncMock(return_value=[_dummy_schema("tool-a")])

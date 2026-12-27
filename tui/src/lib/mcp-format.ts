@@ -4,7 +4,7 @@
  *  the three states it must never blur are: not loaded yet, loaded nothing, and
  *  failed to connect.
  */
-import type { NovaMcpServer } from "../api/types.ts";
+import type { NovaMcpAuthStatus, NovaMcpServer } from "../api/types.ts";
 
 export type McpState = "failed" | "empty" | "pending" | "ready";
 
@@ -42,7 +42,51 @@ export function mcpTransportLine(server: NovaMcpServer): string {
     return `stdio  ${server.command}${args}`;
 }
 
-/** One list line: status, name, and the tool summary. */
-export function mcpLine(server: NovaMcpServer): string {
-    return `${mcpStatusLabel(server)}  ${server.name}  ·  ${mcpToolSummary(server)}`;
+export type McpAuthAction = "start" | "clear" | "none";
+
+/** What the auth key does: start OAuth with no token, clear an existing one. */
+export function mcpAuthAction(
+    server: NovaMcpServer,
+    status: NovaMcpAuthStatus | undefined,
+): McpAuthAction {
+    if (server.transport !== "http") return "none";
+    return status && status.state !== "none" ? "clear" : "start";
+}
+
+/** `scope: project`, with `(not loaded)` for an inactive layer; "" for user. */
+export function mcpScopeLabel(server: NovaMcpServer): string {
+    if (!server.scope || server.scope === "user") return "";
+    return server.active === false
+        ? `scope: ${server.scope} (not loaded)`
+        : `scope: ${server.scope}`;
+}
+
+/** `auth: valid` for remote servers, null for stdio ones OAuth cannot serve. */
+export function mcpAuthLabel(
+    server: NovaMcpServer,
+    status: NovaMcpAuthStatus | undefined,
+): string | null {
+    if (server.transport !== "http") return null;
+    return `auth: ${status?.state ?? "none"}`;
+}
+
+/** The detail line joining whatever applies: auth state and non-user scope. */
+export function mcpAuthScopeLine(
+    server: NovaMcpServer,
+    status: NovaMcpAuthStatus | undefined,
+): string | null {
+    const parts = [mcpAuthLabel(server, status), mcpScopeLabel(server)].filter(
+        Boolean,
+    );
+    return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/** One list line: status, name, the tool summary, and scope/auth when known. */
+export function mcpLine(
+    server: NovaMcpServer,
+    status?: NovaMcpAuthStatus,
+): string {
+    const base = `${mcpStatusLabel(server)}  ${server.name}  ·  ${mcpToolSummary(server)}`;
+    const extra = mcpAuthScopeLine(server, status);
+    return extra ? `${base}  ·  ${extra}` : base;
 }

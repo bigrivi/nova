@@ -2,8 +2,17 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2Icon, PencilIcon, PlusIcon } from "lucide-react";
 
-import { listMcpServers } from "../../../lib/nova-api";
+import {
+    clearMcpAuth,
+    getMcpAuthStatus,
+    listMcpServers,
+    startMcpAuth,
+} from "../../../lib/nova-api";
 import { cn } from "../../../lib/utils";
+import type {
+    NovaMcpAuthState,
+    NovaMcpAuthStatus,
+} from "../../../types/nova";
 import { Button } from "../../ui/button";
 import { McpServerDialog } from "./server-dialog";
 import {
@@ -44,6 +53,34 @@ function StatusBadge({ server }: { server: NovaMcpServerRecord }) {
     return dot("bg-emerald-500", t("mcp.statusConnected"));
 }
 
+const AUTH_BADGE_CLASS: Record<NovaMcpAuthState, string> = {
+    none: "bg-muted text-muted-foreground",
+    valid: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+    expired: "bg-destructive/15 text-destructive",
+};
+
+/** The stored-token state of a remote server: none, valid, or expired. */
+function AuthBadge({ status }: { status: NovaMcpAuthStatus | undefined }) {
+    const { t } = useTranslation();
+    const state = status?.state ?? "none";
+    const label =
+        state === "valid"
+            ? t("mcp.authValid")
+            : state === "expired"
+              ? t("mcp.authExpired")
+              : t("mcp.authNone");
+    return (
+        <span
+            className={cn(
+                "rounded px-1.5 py-0.5 text-[11px] font-medium",
+                AUTH_BADGE_CLASS[state],
+            )}
+        >
+            {label}
+        </span>
+    );
+}
+
 export type McpManagerContentProps = {
     /**
      * Reports a save/delete failure to the settings dialog's status bar, so a
@@ -62,19 +99,33 @@ export function McpManagerContent({
 }: McpManagerContentProps = {}) {
     const { t } = useTranslation();
     const [servers, setServers] = useState<NovaMcpServerRecord[]>([]);
+    const [authStatuses, setAuthStatuses] = useState<
+        Record<string, NovaMcpAuthStatus>
+    >({});
+    const [authNotice, setAuthNotice] = useState<string | null>(null);
+    const [authBusy, setAuthBusy] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [editing, setEditing] = useState<NovaMcpServerRecord | undefined>();
     const [adding, setAdding] = useState(false);
 
+    const refresh = async () => {
+        const next = await listMcpServers();
+        setServers(next);
+        // A failed status read must not blank the server list: badges simply
+        // fall back to "not authorized" until a later refresh succeeds.
+        try {
+            setAuthStatuses(await getMcpAuthStatus());
+        } catch {
+            setAuthStatuses({});
+        }
+    };
+
     // Loaded once on mount. Every mutation returns the fresh list, so nothing
     // here needs to re-read it.
     useEffect(() => {
         let cancelled = false;
-        listMcpServers()
-            .then((next) => {
-                if (!cancelled) setServers(next);
-            })
+        refresh()
             .catch((error: unknown) => {
                 if (!cancelled) {
                     setLoadError(
@@ -88,7 +139,39 @@ export function McpManagerContent({
         return () => {
             cancelled = true;
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    const handleAuth = async (server: NovaMcpServerRecord) => {
+        setAuthBusy(server.name);
+        setAuthNotice(null);
+        try {
+            const authorizationUrl = await startMcpAuth(server.name);
+            window.open(authorizationUrl, "_blank");
+            setAuthNotice(t("mcp.authStartedHint"));
+        } catch (error: unknown) {
+            setAuthNotice(
+                error instanceof Error ? error.message : String(error),
+            );
+        } finally {
+            setAuthBusy(null);
+        }
+    };
+
+    const handleClearAuth = async (server: NovaMcpServerRecord) => {
+        setAuthBusy(server.name);
+        setAuthNotice(null);
+        try {
+            await clearMcpAuth(server.name);
+            await refresh();
+        } catch (error: unknown) {
+            setAuthNotice(
+                error instanceof Error ? error.message : String(error),
+            );
+        } finally {
+            setAuthBusy(null);
+        }
+    };
 
     return (
         <div className="flex h-full min-h-0 min-w-0 flex-col gap-4">
@@ -141,6 +224,11 @@ export function McpManagerContent({
                                         {t(`mcp.transport_${server.transport}`)}
                                     </span>
                                     <StatusBadge server={server} />
+                                    {server.transport === "http" ? (
+                                        <AuthBadge
+                                            status={authStatuses[server.name]}
+                                        />
+                                    ) : null}
                                 </div>
                                 <p className="mt-1 font-mono text-xs break-all text-muted-foreground">
                                     {serverTarget(server)}
@@ -189,23 +277,62 @@ export function McpManagerContent({
                                     </p>
                                 ))}
                             </div>
-                            <Button
-                                type="button"
-                                size="icon-sm"
-                                variant="ghost"
-                                className="shrink-0"
-                                aria-label={t("mcp.manage", {
-                                    name: server.name,
-                                })}
-                                onClick={() => setEditing(server)}
-                            >
-                                <PencilIcon className="size-4" />
-                            </Button>
+                            <div className="flex shrink-0 items-center gap-1">
+                                {server.transport === "http" ? (
+                                    (authStatuses[server.name]?.state ??
+                                    "none") === "none" ? (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={
+                                                authBusy === server.name
+                                            }
+                                            onClick={() =>
+                                                void handleAuth(server)
+                                            }
+                                        >
+                                            {t("mcp.authConnect")}
+                                        </Button>
+                                    ) : (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={
+                                                authBusy === server.name
+                                            }
+                                            onClick={() =>
+                                                void handleClearAuth(server)
+                                            }
+                                        >
+                                            {t("mcp.authClear")}
+                                        </Button>
+                                    )
+                                ) : null}
+                                <Button
+                                    type="button"
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    className="shrink-0"
+                                    aria-label={t("mcp.manage", {
+                                        name: server.name,
+                                    })}
+                                    onClick={() => setEditing(server)}
+                                >
+                                    <PencilIcon className="size-4" />
+                                </Button>
+                            </div>
                         </div>
                     ))}
                 </div>
             )}
 
+            {authNotice ? (
+                <p className="shrink-0 rounded-lg bg-muted/40 px-3 py-2 text-[11px] leading-snug text-muted-foreground">
+                    {authNotice}
+                </p>
+            ) : null}
             <p className="shrink-0 rounded-lg bg-muted/40 px-3 py-2 text-[11px] leading-snug text-muted-foreground">
                 {t("mcp.reloadNotice")}
             </p>

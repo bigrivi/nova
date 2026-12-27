@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { NovaMcpServer } from "../api/types.ts";
-import { mcpLine, mcpState, mcpToolSummary, mcpTransportLine } from "./mcp-format.ts";
+import {
+    mcpAuthAction,
+    mcpAuthScopeLine,
+    mcpLine,
+    mcpState,
+    mcpToolSummary,
+    mcpTransportLine,
+} from "./mcp-format.ts";
 
 function server(overrides: Partial<NovaMcpServer> = {}): NovaMcpServer {
     return {
@@ -73,5 +80,67 @@ describe("mcpLine", () => {
         expect(line).toContain("ready");
         expect(line).toContain("github");
         expect(line).toContain("2 tools");
+    });
+
+    test("shows the auth state of an http server", () => {
+        const line = mcpLine(
+            server({ transport: "http", url: "https://mcp.example/sse" }),
+            { state: "valid", expires_at: null },
+        );
+        expect(line).toContain("auth: valid");
+    });
+
+    test("shows a non-user scope, marking an inactive one not loaded", () => {
+        expect(mcpLine(server({ scope: "project" }))).toContain(
+            "scope: project",
+        );
+        expect(
+            mcpLine(server({ scope: "project", active: false })),
+        ).toContain("scope: project (not loaded)");
+        expect(mcpLine(server({ scope: "user" }))).not.toContain("scope:");
+    });
+});
+
+describe("mcpAuthAction", () => {
+    const http = server({ transport: "http", url: "https://mcp.example" });
+
+    test("starts OAuth when no token is stored", () => {
+        expect(mcpAuthAction(http, undefined)).toBe("start");
+        expect(mcpAuthAction(http, { state: "none", expires_at: null })).toBe(
+            "start",
+        );
+    });
+
+    test("clears when a token is stored, valid or expired", () => {
+        expect(mcpAuthAction(http, { state: "valid", expires_at: 1 })).toBe(
+            "clear",
+        );
+        expect(mcpAuthAction(http, { state: "expired", expires_at: 1 })).toBe(
+            "clear",
+        );
+    });
+
+    test("does nothing for a stdio server", () => {
+        expect(mcpAuthAction(server(), { state: "none", expires_at: null })).toBe(
+            "none",
+        );
+    });
+});
+
+describe("mcpAuthScopeLine", () => {
+    test("is null for a user-scope stdio server", () => {
+        expect(mcpAuthScopeLine(server(), undefined)).toBeNull();
+    });
+
+    test("joins auth and scope for an http project server", () => {
+        const line = mcpAuthScopeLine(
+            server({
+                transport: "http",
+                url: "https://mcp.example",
+                scope: "local",
+            }),
+            { state: "expired", expires_at: 1 },
+        );
+        expect(line).toBe("auth: expired · scope: local");
     });
 });

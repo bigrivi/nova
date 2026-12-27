@@ -259,6 +259,52 @@
       ]
     }
   },
+  "GET /api/config/mcp/auth/callback": {
+    "parameters": [
+      [
+        "code",
+        "query",
+        false
+      ],
+      [
+        "error",
+        "query",
+        false
+      ],
+      [
+        "state",
+        "query",
+        false
+      ]
+    ],
+    "request": [],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          null
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
+        ]
+      ]
+    }
+  },
+  "GET /api/config/mcp/auth/status": {
+    "parameters": [],
+    "request": [],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "object"
+        ]
+      ]
+    }
+  },
   "GET /api/events": {
     "parameters": [],
     "request": [],
@@ -1187,6 +1233,46 @@
         [
           "application/json",
           "#/components/schemas/McpServerListResponse"
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
+        ]
+      ]
+    }
+  },
+  "POST /api/config/mcp/auth/clear": {
+    "parameters": [],
+    "request": [
+      "application/json"
+    ],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "object"
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
+        ]
+      ]
+    }
+  },
+  "POST /api/config/mcp/auth/start": {
+    "parameters": [],
+    "request": [
+      "application/json"
+    ],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "#/components/schemas/McpAuthStartResponse"
         ]
       ],
       "422": [

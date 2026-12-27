@@ -38,6 +38,7 @@ from nova.settings.parsers import (
     _parse_hooks_config,
     _parse_learning_config,
     _parse_loops_config,
+    _parse_mcp_trust_project_servers,
     _parse_orchestration_profiles,
     _parse_provider_configs,
     _parse_scratchpad_config,
@@ -122,6 +123,12 @@ class Settings:
     # handling still apply to these -- only the namespace is withheld, so the
     # exemption costs the safety properties that do not depend on the prefix.
     mcp_non_prefixed_servers: frozenset[str] = frozenset()
+
+    # Whether the project layer (<workspace>/.mcp.json) may contribute MCP
+    # servers. Off by default: that file arrives with a cloned repository, so
+    # loading it is trusting whoever authored the checkout. See
+    # `nova.mcp.scopes`.
+    mcp_trust_project_servers: bool = False
 
     # Context compaction thresholds.
     compaction: CompactionSettings = field(default_factory=CompactionSettings)
@@ -218,6 +225,9 @@ class Settings:
             if isinstance(non_prefixed_raw, list)
             else frozenset()
         )
+        mcp_trust_project_servers = _parse_mcp_trust_project_servers(
+            config_payload.get("mcp_trust_project_servers")
+        )
         approval_review = _parse_approval_review_config(
             config_payload.get("approval_review")
         )
@@ -257,6 +267,7 @@ class Settings:
             mcp_servers=mcp_servers,
             mcp_prefix_tool_names=mcp_prefix_tool_names,
             mcp_non_prefixed_servers=mcp_non_prefixed_servers,
+            mcp_trust_project_servers=mcp_trust_project_servers,
             compaction=compaction,
             transcription=transcription,
             tts=tts,
