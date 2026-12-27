@@ -666,6 +666,29 @@ class ConfigService:
     # live stdio subprocess mid-session is a risk the connection test exists to
     # make unnecessary. The UI says as much.
 
+    def set_mcp_trust_project_servers(self, trusted: object) -> bool:
+        """Write the top-level trust flag, touching no other key.
+
+        Args:
+            trusted: Must be a real ``bool``; anything else is refused so a
+                caller sending ``"true"`` or ``1`` gets a 400 rather than a
+                silent coercion of a security-relevant setting.
+
+        Returns:
+            The value written.
+
+        Raises:
+            ConfigValidationError: When ``trusted`` is not a bool.
+        """
+        if type(trusted) is not bool:
+            raise ConfigValidationError(
+                "'mcp_trust_project_servers' must be a boolean."
+            )
+        payload = _load_config_payload(self._config_path)
+        payload["mcp_trust_project_servers"] = trusted
+        _write_json(self._config_path, payload)
+        return trusted
+
     def _mcp_servers(self, payload: dict[str, Any]) -> dict[str, Any]:
         servers = payload.setdefault("mcp_servers", {})
         if not isinstance(servers, dict):

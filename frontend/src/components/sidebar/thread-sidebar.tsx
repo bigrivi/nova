@@ -2,6 +2,7 @@
 
 import {
     ChevronRightIcon,
+    DownloadIcon,
     FolderIcon,
     Loader2Icon,
     MessageCircleIcon,
@@ -35,6 +36,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useMacHiddenTitlebar } from "@/lib/desktop-chrome";
+import { downloadSessionExport } from "@/lib/nova-api";
 import { cn } from "@/lib/utils";
 import type { NovaProject, NovaThreadSummary } from "@/types/nova";
 
@@ -316,6 +318,16 @@ const ThreadRow = memo(function ThreadRow({
                         >
                             <PinIcon className="size-4 text-pin" />
                             {t(thread.pinned ? "sidebar.unpin" : "sidebar.pin")}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                            onSelect={() => {
+                                void downloadSessionExport(thread.id).catch(() =>
+                                    showToast(t("sidebar.exportFailedToast")),
+                                );
+                            }}
+                        >
+                            <DownloadIcon className="size-4" />
+                            {t("sidebar.export")}
                         </DropdownMenuItem>
                         <DropdownMenuItem
                             onSelect={(event) => {

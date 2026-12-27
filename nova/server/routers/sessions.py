@@ -10,10 +10,16 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from novakit.llm.provider import Message
 
 from nova.server.deps import get_session_service
+from nova.server.export import (
+    export_filename,
+    format_session_jsonl,
+    format_session_markdown,
+)
 from nova.server.schemas import (
     BtwRequest,
     BtwResponse,
@@ -135,6 +141,47 @@ async def session_messages(
     session_id: str, sessions: SessionService = Depends(get_session_service)
 ) -> MessageListResponse:
     return await sessions.list_messages(session_id)
+
+
+@router.get(
+    "/api/sessions/{session_id}/export",
+    responses={
+        200: {
+            "content": {
+                "text/markdown; charset=utf-8": {},
+                "application/x-ndjson": {},
+            }
+        }
+    },
+)
+async def export_session(
+    session_id: str,
+    sessions: SessionService = Depends(get_session_service),
+    export_format: str = Query(default="md", alias="format"),
+) -> Response:
+    """Download the whole visible history as markdown (default) or JSONL."""
+    if export_format not in ("md", "jsonl"):
+        raise HTTPException(
+            status_code=400, detail=f"Unknown export format '{export_format}'"
+        )
+    listing = await sessions.list_sessions()
+    summary = next((item for item in listing.items if item.id == session_id), None)
+    if summary is None:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
+    history = await sessions.list_messages(session_id)
+    records = [item.model_dump() for item in history.items]
+    filename = export_filename(summary.title, session_id, export_format)
+    if export_format == "md":
+        body = format_session_markdown(summary.title, records, session_id=session_id)
+        media_type = "text/markdown; charset=utf-8"
+    else:
+        body = format_session_jsonl(records)
+        media_type = "application/x-ndjson"
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.post("/api/sessions/{session_id}/fork")

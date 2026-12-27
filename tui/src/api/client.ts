@@ -68,6 +68,21 @@ export async function send(path: string, init?: RequestInit): Promise<void> {
     await parseJson<unknown>(await fetch(buildUrl(path), init));
 }
 
+/** Fetch a path as text, raising the backend's error message on failure. */
+export async function requestText(
+    path: string,
+    init?: RequestInit,
+): Promise<{ text: string; contentDisposition: string | null }> {
+    const response = await fetch(buildUrl(path), init);
+    if (!response.ok) {
+        throw new Error(await parseErrorMessage(response));
+    }
+    return {
+        text: await response.text(),
+        contentDisposition: response.headers.get("content-disposition"),
+    };
+}
+
 /** JSON request body init for the mutating endpoints. */
 export function jsonInit(method: string, body: unknown): RequestInit {
     return {

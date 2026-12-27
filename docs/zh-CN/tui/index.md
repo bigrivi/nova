@@ -57,6 +57,7 @@ cd tui && bun install && bun run build
 | `/help` | 查看全部命令与快捷键 |
 | `/sessions` | 浏览、加载和删除会话（ctrl+d 连按两次） |
 | `/rename <name>` | 重命名当前会话 |
+| `/export [md\|jsonl] [path]` | 把当前会话导出为 Markdown 或 JSONL 文件（缺省写工作区根目录） |
 | `/clear` | 清屏 |
 | `/connect` | 连接提供方并发现它的模型 |
 | `/models` | 显示可用模型 |

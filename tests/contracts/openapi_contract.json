@@ -305,6 +305,18 @@
       ]
     }
   },
+  "GET /api/config/mcp/trust-project": {
+    "parameters": [],
+    "request": [],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "#/components/schemas/McpTrustProjectResponse"
+        ]
+      ]
+    }
+  },
   "GET /api/events": {
     "parameters": [],
     "request": [],
@@ -673,6 +685,43 @@
         [
           "application/json",
           "object"
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
+        ]
+      ]
+    }
+  },
+  "GET /api/sessions/{session_id}/export": {
+    "parameters": [
+      [
+        "format",
+        "query",
+        false
+      ],
+      [
+        "session_id",
+        "path",
+        true
+      ]
+    ],
+    "request": [],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          null
+        ],
+        [
+          "application/x-ndjson",
+          null
+        ],
+        [
+          "text/markdown; charset=utf-8",
+          null
         ]
       ],
       "422": [
@@ -1313,6 +1362,26 @@
         [
           "application/json",
           "#/components/schemas/McpTestResponse"
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
+        ]
+      ]
+    }
+  },
+  "POST /api/config/mcp/trust-project": {
+    "parameters": [],
+    "request": [
+      "application/json"
+    ],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "#/components/schemas/McpTrustProjectResponse"
         ]
       ],
       "422": [

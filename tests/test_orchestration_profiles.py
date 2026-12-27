@@ -7,11 +7,12 @@ import json
 
 import pytest
 
-from nova.app.runtime import profile_route, resolve_route
+from nova.app.runtime import build_agent, profile_route, resolve_route
 from nova.settings import (
     OrchestrationProfiles,
     Settings,
     _parse_orchestration_profiles,
+    get_settings,
 )
 
 
@@ -131,3 +132,119 @@ def test_profile_beats_record_but_loses_to_request(settings_factory):
         ),
     )
     assert (provider, model) == ("first", "first-model")
+
+
+class _SessionSource:
+    """A data source serving one canned session row."""
+
+    def __init__(self, row: dict) -> None:
+        self._row = row
+
+    async def get_session(self, session_id: str) -> dict:
+        return dict(self._row)
+
+
+def _prepare_main_profile(settings_factory, *, with_profile: bool) -> None:
+    settings_factory("first", "second", "third")
+    settings = get_settings()
+    object.__setattr__(
+        settings,
+        "orchestration_profiles",
+        OrchestrationProfiles(
+            active="p" if with_profile else "",
+            profiles={
+                "p": {"main": "second/second-model"}
+            }
+            if with_profile
+            else {},
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_main_profile_beats_echoed_session_route(settings_factory):
+    _prepare_main_profile(settings_factory, with_profile=True)
+    agent = await build_agent(
+        agent_key="main",
+        provider="first",
+        model="first-model",
+        session_id="s1",
+        data_source=_SessionSource(
+            {"provider": "first", "model": "first-model"}
+        ),
+    )
+    assert (agent.config.provider, agent.config.model) == (
+        "second",
+        "second-model",
+    )
+
+
+@pytest.mark.asyncio
+async def test_main_explicit_request_beats_profile_and_session(
+    settings_factory,
+):
+    _prepare_main_profile(settings_factory, with_profile=True)
+    agent = await build_agent(
+        agent_key="main",
+        provider="third",
+        model="third-model",
+        session_id="s1",
+        data_source=_SessionSource(
+            {"provider": "first", "model": "first-model"}
+        ),
+    )
+    assert (agent.config.provider, agent.config.model) == (
+        "third",
+        "third-model",
+    )
+
+
+@pytest.mark.asyncio
+async def test_main_echoed_session_wins_without_profile(settings_factory):
+    _prepare_main_profile(settings_factory, with_profile=False)
+    agent = await build_agent(
+        agent_key="main",
+        provider="first",
+        model="first-model",
+        session_id="s1",
+        data_source=_SessionSource(
+            {"provider": "first", "model": "first-model"}
+        ),
+    )
+    assert (agent.config.provider, agent.config.model) == (
+        "first",
+        "first-model",
+    )
+
+
+@pytest.mark.asyncio
+async def test_main_empty_request_lets_profile_beat_session(settings_factory):
+    _prepare_main_profile(settings_factory, with_profile=True)
+    agent = await build_agent(
+        agent_key="main",
+        provider=None,
+        model=None,
+        session_id="s1",
+        data_source=_SessionSource(
+            {"provider": "first", "model": "first-model"}
+        ),
+    )
+    assert (agent.config.provider, agent.config.model) == (
+        "second",
+        "second-model",
+    )
+
+
+@pytest.mark.asyncio
+async def test_sub_agent_profile_precedence_unchanged(settings_factory):
+    _prepare_main_profile(settings_factory, with_profile=True)
+    agent = await build_agent(
+        agent_key="main",
+        is_sub_agent=True,
+        provider="third",
+        model="third-model",
+    )
+    assert (agent.config.provider, agent.config.model) == (
+        "second",
+        "second-model",
+    )

@@ -5,7 +5,9 @@ import { Loader2Icon, PencilIcon, PlusIcon } from "lucide-react";
 import {
     clearMcpAuth,
     getMcpAuthStatus,
+    getMcpTrustProject,
     listMcpServers,
+    setMcpTrustProject,
     startMcpAuth,
 } from "../../../lib/nova-api";
 import { cn } from "../../../lib/utils";
@@ -16,6 +18,7 @@ import type {
 import { Button } from "../../ui/button";
 import { McpServerDialog } from "./server-dialog";
 import {
+    scopeOf,
     serverTarget,
     type NovaMcpServerRecord,
 } from "./types";
@@ -104,6 +107,8 @@ export function McpManagerContent({
     >({});
     const [authNotice, setAuthNotice] = useState<string | null>(null);
     const [authBusy, setAuthBusy] = useState<string | null>(null);
+    const [trustProject, setTrustProject] = useState(false);
+    const [trustBusy, setTrustBusy] = useState(false);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [editing, setEditing] = useState<NovaMcpServerRecord | undefined>();
@@ -118,6 +123,26 @@ export function McpManagerContent({
             setAuthStatuses(await getMcpAuthStatus());
         } catch {
             setAuthStatuses({});
+        }
+        try {
+            setTrustProject(await getMcpTrustProject());
+        } catch {
+            setTrustProject(false);
+        }
+    };
+
+    const handleTrustToggle = async () => {
+        setTrustBusy(true);
+        setAuthNotice(null);
+        try {
+            setTrustProject(await setMcpTrustProject(!trustProject));
+            await refresh();
+        } catch (error: unknown) {
+            setAuthNotice(
+                error instanceof Error ? error.message : String(error),
+            );
+        } finally {
+            setTrustBusy(false);
         }
     };
 
@@ -195,6 +220,37 @@ export function McpManagerContent({
                 </Button>
             </div>
 
+            <div className="flex shrink-0 items-start justify-between gap-4 rounded-lg border bg-card p-3">
+                <div className="min-w-0">
+                    <h4 className="text-[13px] font-semibold">
+                        {t("mcp.trustProject")}
+                    </h4>
+                    <p className="mt-1 text-[12px] leading-snug text-muted-foreground">
+                        {t("mcp.trustProjectDescription")}
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    role="switch"
+                    aria-checked={trustProject}
+                    aria-label={t("mcp.trustProject")}
+                    disabled={trustBusy || loading}
+                    onClick={() => void handleTrustToggle()}
+                    className={cn(
+                        "relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors after:absolute after:-inset-3 after:content-['']",
+                        trustProject ? "bg-brand" : "bg-muted",
+                    )}
+                >
+                    <span
+                        aria-hidden
+                        className={cn(
+                            "absolute top-[3px] size-4 rounded-full bg-white shadow transition-all",
+                            trustProject ? "left-[18px]" : "left-[3px]",
+                        )}
+                    />
+                </button>
+            </div>
+
             {loading ? (
                 <p className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
                     <Loader2Icon className="size-4 animate-spin" />
@@ -223,6 +279,9 @@ export function McpManagerContent({
                                     <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                                         {t(`mcp.transport_${server.transport}`)}
                                     </span>
+                                    <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                                        {t(`mcp.scope_${scopeOf(server)}`)}
+                                    </span>
                                     <StatusBadge server={server} />
                                     {server.transport === "http" ? (
                                         <AuthBadge
@@ -236,6 +295,12 @@ export function McpManagerContent({
                                 {/* A server that cannot be reached has no tools
                                     at all, so this is the only symptom there is.
                                     Without it the tools just stop existing. */}
+                                {scopeOf(server) === "project" &&
+                                server.active === false ? (
+                                    <p className="mt-1 text-[11px] text-muted-foreground">
+                                        {t("mcp.notLoadedUntrusted")}
+                                    </p>
+                                ) : null}
                                 {server.error ? (
                                     <p className="mt-1 text-[11px] break-words text-destructive">
                                         {t("mcp.connectionFailed", {

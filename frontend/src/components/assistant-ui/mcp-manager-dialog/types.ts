@@ -1,5 +1,6 @@
 import type {
     McpKeyValue,
+    McpScope,
     McpTransportKind,
     NovaMcpServerInput,
     NovaMcpServerRecord,
@@ -7,16 +8,27 @@ import type {
 
 export type {
     McpKeyValue,
+    McpScope,
     McpTransportKind,
     NovaMcpServerInput,
     NovaMcpServerRecord,
 };
+
+export const SCOPE_VALUES: readonly McpScope[] = ["user", "project", "local"];
+
+/** A record's layer, defaulting to user for older responses. */
+export function scopeOf(record: NovaMcpServerRecord): McpScope {
+    return record.scope && SCOPE_VALUES.includes(record.scope)
+        ? record.scope
+        : "user";
+}
 
 /**
  * The server form's state, in the shape the user thinks in: a name, a way to
  * reach the server, and the parts belonging to that way.
  */
 export type McpFormState = {
+    scope: McpScope;
     name: string;
     transport: McpTransportKind;
     command: string;
@@ -34,6 +46,7 @@ export const TRANSPORT_VALUES: readonly McpTransportKind[] = [
 
 export function defaultFormState(): McpFormState {
     return {
+        scope: "user",
         name: "",
         transport: "stdio",
         command: "",
@@ -60,6 +73,7 @@ export function formStateFromRecord(
         return defaultFormState();
     }
     return {
+        scope: scopeOf(record),
         name: record.name,
         transport: record.transport,
         command: record.command,
@@ -76,6 +90,7 @@ export function formStateFromRecord(
  */
 export function toInput(state: McpFormState): NovaMcpServerInput {
     return {
+        scope: state.scope,
         name: state.name.trim(),
         command:
             state.transport === "stdio" ? state.command.trim() : "",

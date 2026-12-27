@@ -68,6 +68,7 @@ The server port defaults to `51789` and can be set with `server.port` in `~/.nov
 | `/help` | Show all commands and keyboard shortcuts |
 | `/sessions` | Browse, load and delete sessions (ctrl+d twice) |
 | `/rename <name>` | Rename the current session |
+| `/export [md\|jsonl] [path]` | Export this session to a markdown or JSONL file (defaults to the workspace root) |
 | `/clear` | Clear the screen |
 | `/connect` | Connect a provider and discover its models |
 | `/models` | Show available models |

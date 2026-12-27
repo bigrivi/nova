@@ -51,6 +51,7 @@ ROUTES = {
     "PATCH /api/sessions/{session_id}",
     "DELETE /api/sessions/{session_id}",
     "GET /api/sessions/{session_id}/messages",
+    "GET /api/sessions/{session_id}/export",
     "POST /api/sessions/{session_id}/messages/{message_id}/edit",
     "GET /api/sessions/{session_id}/context",
     "GET /api/stats",
@@ -103,6 +104,8 @@ ROUTES = {
     "POST /api/config/mcp/auth/clear",
     "POST /api/config/mcp/auth/start",
     "GET /api/config/mcp/auth/callback",
+    "GET /api/config/mcp/trust-project",
+    "POST /api/config/mcp/trust-project",
     "POST /api/registry/refresh",
     # memories, permissions, git, filesystem
     "GET /api/memories",

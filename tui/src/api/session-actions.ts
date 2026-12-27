@@ -3,7 +3,7 @@
  *  Separate from `nova-api.ts` because these mutate the session history rather
  *  than the catalog, and the caller has to reload what they changed.
  */
-import { jsonInit, request } from "./client.ts";
+import { jsonInit, request, requestText } from "./client.ts";
 import type { NovaAttachmentData } from "./types.ts";
 
 /** Compact the session now. `compacted: false` means there was nothing to do. */
@@ -46,6 +46,21 @@ export async function forkSession(
         `/api/sessions/${sessionId}/fork`,
         jsonInit("POST", { message_id: messageId || undefined }),
     );
+}
+
+/** The whole visible history as text, plus the download filename the server
+ *  offered in Content-Disposition (null when it offered none). */
+export async function exportSession(
+    sessionId: string,
+    format: "md" | "jsonl",
+): Promise<{ text: string; filename: string | null }> {
+    const { text, contentDisposition } = await requestText(
+        `/api/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`,
+    );
+    const match =
+        /filename="([^"]+)"/.exec(contentDisposition ?? "") ??
+        /filename=([^;]+)/.exec(contentDisposition ?? "");
+    return { text, filename: match?.[1]?.trim().replace(/^"|"$/g, "") || null };
 }
 
 /** Ask a side question about a session; the answer never enters its history. */

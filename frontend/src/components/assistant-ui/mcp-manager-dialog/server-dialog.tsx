@@ -27,6 +27,7 @@ import {
     SelectValue,
 } from "../../ui/select";
 import {
+    SCOPE_VALUES,
     TRANSPORT_VALUES,
     formStateFromRecord,
     inputClassName,
@@ -231,7 +232,7 @@ export function McpServerDialog({
         }
         setSaving(true);
         try {
-            onMutated(await deleteMcpServer(server.name));
+            onMutated(await deleteMcpServer(server.name, form.scope));
             setConfirmingDelete(false);
             onOpenChange(false);
         } catch (caught) {
@@ -274,6 +275,43 @@ export function McpServerDialog({
                             placeholder={t("mcp.namePlaceholder")}
                         />
                     </label>
+
+                    <div className="space-y-1">
+                        <span className="text-xs font-medium text-foreground">
+                            {t("mcp.scope")}
+                        </span>
+                        <Select
+                            value={form.scope}
+                            onValueChange={(value) =>
+                                patch({ scope: value as McpFormState["scope"] })
+                            }
+                            disabled={busy || isEdit}
+                        >
+                            <SelectTrigger
+                                className="h-9 w-full rounded-lg"
+                                aria-label={t("mcp.scope")}
+                            >
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {SCOPE_VALUES.map((value) => (
+                                    <SelectItem key={value} value={value}>
+                                        {t(`mcp.scope_${value}`)}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                        {isEdit ? (
+                            <p className="text-[11px] leading-snug text-muted-foreground">
+                                {t("mcp.scopeEditHint")}
+                            </p>
+                        ) : null}
+                        {form.scope === "project" ? (
+                            <p className="text-[11px] leading-snug text-muted-foreground">
+                                {t("mcp.projectSecretHint")}
+                            </p>
+                        ) : null}
+                    </div>
 
                     <div className="space-y-1">
                         <span className="text-xs font-medium text-foreground">

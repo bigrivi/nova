@@ -58,6 +58,13 @@ export const COMMANDS: CommandSpec[] = [
         aliases: [],
     },
     {
+        id: "export",
+        label: "Export",
+        description: "Export this session to a markdown or JSONL file",
+        usage: "/export [md|jsonl] [path]",
+        aliases: [],
+    },
+    {
         id: "clear",
         label: "Clear",
         description: "Clear the screen",

@@ -35,14 +35,50 @@ model name refer to entries under `providers` in the same file; see
 Resolution lives in `nova/app/runtime.py:resolve_route`. For each agent, the
 first source that names a model wins:
 
-1. Explicit `provider` and `model` fields on the request.
+1. An explicit request route: a complete `provider`/`model` pair on the
+   request that **differs** from the session's pinned pair.
 2. The session's pinned model — what the model selector writes.
 3. The **active profile** route for that agent key (or the `"*"` wildcard).
 4. The agent definition's model (`IDENTITY.md` frontmatter; see `PATCH /api/agents/{key}`).
 5. The default provider.
 
-A profile therefore overrides an agent definition's default model, but never an
-explicit request or a session pin.
+One refinement for the main agent: a request that merely **echoes** the
+session's pinned pair — as the TUI does on every turn, re-sending the route
+stored in its model selector — is not an explicit choice for this turn, so
+the active profile beats the session pin (the order becomes profile >
+session pin > definition). The same applies when the request carries no
+complete pair at all (either `provider` or `model` empty): the pair does not
+count as a route, and the profile beats the session pin. Only a request that
+explicitly asks for a *different* route than the one pinned wins over the
+profile for that turn. A profile therefore overrides an agent definition's
+default model and a session pin it is merely echoing, but never an explicit,
+different request route. Sub-agent precedence is unchanged: profile >
+definition > the route inherited from the caller.
+
+## Planning/implementation split { #planning-implementation-split }
+
+Route the planning agent to a strong model at high effort and the main agent
+to a fast one, from a single profile:
+
+```json
+"orchestration_profiles": {
+  "active": "base",
+  "profiles": {
+    "base": {"plan": "prov/strong@high", "main": "prov2/fast"}
+  }
+}
+```
+
+This takes effect on the main agent whenever the session has no explicit,
+different route for the turn — including the usual TUI case, where each
+chat request re-sends the session's pinned `provider`/`model`. A request
+that explicitly names a different route still wins for that turn (see
+[Route Precedence](#route-precedence)).
+
+Resume semantics change accordingly: for an agent with a profile entry, a
+resumed session now follows the profile instead of the model it was pinned
+to when it was first run. Sessions for agents without a profile entry keep
+their pinned model as before.
 
 ## `@effort` Variant
 
@@ -82,8 +118,12 @@ untouched.
 ## When It Takes Effect
 
 The route is resolved when a session is built, so switching the active profile
-(or editing a profile) applies to **new sessions only**. Existing sessions keep
-the model they started with, the same freeze that applies to the prompt.
+(or editing a profile) applies to **new sessions** — and, for an agent with a
+profile entry, to **resumed sessions** too: they follow the profile rather
+than the model they were pinned to (see
+[Planning/implementation split](#planning-implementation-split)). Agents
+without a profile entry keep the model their session started with, the same
+freeze that applies to the prompt.
 
 ## Not a Provider Preset
 

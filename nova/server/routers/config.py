@@ -49,6 +49,8 @@ from nova.server.schemas import (
     McpSkippedTool,
     McpTestRequest,
     McpTestResponse,
+    McpTrustProjectRequest,
+    McpTrustProjectResponse,
     ModelCreateRequest,
     ModelDeleteRequest,
     ModelListResponse,
@@ -699,6 +701,41 @@ async def mcp_auth_status(
         for scoped in service.list_mcp_servers_scoped()
     }
     return {"servers": servers}
+
+
+@router.get("/api/config/mcp/trust-project", response_model=McpTrustProjectResponse)
+async def mcp_trust_project(
+    settings: Settings = Depends(get_settings),
+) -> McpTrustProjectResponse:
+    return McpTrustProjectResponse(
+        trusted=settings.mcp_trust_project_servers is True
+    )
+
+
+@router.post(
+    "/api/config/mcp/trust-project", response_model=McpTrustProjectResponse
+)
+async def set_mcp_trust_project(
+    body: McpTrustProjectRequest,
+    http_request: Request,
+    settings: Settings = Depends(get_settings),
+) -> McpTrustProjectResponse:
+    """Persist the project-trust flag, then reconnect like any MCP change.
+
+    Only the one top-level key is written; the reload is the same path every
+    other MCP mutation takes, because flipping trust changes the effective
+    server set (project servers join it, or leave it) immediately.
+    """
+    from nova.app.runtime import reload_mcp_servers
+
+    service = ConfigService(settings)
+    try:
+        trusted = service.set_mcp_trust_project_servers(body.trusted)
+    except ConfigValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    refresh_settings(http_request)
+    await reload_mcp_servers()
+    return McpTrustProjectResponse(trusted=trusted)
 
 
 @router.post("/api/config/mcp/auth/clear", response_model=dict)

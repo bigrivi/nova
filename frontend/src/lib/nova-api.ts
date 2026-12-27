@@ -448,11 +448,29 @@ export async function updateMcpServer(
 
 export async function deleteMcpServer(
     name: string,
+    scope: NovaMcpServerInput["scope"] = "user",
 ): Promise<NovaMcpServerRecord[]> {
     return (await postJson<JsonResponse<NovaMcpServerRecord>>(
         "/api/config/mcp/delete",
-        { name },
+        { name, scope },
     )).items;
+}
+
+/** Whether this repository's project MCP servers may load. */
+export async function getMcpTrustProject(): Promise<boolean> {
+    const payload = await parseJson<{ trusted: boolean }>(
+        await apiFetch("/api/config/mcp/trust-project"),
+    );
+    return payload.trusted;
+}
+
+/** Persist the trust flag; the caller refreshes the list afterwards. */
+export async function setMcpTrustProject(trusted: boolean): Promise<boolean> {
+    const payload = await postJson<{ trusted: boolean }>(
+        "/api/config/mcp/trust-project",
+        { trusted },
+    );
+    return payload.trusted;
 }
 
 /**
@@ -866,6 +884,47 @@ export async function deleteSession(
     if (!response.ok) {
         throw new Error(await parseErrorMessage(response));
     }
+}
+
+export type SessionExportFormat = "md" | "jsonl";
+
+function exportFilenameFromResponse(
+    response: Response,
+    sessionId: string,
+    format: SessionExportFormat,
+): string {
+    const disposition = response.headers.get("content-disposition") ?? "";
+    const match =
+        /filename="([^"]+)"/.exec(disposition) ??
+        /filename=([^;]+)/.exec(disposition);
+    const name = match?.[1]?.trim().replace(/^"|"$/g, "");
+    return name || `${sessionId.slice(0, 8)}.${format}`;
+}
+
+/** Download the whole session (markdown by default) via a temporary anchor. */
+export async function downloadSessionExport(
+    sessionId: string,
+    format: SessionExportFormat = "md",
+): Promise<string> {
+    const response = await apiFetch(
+        `/api/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`,
+    );
+    if (!response.ok) {
+        throw new Error(await parseErrorMessage(response));
+    }
+    const filename = exportFilenameFromResponse(response, sessionId, format);
+    const url = URL.createObjectURL(await response.blob());
+    try {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+    return filename;
 }
 
 export async function listMemories(): Promise<NovaMemoryRecord[]> {

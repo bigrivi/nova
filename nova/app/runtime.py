@@ -511,6 +511,13 @@ async def build_agent(
     temperature: float | None = None,
     workspace_dir: str | None = None,
 ) -> Agent:
+    """Build the agent for one turn, resolving its provider/model route.
+
+    Sub-agents resolve profile > definition > caller. The main agent
+    resolves explicit-request > session > profile > definition, except
+    that a request merely echoing the session pin (or carrying no complete
+    provider/model pair) lets the profile beat the session pin.
+    """
     settings = get_settings()
 
     from nova.plugins.manager import ensure_plugins_loaded, get_plugin_marker
@@ -548,21 +555,45 @@ async def build_agent(
             ),
         )
     else:
-        # Request beats session beats agent. The session tier is what makes a
-        # resumed conversation run on the model it was run with, instead of
-        # silently following the agent to whatever it points at now.
+        # Route precedence for the main agent: an explicit request route (a
+        # complete provider/model pair this turn that differs from the
+        # session's pinned pair) beats the session pin, which beats the
+        # active profile, which beats the agent definition. When the request
+        # merely echoes the session pin -- as the TUI does every turn -- or
+        # carries no complete pair at all, the profile beats the session pin
+        # instead, so a configured profile is not shadowed by its own echo.
+        # A pair with either side empty is not a matching pair, mirroring
+        # ``resolve_route``. The session tier is what makes a resumed
+        # conversation run on the model it was run with, instead of silently
+        # following the agent to whatever it points at now.
         profile_provider, profile_model, profile_effort = profile_route(
             settings, agent_key
         )
-        resolved_provider, resolved_model = resolve_route(
-            settings,
-            (
-                (provider, model),
-                (session_route.get("provider"), session_route.get("model")),
-                (profile_provider, profile_model),
-                (definition.provider, definition.model),
-            ),
+        session_provider = session_route.get("provider")
+        session_model = session_route.get("model")
+        request_pair = (str(provider or "").strip(), str(model or "").strip())
+        session_pair = (
+            str(session_provider or "").strip(),
+            str(session_model or "").strip(),
         )
+        profile_tier = (profile_provider, profile_model)
+        session_tier = (session_provider, session_model)
+        definition_tier = (definition.provider, definition.model)
+        if all(request_pair) and request_pair != session_pair:
+            tiers = (
+                (provider, model),
+                session_tier,
+                profile_tier,
+                definition_tier,
+            )
+        else:
+            tiers = (
+                profile_tier,
+                session_tier,
+                (provider, model),
+                definition_tier,
+            )
+        resolved_provider, resolved_model = resolve_route(settings, tiers)
 
     if not resolved_provider or not resolved_model:
         raise ValueError(

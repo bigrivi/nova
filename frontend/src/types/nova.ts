@@ -224,9 +224,11 @@ export type NovaMcpServerRecord = {
     url: string;
     env_keys: string[];
     header_keys: string[];
-    /** OAuth as configured, minus the secret; absent on older responses. */
-    scope?: string;
+    /** The layer the winning config came from; absent on older responses. */
+    scope?: McpScope;
+    /** False only for a project server under an untrusted project layer. */
     active?: boolean;
+    /** OAuth as configured, minus the secret; absent on older responses. */
     oauth_client_id?: string;
     oauth_authorization_endpoint?: string;
     oauth_token_endpoint?: string;
@@ -252,8 +254,12 @@ export type McpKeyValue = {
     value: string;
 };
 
+/** The layer a server is written to / read from. */
+export type McpScope = "user" | "project" | "local";
+
 /** The form's payload, for add, update and test alike. */
 export type NovaMcpServerInput = {
+    scope: McpScope;
     name: string;
     command: string;
     args: string[];

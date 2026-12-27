@@ -10,6 +10,7 @@ import { goalOpenSession } from "../lib/goal.ts";
 import { loopOpenSession } from "../lib/loop.ts";
 import { worktreeOpenSession } from "../lib/worktree.ts";
 import { errorText } from "../lib/errors.ts";
+import { exportOpenSession } from "../lib/export-session.ts";
 import { forkOpenSession } from "../lib/fork-session.ts";
 import { initMemoryOpenSession } from "../lib/init-memory.ts";
 import {
@@ -200,6 +201,14 @@ const COMMAND_TABLE = new Map<string, CommandHandler>([
         "rename",
         (_ctx, args) =>
             runWithToast("Rename", () => renameOpenSession(args ?? ""))(
+                _ctx,
+                args,
+            ),
+    ],
+    [
+        "export",
+        (_ctx, args) =>
+            runWithToast("Export", () => exportOpenSession(args ?? ""))(
                 _ctx,
                 args,
             ),

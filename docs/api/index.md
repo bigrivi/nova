@@ -88,6 +88,10 @@ Each `MessageRecord`:
 }
 ```
 
+### `GET /api/sessions/{session_id}/export`
+
+Download the whole user-visible history as a file. Query parameter `format` is `md` (default) or `jsonl`; anything else is `400`, an unknown session is `404`. Markdown starts with `# {title}` and one `## {Role}` section per message (text only, images as `[image]`, each message capped at 8000 characters); JSONL emits one `{"role", "content", "time_created"}` object per line. The response carries `Content-Disposition: attachment; filename="{slug}.md|jsonl"`.
+
 ### `GET /api/sessions/{session_id}/context`
 
 Returns token usage for a session. This is the same estimate the compaction system uses, anchored on the provider's `tokens_input` accounting when available.

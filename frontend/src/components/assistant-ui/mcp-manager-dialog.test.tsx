@@ -35,6 +35,8 @@ vi.mock("@/lib/nova-api", () => ({
     updateMcpServer: vi.fn(),
     deleteMcpServer: vi.fn(),
     testMcpServer: vi.fn(),
+    getMcpTrustProject: vi.fn(),
+    setMcpTrustProject: vi.fn(),
 }));
 
 vi.mock("react-i18next", async (importOriginal) => {
@@ -49,6 +51,11 @@ const listMcpServersMock = vi.mocked(novaApi.listMcpServers);
 const getMcpAuthStatusMock = vi.mocked(novaApi.getMcpAuthStatus);
 const startMcpAuthMock = vi.mocked(novaApi.startMcpAuth);
 const clearMcpAuthMock = vi.mocked(novaApi.clearMcpAuth);
+const addMcpServerMock = vi.mocked(novaApi.addMcpServer);
+const updateMcpServerMock = vi.mocked(novaApi.updateMcpServer);
+const deleteMcpServerMock = vi.mocked(novaApi.deleteMcpServer);
+const getMcpTrustProjectMock = vi.mocked(novaApi.getMcpTrustProject);
+const setMcpTrustProjectMock = vi.mocked(novaApi.setMcpTrustProject);
 
 function server(
     overrides: Partial<NovaMcpServerRecord> = {},
@@ -74,6 +81,10 @@ function status(state: NovaMcpAuthStatus["state"]): NovaMcpAuthStatus {
 
 beforeAll(async () => {
     await i18n.changeLanguage("en");
+    if (!Element.prototype.scrollIntoView) {
+        Element.prototype.scrollIntoView =
+            (() => {}) as unknown as Element["scrollIntoView"];
+    }
 });
 
 beforeEach(() => {
@@ -83,6 +94,11 @@ beforeEach(() => {
     getMcpAuthStatusMock.mockResolvedValue({ remote: status("none") });
     startMcpAuthMock.mockResolvedValue("https://issuer.example/authorize?x=1");
     clearMcpAuthMock.mockResolvedValue(undefined);
+    addMcpServerMock.mockResolvedValue([]);
+    updateMcpServerMock.mockResolvedValue([]);
+    deleteMcpServerMock.mockResolvedValue([]);
+    getMcpTrustProjectMock.mockResolvedValue(false);
+    setMcpTrustProjectMock.mockImplementation(async (trusted) => trusted);
     vi.spyOn(window, "open").mockReturnValue(null);
 });
 
@@ -160,5 +176,95 @@ describe("McpManagerContent OAuth", () => {
         expect(screen.getByText("Not authorized")).toBeTruthy();
         expect(screen.getByText("Authorized")).toBeTruthy();
         expect(screen.getByText("Authorization expired")).toBeTruthy();
+    });
+
+    it("badges the scope and marks an untrusted project server as not loaded", async () => {
+        listMcpServersMock.mockResolvedValue([
+            server({ name: "proj", scope: "project", active: false }),
+            server({ name: "mine", scope: "local", active: true }),
+        ]);
+        render(<McpManagerContent />);
+
+        expect(await screen.findByText("Not loaded (untrusted project)")).toBeTruthy();
+        expect(screen.getByText("Project")).toBeTruthy();
+        expect(screen.getByText("Local")).toBeTruthy();
+    });
+
+    it("toggles project trust through the endpoint and refreshes the list", async () => {
+        getMcpTrustProjectMock
+            .mockResolvedValueOnce(false)
+            .mockResolvedValue(true);
+        setMcpTrustProjectMock.mockResolvedValue(true);
+        render(<McpManagerContent />);
+
+        const toggle = await screen.findByRole("switch", {
+            name: "Trust project servers",
+        });
+        expect(toggle.getAttribute("aria-checked")).toBe("false");
+        fireEvent.click(toggle);
+
+        await waitFor(() =>
+            expect(setMcpTrustProjectMock).toHaveBeenCalledWith(true),
+        );
+        await waitFor(() =>
+            expect(listMcpServersMock).toHaveBeenCalledTimes(2),
+        );
+        expect(toggle.getAttribute("aria-checked")).toBe("true");
+    });
+
+    it("writes the chosen scope on add", async () => {
+        render(<McpManagerContent />);
+        fireEvent.click(await screen.findByText("Add server"));
+
+        fireEvent.change(screen.getByPlaceholderText("filesystem"), {
+            target: { value: "newproj" },
+        });
+        fireEvent.change(screen.getByPlaceholderText("npx"), {
+            target: { value: "npx" },
+        });
+        fireEvent.click(screen.getByRole("combobox", { name: "Scope" }));
+        fireEvent.click(
+            await screen.findByRole("option", { name: "Project" }),
+        );
+        expect(
+            await screen.findByText(/secrets must be \{env:NAME\}/),
+        ).toBeTruthy();
+
+        const addButtons = screen.getAllByText("Add server");
+        fireEvent.click(addButtons[addButtons.length - 1]);
+
+        await waitFor(() =>
+            expect(addMcpServerMock).toHaveBeenCalledWith(
+                expect.objectContaining({ scope: "project", name: "newproj" }),
+            ),
+        );
+    });
+
+    it("keeps scope read-only while editing and saves within the original layer", async () => {
+        listMcpServersMock.mockResolvedValue([
+            server({ name: "proj", scope: "project", active: true }),
+        ]);
+        render(<McpManagerContent />);
+
+        fireEvent.click(
+            await screen.findByRole("button", { name: "Edit proj" }),
+        );
+        const scopeSelect = await screen.findByRole("combobox", {
+            name: "Scope",
+        });
+        expect(scopeSelect.hasAttribute("disabled")).toBe(true);
+        expect(
+            screen.getByText(/cannot be changed while editing/),
+        ).toBeTruthy();
+
+        fireEvent.click(screen.getByText("Save"));
+
+        await waitFor(() =>
+            expect(updateMcpServerMock).toHaveBeenCalledWith(
+                "proj",
+                expect.objectContaining({ scope: "project" }),
+            ),
+        );
+        expect(deleteMcpServerMock).not.toHaveBeenCalled();
     });
 });

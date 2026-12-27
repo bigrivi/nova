@@ -494,6 +494,21 @@ class McpServerDeleteRequest(BaseModel):
     scope: str = "user"
 
 
+class McpTrustProjectRequest(BaseModel):
+    """Whether this repository's project MCP servers may load.
+
+    ``trusted`` stays untyped (Any) on purpose: a bool field would coerce
+    ``"true"``/``1`` into acceptance, and the route must refuse anything that
+    is not a JSON boolean with a 400 instead of guessing the user's intent.
+    """
+
+    trusted: Any
+
+
+class McpTrustProjectResponse(BaseModel):
+    trusted: bool
+
+
 class McpAuthClearRequest(BaseModel):
     """Forget one server's stored OAuth token (idempotent by design)."""
 
