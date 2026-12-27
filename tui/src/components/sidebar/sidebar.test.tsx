@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 
 const { testRender } = await import("@opentui/react/test-utils");
 const { act } = await import("react");
@@ -37,6 +37,34 @@ async function settle(setup: { flush: () => Promise<void> }): Promise<void> {
     }
 }
 
+// These renders mount the whole app, whose effects fetch with no backend
+// present. Fail those requests immediately instead of letting a real
+// connection attempt land whenever the machine gets to it: under full-suite
+// load a slow failure used to arrive after a test seeded state on top of it
+// (the status bar's one-shot goal read writes null on failure).
+const originalFetch = globalThis.fetch;
+
+beforeEach(() => {
+    globalThis.fetch = (async () => {
+        throw new Error("no backend in sidebar tests");
+    }) as unknown as typeof fetch;
+});
+
+/** Flush until the frame satisfies `ready` (bounded); returns the last frame
+ *  either way, so a timeout surfaces as the assertion's received value. */
+async function waitForFrame(
+    setup: { flush: () => Promise<void>; captureCharFrame: () => string },
+    ready: (frame: string) => boolean,
+): Promise<string> {
+    let frame = setup.captureCharFrame();
+    for (let pass = 0; pass < 100 && !ready(frame); pass += 1) {
+        await setup.flush();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        frame = setup.captureCharFrame();
+    }
+    return frame;
+}
+
 async function render(width: number) {
     const setup = await testRender(
         <AppProvider>
@@ -66,6 +94,8 @@ function seed(open: boolean): void {
 }
 
 afterEach(() => {
+    globalThis.fetch = originalFetch;
+    useGoalStore.getState().clear();
     useSidebarStore.setState({ open: false });
     useTodoStore.setState({ byId: {} });
     useTabStore.getState().reset();
@@ -92,8 +122,16 @@ test("a wide terminal docks the panel beside the transcript", async () => {
 
 test("the panel shows the active goal objective", async () => {
     seed(true);
+    // Presence of the s1 entry afterwards proves this mount's one-shot goal
+    // read (which writes null on failure) has landed, so seeding below
+    // cannot be overwritten by it.
+    useGoalStore.getState().clear();
     const setup = await render(120);
-    // Seed after the initial goal refresh, which has no backend in this test.
+    for (let pass = 0; pass < 100; pass += 1) {
+        if ("s1" in useGoalStore.getState().byId) break;
+        await setup.flush();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     act(() =>
         useGoalStore.getState().setGoal("s1", {
             id: "goal-1",
@@ -110,8 +148,9 @@ test("the panel shows the active goal objective", async () => {
             transport_failures: 0,
         }),
     );
-    await settle(setup);
-    const frame = setup.captureCharFrame();
+    const frame = await waitForFrame(setup, (text) =>
+        text.includes("ship the release"),
+    );
     setup.renderer.destroy();
 
     expect(frame).toContain("Goal");
@@ -315,8 +354,9 @@ test("context usage leads the panel body", async () => {
     await act(async () => {
         useCtxStore.getState().setCtx("s1", 387451, 1000000, 39);
     });
-    await settle(setup);
-    const frame = setup.captureCharFrame();
+    const frame = await waitForFrame(setup, (text) =>
+        text.includes("387,451 tokens"),
+    );
     setup.renderer.destroy();
 
     const lines = frame.split("\n");
