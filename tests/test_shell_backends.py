@@ -2,12 +2,36 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from types import SimpleNamespace
+
 import pytest
 
-from nova.tools.shell.backends import get_backend
-from nova.tools.shell.backends.base import LocalBackend
+from nova.tools.shell.backends import (
+    get_backend,
+    register_backend,
+    registered_backends,
+    unregister_backend,
+)
+from nova.tools.shell.backends.base import LocalBackend, PreparedCommand
 from nova.tools.shell.backends.docker import DockerBackend
 from nova.tools.shell.backends.ssh import SSHBackend
+
+
+@pytest.fixture(autouse=True)
+def _clean_custom_backends() -> Iterator[None]:
+    yield
+    for name in registered_backends():
+        unregister_backend(name)
+
+
+class FakeSandboxBackend:
+    """Minimal fake custom backend for registry tests."""
+
+    name = "sandbox"
+
+    def prepare(self, command: str, cwd: str) -> PreparedCommand:
+        return PreparedCommand(argv=[command], cwd=cwd)
 
 
 def test_local_backend_builds_shell_argv() -> None:
@@ -70,3 +94,59 @@ def test_get_backend_unknown_raises() -> None:
 def test_get_backend_env_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NOVA_TERMINAL_BACKEND", "local")
     assert get_backend().name == "local"
+
+
+def test_register_custom_backend() -> None:
+    register_backend("sandbox", FakeSandboxBackend)
+    try:
+        assert registered_backends() == ("sandbox",)
+        backend = get_backend("sandbox")
+        assert isinstance(backend, FakeSandboxBackend)
+        assert backend.name == "sandbox"
+    finally:
+        unregister_backend("sandbox")
+
+
+def test_custom_backend_via_settings() -> None:
+    register_backend("sandbox", FakeSandboxBackend)
+    try:
+        settings = SimpleNamespace(terminal=SimpleNamespace(backend="sandbox"))
+        assert get_backend(settings=settings).name == "sandbox"
+    finally:
+        unregister_backend("sandbox")
+
+
+def test_registered_backends_sorted_and_normalized() -> None:
+    register_backend(" Zeta ", FakeSandboxBackend)
+    register_backend("Alpha", FakeSandboxBackend)
+    try:
+        assert registered_backends() == ("alpha", "zeta")
+    finally:
+        unregister_backend("zeta")
+        unregister_backend("alpha")
+
+
+@pytest.mark.parametrize("name", ["local", "ssh", "docker", " LOCAL "])
+def test_register_builtin_backend_raises(name: str) -> None:
+    with pytest.raises(ValueError, match="built-in"):
+        register_backend(name, FakeSandboxBackend)
+
+
+@pytest.mark.parametrize("name", ["", "   "])
+def test_register_blank_backend_name_raises(name: str) -> None:
+    with pytest.raises(ValueError):
+        register_backend(name, FakeSandboxBackend)
+
+
+def test_register_non_callable_factory_raises_type_error() -> None:
+    with pytest.raises(TypeError):
+        register_backend("sandbox", "not-callable")  # type: ignore[arg-type]
+
+
+def test_unregister_restores_unknown_name_error() -> None:
+    register_backend("sandbox", FakeSandboxBackend)
+    assert get_backend("sandbox").name == "sandbox"
+    unregister_backend("sandbox")
+    assert "sandbox" not in registered_backends()
+    with pytest.raises(ValueError, match="Unknown terminal backend"):
+        get_backend("sandbox")

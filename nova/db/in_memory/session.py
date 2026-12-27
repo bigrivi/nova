@@ -10,6 +10,7 @@ from novakit.session.models import Message
 
 from nova.db.repository import SessionStore
 from nova.db.timestamps import to_milliseconds
+from nova.identity import current_identity
 
 if TYPE_CHECKING:
     from nova.session.manager import SessionContext
@@ -24,6 +25,18 @@ class InMemorySessionMixin(SessionStore):
     async def save_session(self, session: SessionContext) -> None:
         now = int(time.time() * 1000)
         turns = self._turns_for_save(session)
+        existing = self._sessions.get(session.id)
+        identity = current_identity()
+        tenant_id = (
+            existing["tenant_id"]
+            if existing is not None and "tenant_id" in existing
+            else identity.tenant_id
+        )
+        user_id = (
+            existing["user_id"]
+            if existing is not None and "user_id" in existing
+            else identity.user_id
+        )
         self._sessions[session.id] = {
             "id": session.id,
             "agent_key": getattr(session, "agent_key", "main"),
@@ -55,6 +68,8 @@ class InMemorySessionMixin(SessionStore):
             "provider": getattr(session, "provider", None),
             "model": getattr(session, "model", None),
             "reasoning_effort": getattr(session, "reasoning_effort", None),
+            "tenant_id": tenant_id,
+            "user_id": user_id,
         }
 
     def _turns_for_save(self, session: SessionContext) -> int:

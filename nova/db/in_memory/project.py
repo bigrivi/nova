@@ -7,6 +7,7 @@ from typing import Any
 
 from nova.db.repository import ProjectStore
 from nova.db.timestamps import to_milliseconds
+from nova.identity import current_identity
 from nova.project.models import Project
 
 
@@ -18,12 +19,15 @@ class InMemoryProjectMixin(ProjectStore):
 
     async def save_project(self, project: Project) -> None:
         now = int(time.time() * 1000)
+        identity = current_identity()
         self._projects[project.id] = {
             "id": project.id,
             "name": project.name,
             "path": getattr(project, "path", None),
             "created_at": to_milliseconds(getattr(project, "created_at", now)),
             "updated_at": to_milliseconds(getattr(project, "updated_at", now)),
+            "tenant_id": identity.tenant_id,
+            "user_id": identity.user_id,
         }
 
     async def get_project(self, project_id: str) -> dict[str, Any] | None:

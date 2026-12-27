@@ -11,6 +11,7 @@ import logging
 
 from fastapi import Request
 
+from nova.identity import Identity, current_identity
 from nova.server.chat_service import ChatService
 from nova.server.context import AppContext, config_mtime
 from nova.server.request_registry import RequestRegistry
@@ -27,6 +28,14 @@ log = logging.getLogger(__name__)
 def context_of(request: Request) -> AppContext:
     """The handles this app was built with."""
     return request.app.state.context
+
+
+def get_current_identity(request: Request) -> Identity:
+    """Return the identity attached to this request, or the current one."""
+    identity = getattr(request.state, "identity", None)
+    if isinstance(identity, Identity):
+        return identity
+    return current_identity()
 
 
 def get_chat_service(request: Request) -> ChatService:

@@ -27,7 +27,7 @@ from collections.abc import Mapping
 from functools import lru_cache
 from itertools import pairwise
 from pathlib import Path
-from typing import Final, Literal, NamedTuple, cast
+from typing import Any, Final, Literal, NamedTuple, cast
 
 from nova.scratchpad import scratchpad_base
 from nova.tools import permissions
@@ -935,12 +935,14 @@ class ToolPolicy:
         return bool(self._rules or self._spec_rules)
 
 
-def load_tool_policy(path: Path | str | None = None) -> ToolPolicy:
-    """Read the ``tools`` block of the permissions file.
+def build_tool_policy(payload: dict[str, Any]) -> ToolPolicy:
+    """Build a tool policy from a permissions payload.
 
-    An absent or unreadable file yields an empty policy, which allows everything
-    -- the behaviour before this existed. Parsing and the file's location belong
-    to :mod:`nova.tools.permissions`; this only reads the keys it cares about.
+    Args:
+        payload: The parsed permissions payload.
+
+    Returns:
+        The policy described by its ``tools`` block.
 
     ``block_reads_outside_workspace`` is top-level rather than inside the
     ``tools`` block because it is a posture over every tool, the way ``mode``
@@ -948,7 +950,6 @@ def load_tool_policy(path: Path | str | None = None) -> ToolPolicy:
     literal ``true`` enables it -- ``"yes"`` silently turning on a gate stricter
     than the user meant is the failure a bool key invites.
     """
-    payload = permissions.load_permissions(path)
     tools = payload.get("tools")
     rules = (
         {name: effect for name, effect in tools.items() if isinstance(name, str)}
@@ -963,3 +964,13 @@ def load_tool_policy(path: Path | str | None = None) -> ToolPolicy:
         )
         block_reads = False
     return ToolPolicy(rules, block_reads=bool(block_reads))
+
+
+def load_tool_policy(path: Path | str | None = None) -> ToolPolicy:
+    """Read the ``tools`` block of the permissions file.
+
+    An absent or unreadable file yields an empty policy, which allows everything
+    -- the behaviour before this existed. Parsing and the file's location belong
+    to :mod:`nova.tools.permissions`; this only reads the keys it cares about.
+    """
+    return build_tool_policy(permissions.load_permissions(path))

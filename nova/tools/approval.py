@@ -8,6 +8,8 @@ from collections.abc import AsyncGenerator, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 
+from nova.audit import record_audit
+
 
 def _active_workspace() -> str | None:
     """The workspace of the turn running in this task, or None.
@@ -187,7 +189,7 @@ class ApprovalManager:
             return ""
 
         req_id = uuid.uuid4().hex[:12]
-        self._pending[req_id] = ApprovalRequest(
+        req = ApprovalRequest(
             id=req_id,
             command=command,
             description=description,
@@ -202,10 +204,22 @@ class ApprovalManager:
             target=target,
             dangerous=dangerous,
         )
+        self._pending[req_id] = req
         self._events[req_id] = asyncio.Event()
         # Stamped here, in the turn's task: `wait_with_heartbeat` may run in
         # another task where the UNATTENDED ContextVar no longer applies.
         self._unattended[req_id] = UNATTENDED.get()
+        record_audit(
+            "approval.requested",
+            action=req.rule or "approval",
+            resource=req.tool_name or req.rule or "tool",
+            outcome="pending",
+            metadata={
+                "request_id": req_id,
+                "session_id": session_id,
+                "dangerous": dangerous,
+            },
+        )
         return req_id
 
     def _granted(self, rule: str, family: str, digest: str, session_id: str) -> bool:
@@ -422,6 +436,18 @@ class ApprovalManager:
         if approved and remember and req.rule and req.session_id:
             self._grant(req.rule, req.family, req.digest, req.session_id)
             self._persist(req)
+        record_audit(
+            "approval.resolved",
+            action=req.rule or "approval",
+            resource=req.tool_name or req.rule or "tool",
+            outcome="allowed" if approved else "denied",
+            metadata={
+                "request_id": req_id,
+                "session_id": req.session_id,
+                "remember": bool(approved and remember),
+                "dangerous": req.dangerous,
+            },
+        )
         event = self._events.get(req_id)
         if event:
             event.set()

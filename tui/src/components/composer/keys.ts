@@ -7,6 +7,7 @@ import {
     historyUp,
     isNavigatingHistory,
 } from "../../lib/input-history.ts";
+import { editTextInExternalEditor } from "../../lib/external-editor.ts";
 import type { MentionCandidate } from "../../lib/mentions.ts";
 import { tryHandleViewEscape } from "../../lib/subagent-nav.ts";
 import { useChatStore } from "../../stores/chat-store.ts";
@@ -14,6 +15,7 @@ import { useEditStore } from "../../stores/edit-store.ts";
 import { cycleMode } from "../../stores/permission-store.ts";
 import { useSidebarStore } from "../../stores/sidebar-store.ts";
 import { useSubagentPanelStore } from "../../stores/subagent-panel-store.ts";
+import { useToastStore } from "../../stores/toast-store.ts";
 import { requestInterrupt } from "../../stream/chat-stream.ts";
 
 export type ComposerKeyDeps = {
@@ -28,7 +30,16 @@ export type ComposerKeyDeps = {
     acceptMention: (item: MentionCandidate) => boolean;
     refreshSuggestions: (value: string) => void;
     navigatingHistory: { current: boolean };
+    /** Renderer suspended while an external editor owns the terminal. */
+    renderer?: {
+        suspend: () => Promise<void>;
+        resume: () => Promise<void>;
+    } | null;
+    /** Text-in/text-out editor run; injectable for tests. */
+    editText?: typeof editTextInExternalEditor;
 };
+
+let externalEditorOpen = false;
 
 export function handleComposerKeyDown(
     event: KeyEvent,
@@ -46,12 +57,46 @@ export function handleComposerKeyDown(
         acceptMention,
         refreshSuggestions,
         navigatingHistory,
+        renderer,
+        editText = editTextInExternalEditor,
     } = deps;
     // Handled here as well as in App: whichever listener runs first, the
     // textarea must not insert a tab for Shift+Tab.
     if (event.shift && event.name === "tab") {
         cycleMode();
         event.preventDefault();
+        return;
+    }
+    // Ctrl+G edits the draft in $VISUAL/$EDITOR: the renderer suspends so the
+    // editor owns the real terminal, then the result replaces the draft.
+    if (event.ctrl && event.name === "g" && textarea) {
+        event.preventDefault();
+        if (externalEditorOpen) return;
+        externalEditorOpen = true;
+        const original = textarea.plainText ?? "";
+        void (async () => {
+            try {
+                const edited = await editText(original, {
+                    suspend: renderer ? () => renderer.suspend() : undefined,
+                    resume: renderer ? () => renderer.resume() : undefined,
+                });
+                if (edited === null) {
+                    useToastStore
+                        .getState()
+                        .show("External editor closed without saving — draft unchanged", 3000);
+                } else {
+                    textarea.setText(edited);
+                    textarea.cursorOffset = edited.length;
+                    textarea.focus();
+                }
+            } catch {
+                useToastStore
+                    .getState()
+                    .show("Could not open external editor — draft unchanged", 3000);
+            } finally {
+                externalEditorOpen = false;
+            }
+        })();
         return;
     }
     // Escape abandons an edit: the question keeps the text it had.

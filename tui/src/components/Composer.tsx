@@ -5,6 +5,7 @@ import {
     type KeyEvent,
     type TextareaRenderable,
 } from "@opentui/core";
+import { useRenderer } from "@opentui/react";
 import { useEffect, useRef } from "react";
 import { parseCommand } from "../commands.ts";
 import { useTheme } from "../context/theme.tsx";
@@ -42,6 +43,7 @@ export function Composer({
     placeholder?: string;
 }) {
     const theme = useTheme();
+    const renderer = useRenderer();
     const isStreaming = useChatStore((state) => state.isStreaming);
     const askActive = useAskUserStore((state) => state.active) !== null;
     const approvalPending = useApprovalStore((state) => state.pending) !== null;
@@ -163,6 +165,7 @@ export function Composer({
             acceptMention: suggestions.acceptMention,
             refreshSuggestions: suggestions.refreshSuggestions,
             navigatingHistory,
+            renderer,
         });
     }
 

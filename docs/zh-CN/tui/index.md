@@ -70,12 +70,16 @@ cd tui && bun install && bun run build
 | `/fork` | 把当前对话复制成新会话并切过去 |
 | `/diff` | 显示本次会话在 git 里的改动 |
 | `/review` | 让模型评审未提交的 diff |
+| `/btw <question>` | 就当前对话问一个侧问题；答案只显示在面板里，不写入会话记录 |
 | `/commit` | 展示提交信息后提交本次会话的改动 |
 | `/mcp` | 显示 MCP 服务及其加载到的工具 |
 | `/memory` | 查看并删除已保存的记忆 |
 | `/init` | 在工作区根目录创建起始 `AGENTS.md`（从不覆盖已有文件） |
 | `/agents`、`/create-agent`、`/delete-agent` | 管理 Agent |
 | `/quit`、`/q`、`/exit` | 退出 |
+
+往输入区粘贴超过 300 字符的纯文本会折叠成一个 `[Text#N]` 占位符，发送时再展开
+（`NOVA_COLLAPSE_PASTE=0` 可关闭）。
 
 提供方从 `/connect` 来。选一个预设——或者粘一个自定义的 OpenAI 兼容端点——同一步里
 保存提供方并发现它的模型，所以只在终端里工作的会话不必去改 `config.json`。已经有的

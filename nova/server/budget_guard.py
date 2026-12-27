@@ -26,6 +26,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from nova.audit import record_audit
+
 if TYPE_CHECKING:
     from nova.db import DataSourceProtocol
     from nova.settings import Settings
@@ -153,6 +155,19 @@ async def check_daily_budget(
             cost_limit=cost_limit,
             reason=reason,
         )
+        record_audit(
+            "budget.exceeded",
+            action="turn.start",
+            resource=entry,
+            outcome="denied",
+            metadata={
+                "tokens_used": tokens_used,
+                "cost_used": cost_used,
+                "token_limit": token_limit,
+                "cost_limit": cost_limit,
+                "reason": reason,
+            },
+        )
         raise BudgetExceeded(
             f"Daily budget exceeded: {tokens_used} tokens used today "
             f"reached the limit of {token_limit}. "
@@ -173,6 +188,19 @@ async def check_daily_budget(
             token_limit=token_limit,
             cost_limit=cost_limit,
             reason=reason,
+        )
+        record_audit(
+            "budget.exceeded",
+            action="turn.start",
+            resource=entry,
+            outcome="denied",
+            metadata={
+                "tokens_used": tokens_used,
+                "cost_used": cost_used,
+                "token_limit": token_limit,
+                "cost_limit": cost_limit,
+                "reason": reason,
+            },
         )
         raise BudgetExceeded(
             f"Daily budget exceeded: ${cost_used:.2f} spent today "

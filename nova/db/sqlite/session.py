@@ -11,6 +11,7 @@ import aiosqlite
 from nova.constants import DEFAULT_AGENT_KEY
 from nova.db.repository import SessionStore
 from nova.db.timestamps import to_milliseconds
+from nova.identity import current_identity
 
 if TYPE_CHECKING:
     from nova.session.manager import SessionContext
@@ -36,6 +37,7 @@ class SqliteSessionMixin(SessionStore):
 
     async def save_session(self, session: SessionContext) -> None:
         await self._ensure_connected()
+        identity = current_identity()
         agent_key = getattr(session, "agent_key", DEFAULT_AGENT_KEY)
         async with self._lock:
             await self._db.execute(
@@ -43,8 +45,8 @@ class SqliteSessionMixin(SessionStore):
                 (id, agent_key, title, parent_id, forked_from, fork_point_message_id,
                 summary_goal, summary_accomplished, summary_remaining,
                 created_at, updated_at, compacted_at, message_count, turn_count, metadata, workspace_dir, pinned, project_id,
-                provider, model, reasoning_effort)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                provider, model, reasoning_effort, tenant_id, user_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                 agent_key=excluded.agent_key, title=excluded.title,
                 parent_id=excluded.parent_id,
@@ -86,6 +88,8 @@ class SqliteSessionMixin(SessionStore):
                     getattr(session, "provider", None),
                     getattr(session, "model", None),
                     getattr(session, "reasoning_effort", None),
+                    identity.tenant_id,
+                    identity.user_id,
                 ),
             )
             await self._db.commit()

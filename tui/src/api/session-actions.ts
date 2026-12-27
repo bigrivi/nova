@@ -48,6 +48,17 @@ export async function forkSession(
     );
 }
 
+/** Ask a side question about a session; the answer never enters its history. */
+export async function askBtw(
+    sessionId: string,
+    question: string,
+): Promise<{ answer: string }> {
+    return request<{ answer: string }>(
+        `/api/sessions/${sessionId}/btw`,
+        jsonInit("POST", { question }),
+    );
+}
+
 /** Deliver a message to the step boundary of a running turn; it renders via
  *  the steer/wake frames instead of the local drain queue. */
 export async function steerSession(

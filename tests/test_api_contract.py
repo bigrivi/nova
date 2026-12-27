@@ -55,6 +55,7 @@ ROUTES = {
     "GET /api/sessions/{session_id}/context",
     "GET /api/stats",
     "POST /api/sessions/{session_id}/fork",
+    "POST /api/sessions/{session_id}/btw",
     "POST /api/sessions/{session_id}/compact",
     "GET /api/sessions/{session_id}/checkpoints",
     "POST /api/sessions/{session_id}/checkpoints/{checkpoint_id}/restore",

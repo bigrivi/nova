@@ -33,6 +33,8 @@ MIGRATED = {
         "provider",
         "model",
         "reasoning_effort",
+        "tenant_id",
+        "user_id",
     },
     "messages": {"provider_meta", "reasoning_effort"},
 }
@@ -98,7 +100,9 @@ class TestDdlAgreesWithMigrations:
         from nova.db.sqlite import repository as module
 
         drifted = module._DDL.replace(
-            "    model TEXT,\n    reasoning_effort TEXT\n",
+            "    model TEXT,\n    reasoning_effort TEXT,\n"
+            "    tenant_id TEXT NOT NULL DEFAULT 'default',\n"
+            "    user_id TEXT NOT NULL DEFAULT 'local'\n",
             "    model TEXT\n",
         )
         assert drifted != module._DDL, "the DDL no longer has the block to remove"

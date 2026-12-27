@@ -19,6 +19,14 @@ import secrets
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from nova.audit import record_audit
+from nova.identity import (
+    DEFAULT_IDENTITY,
+    Identity,
+    get_identity_resolver,
+    reset_identity,
+    use_identity,
+)
 from nova.settings import Settings, get_settings
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1"})
@@ -142,25 +150,60 @@ class BasicAuthMiddleware:
             return get_configured_credentials(state_settings)
         return get_configured_credentials()
 
+    @staticmethod
+    def _resolve_identity(
+        scope: Scope,
+        *,
+        path: str,
+        loopback: bool,
+        credentials: tuple[str, str] | None,
+        valid_basic: bool,
+    ) -> Identity:
+        resolver = get_identity_resolver()
+        if resolver is not None:
+            resolved = resolver.resolve(scope)
+            if isinstance(resolved, Identity):
+                return resolved
+        if path.startswith("/api") and loopback:
+            return Identity(auth_method="loopback")
+        if credentials is not None and valid_basic:
+            return Identity(user_id=credentials[0], auth_method="basic")
+        return DEFAULT_IDENTITY
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
             await self.app(scope, receive, send)
             return
         credentials = self._credentials(scope)
-        if credentials is None:
-            await self.app(scope, receive, send)
-            return
         path = scope.get("path", "")
-        if not path.startswith("/api"):
-            await self.app(scope, receive, send)
-            return
-        if is_loopback(scope):
-            await self.app(scope, receive, send)
-            return
+        loopback = is_loopback(scope)
         headers = dict(scope.get("headers", []))
         raw = headers.get(b"authorization", b"").decode("latin-1")
-        if check_basic_auth(raw, credentials):
-            await self.app(scope, receive, send)
+        valid_basic = credentials is not None and check_basic_auth(raw, credentials)
+        identity = self._resolve_identity(
+            scope,
+            path=path,
+            loopback=loopback,
+            credentials=credentials,
+            valid_basic=valid_basic,
+        )
+        scope.setdefault("state", {})["identity"] = identity
+        if (
+            credentials is not None
+            and path.startswith("/api")
+            and not loopback
+            and not valid_basic
+        ):
+            record_audit(
+                "auth.rejected", action="request", resource=path, outcome="denied"
+            )
+            response = JSONResponse(
+                {"detail": "Authentication required"}, status_code=401
+            )
+            await response(scope, receive, send)
             return
-        response = JSONResponse({"detail": "Authentication required"}, status_code=401)
-        await response(scope, receive, send)
+        token = use_identity(identity)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reset_identity(token)

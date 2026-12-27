@@ -12,17 +12,14 @@ from typing import Any
 
 from fastapi import APIRouter
 
+from nova.policy import get_policy_provider
 from nova.server.schemas import (
     PermissionPolicy,
     PermissionRuleRecord,
     SavedGrantRecord,
     ToolEffectRecord,
 )
-from nova.tools.permissions import (
-    load_permission_mode,
-    load_permissions,
-    permissions_path,
-)
+from nova.tools.permissions import permissions_path
 
 router = APIRouter()
 
@@ -35,12 +32,13 @@ async def get_permissions(workspace: str | None = None) -> PermissionPolicy:
     one there is nothing to list.
     """
     path = permissions_path()
-    payload = load_permissions(path)
+    provider = get_policy_provider()
+    payload = provider.permissions()
     shell = payload.get("shell")
     shell_block = shell if isinstance(shell, dict) else {}
 
     return PermissionPolicy(
-        mode=load_permission_mode(path),
+        mode=provider.permission_mode(),
         path=str(path),
         configured=path.is_file(),
         block_reads_outside_workspace=bool(

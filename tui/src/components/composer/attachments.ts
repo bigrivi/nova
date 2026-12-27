@@ -11,6 +11,7 @@ import {
     type PastedFile,
 } from "../../lib/attachments.ts";
 import { truncateMiddle } from "../../lib/display-width.ts";
+import { insertionForPaste } from "../../lib/paste-collapse.ts";
 
 /** Width reserved for the file name inside an attachment chip. */
 export const CHIP_NAME_WIDTH = 28;
@@ -147,7 +148,9 @@ export function useComposerAttachments({
             // Not a set of existing paths: insert the text ourselves (prose, a
             // URL, a half-copied list), which is the old paste behaviour.
             if (!files) {
-                input.insertText(text.replace(/\r\n?/g, "\n"));
+                // Long prose collapses to a [Text#N] token at the cursor;
+                // file/image pastes above keep the attachment-chip path.
+                input.insertText(insertionForPaste(text, input.plainText));
                 return;
             }
             for (const file of files) insertAttachment(file);

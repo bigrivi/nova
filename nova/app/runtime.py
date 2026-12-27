@@ -23,9 +23,9 @@ from nova.llm.providers import (
     OpenAIProvider,
     OpenAIResponsesProvider,
 )
+from nova.policy import get_policy_provider
 from nova.prompt import PromptConfig
 from nova.settings import Settings, get_settings
-from nova.tools.permissions import load_permission_mode, permissions_path
 
 log = logging.getLogger(__name__)
 
@@ -610,7 +610,7 @@ async def build_agent(
     # override wins: a headless run passes "dontAsk" so approval-gated tools are
     # refused instead of waiting on a human who is not there. The override is
     # part of the registry cache key below, so each mode keeps its own tools.
-    permission_mode = permission_mode or load_permission_mode(permissions_path())
+    permission_mode = permission_mode or get_policy_provider().permission_mode()
 
     agent_config = AgentConfig(
         model=resolved_model,

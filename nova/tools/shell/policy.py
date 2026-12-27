@@ -510,10 +510,24 @@ def apply_config(rules: RuleSet, payload: object) -> RuleSet:
 _default_cache: list[RuleSet] = []
 
 
+def reset_rule_set_cache() -> None:
+    """Drop the cached default rule set, so the next read rebuilds it."""
+    _default_cache.clear()
+
+
 def default_rule_set() -> RuleSet:
     """The process-wide rule set, assembled once from config plus defaults."""
     if not _default_cache:
-        _default_cache.append(load_rule_set(default_config_path()))
+        if os.getenv("NOVA_SHELL_RULES", "").strip():
+            _default_cache.append(load_rule_set(default_config_path()))
+        else:
+            # Lazy: nova.tools.__init__ imports this module before nova.policy
+            # finishes loading, so a top-level import would cycle.
+            from nova.policy import get_policy_provider
+
+            _default_cache.append(
+                apply_config(RuleSet.defaults(), get_policy_provider().permissions())
+            )
     return _default_cache[0]
 
 

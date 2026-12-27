@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+# shortcut: tenant columns are recorded on write but reads are not filtered yet; enforce when the multi-tenant query layer lands.
 _DDL = """
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -53,7 +54,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     metadata TEXT,
     provider TEXT,
     model TEXT,
-    reasoning_effort TEXT
+    reasoning_effort TEXT,
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    user_id TEXT NOT NULL DEFAULT 'local'
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -98,7 +101,9 @@ CREATE TABLE IF NOT EXISTS memories (
     summary TEXT NOT NULL,
     tags TEXT,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    user_id TEXT NOT NULL DEFAULT 'local'
 );
 
 CREATE INDEX IF NOT EXISTS idx_memories_updated_at ON memories(updated_at DESC);
@@ -108,7 +113,9 @@ CREATE TABLE IF NOT EXISTS projects (
     name TEXT NOT NULL,
     path TEXT,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    user_id TEXT NOT NULL DEFAULT 'local'
 );
 
 CREATE INDEX IF NOT EXISTS idx_projects_path ON projects(path);
@@ -287,7 +294,15 @@ class SqliteRepository(
         # Table and column names are literals from the map below, never caller
         # input; SQLite cannot bind identifiers, so interpolation is the only option.
         required_columns: dict[str, dict[str, str]] = {
-            "memories": {"owner_agent_key": "TEXT"},
+            "memories": {
+                "owner_agent_key": "TEXT",
+                "tenant_id": "TEXT NOT NULL DEFAULT 'default'",
+                "user_id": "TEXT NOT NULL DEFAULT 'local'",
+            },
+            "projects": {
+                "tenant_id": "TEXT NOT NULL DEFAULT 'default'",
+                "user_id": "TEXT NOT NULL DEFAULT 'local'",
+            },
             # The agent holds the default route a brand-new conversation starts
             # from, reasoning level included: without it every new chat would
             # open on whatever the provider defaults to and the pick made in
@@ -314,6 +329,8 @@ class SqliteRepository(
                 "provider": "TEXT",
                 "model": "TEXT",
                 "reasoning_effort": "TEXT",
+                "tenant_id": "TEXT NOT NULL DEFAULT 'default'",
+                "user_id": "TEXT NOT NULL DEFAULT 'local'",
             },
             "messages": {
                 "provider_meta": "TEXT",

@@ -1,6 +1,7 @@
 /** Slash command dispatch: id -> action. Adding a command means adding one
  *  entry here; App.tsx does not need to change. */
 import { resolveCommandId } from "../commands.ts";
+import { btwOpenSession } from "../lib/btw.ts";
 import type { ComposerCommandHandler } from "../components/Composer.tsx";
 import { loadModels } from "../lib/catalog.ts";
 import { compactOpenSession } from "../lib/compact-session.ts";
@@ -202,6 +203,13 @@ const COMMAND_TABLE = new Map<string, CommandHandler>([
                 _ctx,
                 args,
             ),
+    ],
+    [
+        "btw",
+        (_ctx, args) => {
+            const notice = btwOpenSession(args);
+            if (notice) useToastStore.getState().show(notice, 3000);
+        },
     ],
     ["help", openScreen({ kind: "help" })],
 ]);

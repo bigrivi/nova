@@ -9,6 +9,7 @@ from typing import Any
 import aiosqlite
 
 from nova.db.repository import MemoryStore
+from nova.identity import current_identity
 from nova.memory.models import MemoryRecord, MemorySearchFilters
 
 
@@ -23,12 +24,13 @@ class SqliteMemoryMixin(MemoryStore):
 
     async def save_memory(self, record: MemoryRecord) -> None:
         await self._ensure_connected()
+        identity = current_identity()
         async with self._lock:
             await self._db.execute(
                 """
                 INSERT OR REPLACE INTO memories
-                (id, key, scope, session_id, owner_agent_key, memory_type, content, summary, tags, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, key, scope, session_id, owner_agent_key, memory_type, content, summary, tags, created_at, updated_at, tenant_id, user_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.id,
@@ -42,6 +44,8 @@ class SqliteMemoryMixin(MemoryStore):
                     json.dumps(record.tags) if record.tags else None,
                     record.created_at,
                     record.updated_at,
+                    identity.tenant_id,
+                    identity.user_id,
                 ),
             )
             await self._db.commit()

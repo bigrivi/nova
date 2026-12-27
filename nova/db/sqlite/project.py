@@ -9,6 +9,7 @@ import aiosqlite
 
 from nova.db.repository import ProjectStore
 from nova.db.timestamps import to_milliseconds
+from nova.identity import current_identity
 from nova.project.models import Project
 
 
@@ -23,17 +24,20 @@ class SqliteProjectMixin(ProjectStore):
 
     async def save_project(self, project: Project) -> None:
         await self._ensure_connected()
+        identity = current_identity()
         async with self._lock:
             await self._db.execute(
                 """INSERT OR REPLACE INTO projects
-                (id, name, path, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?)""",
+                (id, name, path, created_at, updated_at, tenant_id, user_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 (
                     project.id,
                     project.name,
                     getattr(project, "path", None),
                     to_milliseconds(project.created_at),
                     to_milliseconds(project.updated_at),
+                    identity.tenant_id,
+                    identity.user_id,
                 ),
             )
             await self._db.commit()

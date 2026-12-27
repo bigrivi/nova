@@ -2,6 +2,7 @@
 import type { ReactNode } from "react";
 import { useScreenStore } from "../../stores/screen-store.ts";
 import { AgentsScreen } from "./AgentsScreen.tsx";
+import { BtwScreen } from "./BtwScreen.tsx";
 import { CommitScreen } from "./CommitScreen.tsx";
 import { ConnectProviderScreen } from "./ConnectProviderScreen.tsx";
 import { CreateAgentScreen } from "./CreateAgentScreen.tsx";
@@ -69,6 +70,10 @@ const SCREENS: Record<
     diff: () => <DiffScreen />,
     review: () => <ReviewScreen />,
     commit: () => <CommitScreen />,
+    btw: (screen) => {
+        if (screen.kind !== "btw") return null;
+        return <BtwScreen question={screen.question} />;
+    },
 };
 
 export function ScreenHost() {

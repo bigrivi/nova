@@ -82,12 +82,17 @@ The server port defaults to `51789` and can be set with `server.port` in `~/.nov
 | `/fork` | Copy this conversation into a new session and switch to it |
 | `/diff` | Show what this session changed in git |
 | `/review` | Ask the model to review the uncommitted diff |
+| `/btw <question>` | Ask a side question about this conversation; the answer stays off the record |
 | `/commit` | Commit this session's changes after showing the message |
 | `/mcp` | Show MCP servers and the tools they loaded |
 | `/memory` | Show and delete stored memories |
 | `/init` | Create a starter `AGENTS.md` in the workspace root (never overwrites) |
 | `/agents`, `/create-agent`, `/delete-agent` | Manage agents |
 | `/quit`, `/q`, `/exit` | Exit the app |
+
+Pasting more than 300 characters of plain text into the composer collapses it
+to a `[Text#N]` token that expands again on send (`NOVA_COLLAPSE_PASTE=0`
+turns this off).
 
 `/connect` is where a provider comes from. Pick a preset — or paste a custom
 OpenAI-compatible endpoint — and the same step saves it and discovers its models,

@@ -24,7 +24,8 @@ export type Screen =
     | { kind: "memory" }
     | { kind: "diff" }
     | { kind: "commit" }
-    | { kind: "review" };
+    | { kind: "review" }
+    | { kind: "btw"; question: string };
 
 type ScreenState = {
     current: Screen | null;

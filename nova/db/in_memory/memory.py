@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from nova.db.repository import MemoryStore
+from nova.identity import current_identity
 from nova.memory.models import MemoryRecord, MemorySearchFilters
 
 
@@ -15,6 +16,7 @@ class InMemoryMemoryMixin(MemoryStore):
     _memories: dict[str, dict[str, Any]]
 
     async def save_memory(self, record: MemoryRecord) -> None:
+        identity = current_identity()
         self._memories[record.id] = {
             "id": record.id,
             "key": record.key,
@@ -27,6 +29,8 @@ class InMemoryMemoryMixin(MemoryStore):
             "tags": json.dumps(record.tags) if record.tags else None,
             "created_at": record.created_at,
             "updated_at": record.updated_at,
+            "tenant_id": identity.tenant_id,
+            "user_id": identity.user_id,
         }
 
     async def get_memory_by_key(

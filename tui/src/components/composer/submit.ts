@@ -15,12 +15,20 @@ import {
     buildMentionCandidates,
     type MentionCandidate,
 } from "../../lib/mentions.ts";
+import {
+    formatShellResult,
+    parseBangCommand,
+    runLocalCommand,
+    type LocalShellResult,
+} from "../../lib/local-shell.ts";
+import { expandPastes } from "../../lib/paste-collapse.ts";
 import { openSubagentView } from "../../lib/subagent-nav.ts";
 import { useChatStore } from "../../stores/chat-store.ts";
 import { useEditStore } from "../../stores/edit-store.ts";
 import { useSubagentPanelStore } from "../../stores/subagent-panel-store.ts";
 import { useToastStore } from "../../stores/toast-store.ts";
 import { editAndResend, runChatStream } from "../../stream/chat-stream.ts";
+import { WORKSPACE_DIR } from "../../workspace.ts";
 import { chipOf, type AttachmentChip } from "./attachments.ts";
 import type { ComposerCommandHandler } from "./types.ts";
 
@@ -56,7 +64,10 @@ export function buildOutgoingMessage(
               ? [`Attached image: \`${displayPath(item.file.path)}\``]
               : [],
     );
-    const message = [body, ...references].filter(Boolean).join("\n");
+    // Pasted-text tokens expand for the model (and for the returned body,
+    // which is what history records); the bubble keeps the token the user saw.
+    const expandedBody = expandPastes(body);
+    const message = [expandedBody, ...references].filter(Boolean).join("\n");
     // A file-only message still needs something to show in the bubble.
     const display =
         body ||
@@ -64,7 +75,7 @@ export function buildOutgoingMessage(
             .filter((item) => item.file.kind === "file")
             .map((item) => `▧ ${item.file.name}`)
             .join(" ");
-    return { body, images, message, display };
+    return { body: expandedBody, images, message, display };
 }
 
 export type SubmitComposerOptions = {
@@ -83,6 +94,8 @@ export type SubmitComposerOptions = {
     clearComposer: () => void;
     clearAttachments: () => void;
     onCommand: ComposerCommandHandler;
+    /** Runs a `!cmd` line locally; injectable for tests. */
+    runLocal?: (command: string) => Promise<LocalShellResult>;
 };
 
 export async function submitComposer(
@@ -101,6 +114,7 @@ export async function submitComposer(
         clearComposer,
         clearAttachments,
         onCommand,
+        runLocal = (command) => runLocalCommand(command, WORKSPACE_DIR),
     } = options;
     const value = textarea?.plainText ?? "";
     // An open subagent panel owns Enter: it opens the selected child view.
@@ -117,7 +131,7 @@ export async function submitComposer(
         if (!text || isStreaming) return;
         clearComposer();
         useEditStore.getState().clear();
-        await editAndResend(editingMessageId, text);
+        await editAndResend(editingMessageId, expandPastes(text));
         return;
     }
     // Commands first: if input starts with / and is a known command (id or
@@ -177,16 +191,41 @@ export async function submitComposer(
     if (!value.trim()) {
         return;
     }
-    const { body, images, message, display } = buildOutgoingMessage(
-        value,
-        attachments,
-    );
-    if (!message) return;
-    // Only the typed prompt goes into history; the decorated `message`
-    // carries attachment lines the user never wrote.
-    if (body) rememberInput(body);
-    clearComposer();
-    clearAttachments();
+    const built = buildOutgoingMessage(value, attachments);
+    const { body, images } = built;
+    let message = built.message;
+    let display = built.display;
+    // A `!cmd` line runs locally first, then falls through the ordinary send
+    // path below with the result as the message and the typed line as the
+    // bubble text. The composer clears before the run so a long command
+    // cannot be submitted twice.
+    const bangCommand = parseBangCommand(value);
+    if (bangCommand !== null) {
+        clearComposer();
+        clearAttachments();
+        let result: LocalShellResult;
+        try {
+            result = await runLocal(bangCommand);
+        } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err);
+            useToastStore
+                .getState()
+                .show(`Shell command failed — nothing sent (${detail})`, 4000);
+            return;
+        }
+        const suffix =
+            body && message.startsWith(body) ? message.slice(body.length) : "";
+        message = formatShellResult(bangCommand, result) + suffix;
+        display = value.trim();
+        if (body) rememberInput(body);
+    } else {
+        if (!message) return;
+        // Only the typed prompt goes into history; the decorated `message`
+        // carries attachment lines the user never wrote.
+        if (body) rememberInput(body);
+        clearComposer();
+        clearAttachments();
+    }
     if (isStreaming) {
         const sessionId = useChatStore.getState().sessionId;
         let steered = false;

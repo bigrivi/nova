@@ -226,6 +226,14 @@ export const COMMANDS: CommandSpec[] = [
         aliases: [],
     },
     {
+        id: "btw",
+        label: "By The Way",
+        description:
+            "Ask a side question about this conversation, off the record",
+        usage: "/btw <question>",
+        aliases: [],
+    },
+    {
         id: "help",
         label: "Help",
         description: "Show commands and keyboard shortcuts",

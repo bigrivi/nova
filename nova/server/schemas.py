@@ -150,6 +150,16 @@ class ForkSessionRequest(BaseModel):
     title: str | None = None
 
 
+class BtwRequest(BaseModel):
+    """A side question about a session; answered without joining its history."""
+
+    question: str
+
+
+class BtwResponse(BaseModel):
+    answer: str
+
+
 class SessionActionResponse(BaseModel):
     status: str
     session_id: str
