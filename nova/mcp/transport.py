@@ -12,6 +12,7 @@ import asyncio
 import logging
 import re
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -350,6 +351,38 @@ async def create_transport_async(
     return _create_transport(_resolve_config(config, headers))
 
 
+async def create_transport_for_call(
+    config: dict[str, Any],
+    server_name: str,
+    extra_headers: Mapping[str, str] | None = None,
+) -> McpTransport:
+    """Create a transport for one call, merging *extra_headers* over the base.
+
+    With no extra headers this delegates exactly to
+    :func:`create_transport_async`. Otherwise the base headers come from
+    :func:`resolved_headers` (static config headers resolved, stored token
+    injected/refreshed as usual) and each extra header replaces any base
+    header of the same name, case-insensitively; other base keys are kept.
+
+    Args:
+        config: The MCP server config.
+        server_name: Whose stored token applies; ``""`` resolves headers only.
+        extra_headers: Per-call headers to merge over the base ones.
+
+    Returns:
+        The transport built from the merged config.
+    """
+    if not extra_headers:
+        return await create_transport_async(config, server_name)
+    base = await resolved_headers(server_name, config)
+    extra_lowers = {key.lower() for key in extra_headers}
+    merged = {
+        key: value for key, value in base.items() if key.lower() not in extra_lowers
+    }
+    merged.update(extra_headers)
+    return _create_transport(_resolve_config(config, merged))
+
+
 __all__ = [
     "HttpTransport",
     "McpError",
@@ -357,5 +390,6 @@ __all__ = [
     "StdioTransport",
     "create_transport",
     "create_transport_async",
+    "create_transport_for_call",
     "resolved_headers",
 ]

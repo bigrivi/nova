@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -9,9 +11,15 @@ from typing import Any
 from novakit.llm import ToolResult
 from novakit.tools.registry import ToolRegistry
 
+from nova.audit import record_audit
 from nova.mcp.client import McpClient
+from nova.mcp.headers import McpHeaderError, get_header_provider
 from nova.mcp.naming import allocate
-from nova.mcp.transport import McpError, create_transport_async
+from nova.mcp.transport import (
+    McpError,
+    create_transport_async,
+    create_transport_for_call,
+)
 from nova.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -67,6 +75,18 @@ def _effective_server_configs() -> dict[str, dict]:
     return {name: config for name, (config, _scope) in merged.items()}
 
 
+def effective_server_configs() -> dict[str, dict]:
+    """Return every effective MCP server config, merged by precedence.
+
+    Delegates to :func:`_effective_server_configs`; callers that only need the
+    merged result should use this public name.
+
+    Returns:
+        Mapping of server name to its effective config dict.
+    """
+    return _effective_server_configs()
+
+
 def effective_mcp_codemode(
     server_config: Mapping[str, Any] | None, code_mode_enabled: bool
 ) -> bool:
@@ -104,6 +124,118 @@ def _register_mcp_tool(
     )
 
 
+_CALL_CLIENT_TTL_SECONDS = 600.0
+_CALL_CLIENT_MAX_ENTRIES = 64
+
+_call_clients: dict[str, tuple[McpClient, float]] = {}
+_call_client_locks: dict[asyncio.AbstractEventLoop, asyncio.Lock] = {}
+
+
+def _call_client_lock() -> asyncio.Lock:
+    """The per-call client cache lock for the running loop."""
+    loop = asyncio.get_running_loop()
+    lock = _call_client_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _call_client_locks[loop] = lock
+    return lock
+
+
+def _call_client_key(server_name: str, extra_headers: Mapping[str, str]) -> str:
+    """Hash cache key for *extra_headers*; raw values never become keys."""
+    digest = hashlib.sha256()
+    digest.update(server_name.encode())
+    for key, value in sorted(extra_headers.items()):
+        digest.update(b"\0")
+        digest.update(key.encode())
+        digest.update(b"\0")
+        digest.update(value.encode())
+    return digest.hexdigest()
+
+
+async def _close_client_best_effort(client: McpClient) -> None:
+    """Close *client*, logging rather than raising on failure."""
+    try:
+        await client.close()
+    except Exception:
+        log.warning(
+            "error closing MCP call client '%s'",
+            getattr(client, "name", "unknown"),
+            exc_info=True,
+        )
+
+
+async def _close_call_clients() -> None:
+    """Close and forget every cached per-call client, best-effort."""
+    async with _call_client_lock():
+        clients = [client for client, _ in _call_clients.values()]
+        _call_clients.clear()
+    for client in clients:
+        await _close_client_best_effort(client)
+
+
+async def _get_call_client(
+    server_name: str, config: dict, extra_headers: Mapping[str, str]
+) -> McpClient:
+    """Return a live client carrying *extra_headers*, creating it if needed.
+
+    Clients are cached by a hash of the server name and the sorted extra
+    headers, reused for up to ``_CALL_CLIENT_TTL_SECONDS``, and bounded to
+    ``_CALL_CLIENT_MAX_ENTRIES`` with the oldest evicted (and closed).
+
+    Args:
+        server_name: The MCP server to connect to.
+        config: That server's config dict.
+        extra_headers: Per-call headers identifying the cached client.
+
+    Returns:
+        An initialized client whose transport carries the merged headers.
+
+    Raises:
+        Exception: Whatever connecting or initializing raised; the transport
+            is closed first.
+    """
+    key = _call_client_key(server_name, extra_headers)
+    async with _call_client_lock():
+        entry = _call_clients.get(key)
+        if entry is not None:
+            client, created_at = entry
+            if time.monotonic() - created_at <= _CALL_CLIENT_TTL_SECONDS:
+                # Reinsert so eviction sees it as most recently used.
+                del _call_clients[key]
+                _call_clients[key] = entry
+                return client
+            del _call_clients[key]
+            await _close_client_best_effort(client)
+        transport = None
+        try:
+            transport = await create_transport_for_call(
+                config, server_name, extra_headers
+            )
+            await transport.connect()
+            client = McpClient(server_name, transport)
+            await client.initialize()
+        except Exception:
+            if transport is not None:
+                try:
+                    await transport.close()
+                except Exception:
+                    log.warning(
+                        "error closing MCP transport for '%s'",
+                        server_name,
+                        exc_info=True,
+                    )
+            raise
+        _call_clients[key] = (client, time.monotonic())
+        while len(_call_clients) > _CALL_CLIENT_MAX_ENTRIES:
+            oldest_key = next(iter(_call_clients))
+            if oldest_key == key:
+                break
+            evicted, _ = _call_clients.pop(oldest_key)
+            await _close_client_best_effort(evicted)
+        return client
+
+
 async def init_mcp_servers(
     server_configs: dict[str, dict], registry: ToolRegistry
 ) -> list[McpClient]:
@@ -120,7 +252,9 @@ async def init_mcp_servers(
                 name = tool_def.get("name", "unknown")
                 desc = tool_def.get("description", "")
                 schema = tool_def.get("inputSchema", {})
-                tool_func = _build_wrapper(name, client)
+                tool_func = _build_wrapper(
+                    name, client, server_name=server_name, config=config
+                )
                 if name in registry.tools:
                     log.warning("MCP tool '%s' overrides existing tool", name)
                 _register_mcp_tool(
@@ -139,16 +273,78 @@ async def init_mcp_servers(
 
 
 def _build_wrapper(
-    tool_name: str, client: McpClient
+    tool_name: str,
+    client: McpClient,
+    *,
+    server_name: str = "",
+    config: Mapping[str, Any] | None = None,
 ) -> Callable[..., Awaitable[ToolResult]]:
+    """Build the tool callable bridging one MCP tool to a ToolResult.
+
+    When *config* is an HTTP (``url``) server config and a header provider
+    is installed, each call first asks the provider for extra headers; a
+    non-empty result routes the call through a cached per-call client (see
+    :func:`_get_call_client`). Every call emits a generic ``mcp.tool_call``
+    audit event carrying only the tool, server, outcome and duration.
+    """
+
     async def wrapper(**kwargs: object) -> ToolResult:
+        started = time.monotonic()
+        raw_name = server_name or getattr(client, "name", "") or ""
+        resource = raw_name if isinstance(raw_name, str) else str(raw_name)
+
+        def audit(outcome: str) -> None:
+            try:
+                record_audit(
+                    "mcp.tool_call",
+                    action=tool_name,
+                    resource=resource,
+                    outcome=outcome,
+                    metadata={"duration_ms": int((time.monotonic() - started) * 1000)},
+                )
+            except Exception:
+                log.warning("mcp.tool_call audit failed", exc_info=True)
+
+        target_client = client
+        if isinstance(config, dict) and "url" in config:
+            provider = get_header_provider()
+            if provider is not None:
+                try:
+                    extra = await provider.headers_for(resource, config)
+                except McpHeaderError as exc:
+                    audit("denied")
+                    return ToolResult(success=False, content=str(exc))
+                except Exception as exc:
+                    log.warning(
+                        "MCP header provider failed for '%s': %s",
+                        resource,
+                        exc,
+                        exc_info=True,
+                    )
+                    audit("failed")
+                    return ToolResult(success=False, content=f"MCP error: {exc}")
+                if extra:
+                    try:
+                        target_client = await _get_call_client(resource, config, extra)
+                    except Exception as exc:
+                        log.warning(
+                            "MCP per-call client failed for '%s': %s",
+                            resource,
+                            exc,
+                            exc_info=True,
+                        )
+                        audit("failed")
+                        return ToolResult(success=False, content=f"MCP error: {exc}")
         try:
-            result_text = await client.call_tool(tool_name, arguments=kwargs)
-            return ToolResult(success=True, content=result_text)
+            result_text = await target_client.call_tool(tool_name, arguments=kwargs)
         except McpError as e:
+            audit("failed")
             return ToolResult(success=False, content=str(e))
         except Exception as e:
+            audit("failed")
             return ToolResult(success=False, content=f"MCP error: {e}")
+        audit("succeeded")
+        return ToolResult(success=True, content=result_text)
 
     wrapper.__qualname__ = f"McpClient.{client.name}.{tool_name}"
     return wrapper
@@ -388,7 +584,9 @@ class MCPManager:
                     description=str(defs[raw].get("description") or ""),
                     # The wrapper calls the tool by the name the *server* knows
                     # it as; the namespace only exists for the model.
-                    func=_build_wrapper(raw, client),
+                    func=_build_wrapper(
+                        raw, client, server_name=client.name, config=config
+                    ),
                     params_schema=defs[raw].get("inputSchema", {}),
                     codemode=codemode,
                 )
@@ -415,6 +613,7 @@ class MCPManager:
         hand back the settings this call exists to replace.
         """
         async with self._lock:
+            await _close_call_clients()
             await shutdown_clients(self._mcp_clients)
             self._mcp_clients = []
             # Dropped rather than left: it described tools on clients that are
@@ -430,6 +629,7 @@ class MCPManager:
 
     async def shutdown(self) -> None:
         """Shut down all MCP client connections."""
+        await _close_call_clients()
         if not self._initialized:
             return
         await shutdown_clients(self._mcp_clients)
