@@ -95,6 +95,82 @@ def test_skill_service_scans_valid_skills_only(tmp_path):
     assert summaries[0].path == str((skills_dir / "code-review").resolve())
 
 
+def test_skill_service_migrates_legacy_versioned_skills(tmp_path):
+    skills_dir = tmp_path / "skills"
+    legacy_dir = skills_dir / "codebase-recon"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    legacy = legacy_dir / "SKILL.md"
+    legacy.write_text(
+        "version: 6\n\n# Codebase Recon\n\n"
+        "Turn an unfamiliar repo into a map.\n\n## Flow\n\nRun read-only commands.\n",
+        encoding="utf-8",
+    )
+
+    service = SkillService(skills_dir)
+    summaries = service.scan_skills()
+
+    assert [(s.name, s.description) for s in summaries] == [
+        ("codebase-recon", "Turn an unfamiliar repo into a map.")
+    ]
+    text = legacy.read_text(encoding="utf-8")
+    assert text.startswith(
+        "---\nname: codebase-recon\n"
+        "description: Turn an unfamiliar repo into a map.\n"
+        "version: 6\n---\n\n# Codebase Recon\n"
+    )
+    assert "## Flow\n\nRun read-only commands." in text
+    # A second scan finds the same content and does not rewrite the file.
+    service.scan_skills()
+    assert legacy.read_text(encoding="utf-8") == text
+
+
+def test_skill_service_migrates_legacy_version_before_frontmatter(tmp_path):
+    skills_dir = tmp_path / "skills"
+    skill_dir = skills_dir / "textual-tui-verification"
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    legacy = skill_dir / "SKILL.md"
+    legacy.write_text(
+        "version: 1\n\n---\nname: textual-tui-verification\n"
+        "description: Verify Textual apps headlessly.\n---\n\n"
+        "# Textual TUI Verification\n\nUse for TUI checks.\n",
+        encoding="utf-8",
+    )
+
+    service = SkillService(skills_dir)
+    summaries = service.scan_skills()
+
+    assert [(s.name, s.description) for s in summaries] == [
+        ("textual-tui-verification", "Verify Textual apps headlessly.")
+    ]
+    text = legacy.read_text(encoding="utf-8")
+    assert text.startswith(
+        "---\nname: textual-tui-verification\n"
+        "description: Verify Textual apps headlessly.\n"
+        "version: 1\n---\n\n# Textual TUI Verification\n"
+    )
+    assert text.count("name: textual-tui-verification") == 1
+
+
+def test_skill_service_migrates_legacy_skill_with_bullet_body(tmp_path):
+    skills_dir = tmp_path / "skills"
+    skill_dir = skills_dir / "bullet-skill"
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    legacy = skill_dir / "SKILL.md"
+    legacy.write_text(
+        "version: 2\n\n# Bullet Skill\n\n## When to use\n\n"
+        "- First bullet line.\n\n## Notes\n\nPlain prose line.\n",
+        encoding="utf-8",
+    )
+
+    service = SkillService(skills_dir)
+    summaries = service.scan_skills()
+
+    assert [(s.name, s.description) for s in summaries] == [
+        ("bullet-skill", "Plain prose line.")
+    ]
+    assert "- First bullet line." in legacy.read_text(encoding="utf-8")
+
+
 @pytest.mark.asyncio
 async def test_write_tool_does_not_rescan_skill_catalog_automatically(tmp_path):
     skills_dir = tmp_path / "skills"

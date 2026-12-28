@@ -17,6 +17,13 @@ from typing import TYPE_CHECKING, Any
 
 from novakit.llm.provider import Done, Error, TextDelta
 
+from nova.skills.frontmatter import (
+    render_skill_markdown,
+    skill_body,
+    skill_description,
+    skill_version,
+)
+
 if TYPE_CHECKING:
     from novakit.llm.provider import LLMProvider
 
@@ -35,11 +42,6 @@ def _jaccard(left: set[str], right: set[str]) -> float:
     if not left or not right:
         return 0.0
     return len(left & right) / len(left | right)
-
-
-def _strip_version(content: str) -> str:
-    """Drop the ``version: N`` marker so revisions compare on their body."""
-    return re.sub(r"^version:\s*\d+\s*", "", content, flags=re.MULTILINE).lstrip()
 
 
 @dataclass
@@ -167,21 +169,23 @@ class SkillExtractor:
             if (
                 existing
                 and _jaccard(
-                    _tokens(_strip_version(content)[:400]),
-                    _tokens(_strip_version(existing)[:400]),
+                    _tokens(skill_body(content)[:400]),
+                    _tokens(skill_body(existing)[:400]),
                 )
                 >= 0.85
             ):
                 return None  # nothing new to record
             if existing:
-                self._write_revision(skill_path, content)
+                self._write_revision(skill_path, content, name)
             else:
                 skill_path.write_text(
-                    f"version: 1\n\n{content.strip()}\n", encoding="utf-8"
+                    render_skill_markdown(name, content, version=1),
+                    encoding="utf-8",
                 )
         else:
             skill_path.write_text(
-                f"version: 1\n\n{content.strip()}\n", encoding="utf-8"
+                render_skill_markdown(name, content, version=1),
+                encoding="utf-8",
             )
 
         references = proposal.get("references")
@@ -229,14 +233,7 @@ class SkillExtractor:
                 body = skill_md.read_text(encoding="utf-8")
             except OSError:
                 continue
-            description = next(
-                (
-                    line.strip("# ").strip()
-                    for line in _strip_version(body).splitlines()
-                    if line.strip()
-                ),
-                "",
-            )
+            description = skill_description(body, path.name)
             lines.append(f"- {path.name}: {description[:120]}")
         return "\n".join(lines) if lines else "- (none)"
 
@@ -258,7 +255,9 @@ class SkillExtractor:
         for cand in existing:
             score = _jaccard(name_tokens, _tokens(cand.name))
             try:
-                cand_content = (cand / "SKILL.md").read_text(encoding="utf-8")[:400]
+                cand_content = skill_body(
+                    (cand / "SKILL.md").read_text(encoding="utf-8")
+                )[:400]
             except OSError:
                 cand_content = ""
             score = max(score, _jaccard(content_tokens, _tokens(cand_content)))
@@ -277,9 +276,13 @@ class SkillExtractor:
             safe = topic.replace("/", "_").replace("\\", "_")
             (ref_dir / safe).write_text(body, encoding="utf-8")
 
-    def _write_revision(self, skill_path: Path, content: str) -> None:
+    def _write_revision(self, skill_path: Path, content: str, name: str) -> None:
         previous = skill_path.read_text(encoding="utf-8")
-        skill_path.write_text(self._with_version(content, previous), encoding="utf-8")
+        previous_version = skill_version(previous)
+        version = previous_version + 1 if previous_version > 0 else 2
+        skill_path.write_text(
+            render_skill_markdown(name, content, version=version), encoding="utf-8"
+        )
 
     async def improve(
         self, skill_name: str, correction: str, session_id: str = ""
@@ -296,19 +299,14 @@ class SkillExtractor:
                 session_id or skill_name,
             )
             if revised.strip():
+                current_version = skill_version(current)
+                version = current_version + 1 if current_version > 0 else 2
                 skill_path.write_text(
-                    self._with_version(revised, current), encoding="utf-8"
+                    render_skill_markdown(skill_name, revised, version=version),
+                    encoding="utf-8",
                 )
         except Exception as e:
             log.warning("skill improvement failed: %s", e)
-
-    @staticmethod
-    def _with_version(content: str, previous: str) -> str:
-        """Stamp a revision marker, bumping the version when there was one."""
-        old = re.search(r"^version:\s*(\d+)\s*$", previous, re.MULTILINE)
-        version = (int(old.group(1)) + 1) if old else 2
-        body = re.sub(r"^version:\s*\d+\s*\n?", "", content).strip()
-        return f"version: {version}\n\n{body}\n"
 
 
 def _parse_json(raw: str) -> dict[str, Any] | None:

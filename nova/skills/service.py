@@ -8,6 +8,7 @@ from novakit.skills.catalog import SkillCatalog
 from novakit.skills.models import SkillDocument, SkillInstallResult, SkillSummary
 from novakit.skills.scanner import load_skill_document, scan_skills_dir
 
+from nova.skills.frontmatter import migrate_legacy_skills
 from nova.skills.installer import install_skill_from_clawhub
 
 
@@ -40,6 +41,7 @@ class SkillService:
             directory.mkdir(parents=True, exist_ok=True)
         if not directory.is_dir():
             return []
+        migrate_legacy_skills(directory)
         return scan_skills_dir(directory)
 
     def scan_skills(self) -> list[SkillSummary]:

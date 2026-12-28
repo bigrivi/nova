@@ -1,4 +1,5 @@
 import pytest
+from novakit.skills.scanner import scan_skills_dir
 
 from nova.learning.skill_extractor import SkillExtractor, TurnContext
 
@@ -86,7 +87,11 @@ async def test_new_skill_is_version_stamped(tmp_path):
     turn = TurnContext(session_id="s1", messages=[], tool_call_count=5)
     await ext.maybe_extract(turn)
     text = (tmp_path / "skills" / "v-skill" / "SKILL.md").read_text()
-    assert "version: 1" in text
+    assert text.startswith(
+        "---\nname: v-skill\ndescription: V Skill\nversion: 1\n---\n\n# V Skill\n"
+    )
+    summaries = scan_skills_dir(tmp_path / "skills")
+    assert [(s.name, s.description) for s in summaries] == [("v-skill", "V Skill")]
 
 
 @pytest.mark.asyncio
@@ -106,8 +111,14 @@ async def test_improve_bumps_version(tmp_path):
     ext = SkillExtractor(skills, min_tool_calls=4, llm=MockLLM())
     await ext.improve("s", "add weekly grouping", session_id="sess")
     text = (skills / "s" / "SKILL.md").read_text()
-    assert "version: 2" in text
+    assert text.startswith(
+        "---\nname: s\ndescription: now with weekly grouping\nversion: 2\n---\n"
+    )
     assert "weekly" in text
+    summaries = scan_skills_dir(skills)
+    assert [(s.name, s.description) for s in summaries] == [
+        ("s", "now with weekly grouping")
+    ]
 
 
 @pytest.mark.asyncio
