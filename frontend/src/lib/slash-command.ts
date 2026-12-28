@@ -11,9 +11,11 @@ export type SlashMention = {
     end: number;
 };
 
-/** One row in the slash menu: a custom command or a skill. */
+import { builtinSlashEntries, isBuiltinSlashName } from "./builtin-slash";
+
+/** One row in the slash menu: a built-in, a custom command, or a skill. */
 export type SlashEntry = {
-    kind: "command" | "skill";
+    kind: "builtin" | "command" | "skill";
     /** Text inserted after `/` when picked (`skill:<id>` when shadowed). */
     token: string;
     /** Display label: command name, or skill display name. */
@@ -185,16 +187,25 @@ function skillEntry(skill: NovaSlashSkill, shadowed: boolean): SlashEntry {
     };
 }
 
-/** Every menu row in priority order: custom commands first, then skills. A
- * skill whose id collides with a command is entered as `/skill:<id>`. */
+/** Every menu row in priority order: built-ins first, then custom commands,
+ * then skills. A custom command colliding with a built-in is dropped (the
+ * built-in wins); a skill colliding with a command or built-in is entered
+ * as `/skill:<id>`. */
 export function slashEntries(catalog: NovaSlashCommands): SlashEntry[] {
     const commandNames = new Set(
         catalog.commands.map((command) => command.name.toLowerCase()),
     );
     return [
-        ...catalog.commands.map(commandEntry),
+        ...builtinSlashEntries(),
+        ...catalog.commands
+            .filter((command) => !isBuiltinSlashName(command.name))
+            .map(commandEntry),
         ...catalog.skills.map((skill) =>
-            skillEntry(skill, commandNames.has(skill.id.toLowerCase())),
+            skillEntry(
+                skill,
+                commandNames.has(skill.id.toLowerCase()) ||
+                    isBuiltinSlashName(skill.id),
+            ),
         ),
     ];
 }

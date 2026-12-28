@@ -12,8 +12,11 @@ import type {
     NovaMessageRecord,
     NovaModelCreateRequest,
     NovaModelRecord,
+    NovaGoal,
+    NovaGoalAction,
     NovaLoop,
     NovaLoopAction,
+    NovaLoopSetPayload,
     NovaModelUpdateRequest,
     NovaProject,
     NovaProviderCreateRequest,
@@ -547,6 +550,16 @@ export type SessionContextUsage = {
     prompt_tokens: number;
     cached_tokens: number;
     hit_rate: number | null;
+    provider?: string;
+    model?: string;
+    window_limit?: number;
+    distance_to_compaction_tokens?: number;
+    breakdown?: {
+        messages_tokens: number;
+        prompt_overhead_tokens: number;
+        by_role: Record<string, { count: number; tokens: number }>;
+        image_messages: number;
+    };
 };
 
 /**
@@ -1387,6 +1400,84 @@ export async function updateLoop(
         }),
     );
     return body.loop ?? null;
+}
+
+export async function getSessionLoop(
+    sessionId: string,
+): Promise<NovaLoop | null> {
+    const body = await parseJson<{ loop: NovaLoop | null }>(
+        await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/loop`),
+    );
+    return body.loop ?? null;
+}
+
+export async function setLoop(
+    sessionId: string,
+    payload: NovaLoopSetPayload,
+): Promise<NovaLoop> {
+    const body = await parseJson<{ loop: NovaLoop }>(
+        await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/loop`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+        }),
+    );
+    return body.loop;
+}
+
+/** Force one compaction pass; `compacted` is false when history is too short. */
+export async function compactSession(
+    sessionId: string,
+): Promise<{ compacted: boolean }> {
+    return parseJson<{ compacted: boolean }>(
+        await apiFetch(
+            `/api/sessions/${encodeURIComponent(sessionId)}/compact`,
+            { method: "POST" },
+        ),
+    );
+}
+
+// ── Goal ─────────────────────────────────────────────────────────────
+
+export async function getGoal(sessionId: string): Promise<NovaGoal | null> {
+    const body = await parseJson<{ goal: NovaGoal | null }>(
+        await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/goal`),
+    );
+    return body.goal ?? null;
+}
+
+export async function postGoalAction(
+    sessionId: string,
+    action: NovaGoalAction,
+    objective?: string,
+): Promise<NovaGoal | null> {
+    const body = await parseJson<{ goal: NovaGoal | null }>(
+        await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/goal`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action, objective: objective ?? null }),
+        }),
+    );
+    return body.goal ?? null;
+}
+
+export async function setGoal(
+    sessionId: string,
+    objective: string,
+): Promise<NovaGoal | null> {
+    return postGoalAction(sessionId, "set", objective);
+}
+
+export async function pauseGoal(sessionId: string): Promise<NovaGoal | null> {
+    return postGoalAction(sessionId, "pause");
+}
+
+export async function resumeGoal(sessionId: string): Promise<NovaGoal | null> {
+    return postGoalAction(sessionId, "resume");
+}
+
+export async function clearGoal(sessionId: string): Promise<NovaGoal | null> {
+    return postGoalAction(sessionId, "clear");
 }
 
 export async function runScheduleNow(id: string): Promise<string> {

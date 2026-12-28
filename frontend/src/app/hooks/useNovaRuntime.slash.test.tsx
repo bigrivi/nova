@@ -3,9 +3,25 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { fetchSlashCommands } from "../../lib/nova-api";
+import {
+    clearGoal,
+    compactSession,
+    fetchSessionContext,
+    fetchSlashCommands,
+    getGoal,
+    getSessionLoop,
+    listMessages,
+    pauseGoal,
+    resumeGoal,
+    setGoal,
+    setLoop,
+    updateLoop,
+} from "../../lib/nova-api";
 import { useComposerStore } from "../../stores/composer-store";
-import type { NovaSlashCommands } from "../../types/nova";
+import { useContextUsageStore } from "../../stores/context-usage-store";
+import { useConversationStore } from "../../stores/conversation-store";
+import { useNoticeStore } from "../../stores/notice-store";
+import type { NovaGoal, NovaLoop, NovaSlashCommands } from "../../types/nova";
 import { useNovaRuntime } from "./useNovaRuntime";
 
 vi.mock("@assistant-ui/react", () => ({
@@ -30,6 +46,17 @@ vi.mock("../../components/assistant-ui/toolkit", () => ({ toolkit: {} }));
 
 vi.mock("../../lib/nova-api", () => ({
     fetchSlashCommands: vi.fn(),
+    fetchSessionContext: vi.fn(),
+    getGoal: vi.fn(),
+    setGoal: vi.fn(),
+    pauseGoal: vi.fn(),
+    resumeGoal: vi.fn(),
+    clearGoal: vi.fn(),
+    getSessionLoop: vi.fn(),
+    setLoop: vi.fn(),
+    updateLoop: vi.fn(),
+    compactSession: vi.fn(),
+    listMessages: vi.fn(),
 }));
 
 const catalog: NovaSlashCommands = {
@@ -66,12 +93,85 @@ function makeDeps() {
     };
 }
 
+const goal: NovaGoal = {
+    id: "g1",
+    objective: "ship it",
+    status: "active",
+    reason: "",
+    rounds: 0,
+    max_rounds: 10,
+    stalls: 0,
+    updated_at: 0,
+    token_budget: null,
+    tokens_used: 0,
+    parse_failures: 0,
+    transport_failures: 0,
+};
+
+const loop: NovaLoop = {
+    id: "l1",
+    session_id: "sess-1",
+    prompt: "poll CI",
+    mode: "fixed",
+    interval_seconds: 300,
+    ticks: 0,
+    max_ticks: 0,
+    times_limit: 3,
+    until_condition: "",
+    until_command: "",
+    forever: false,
+    status: "active",
+    next_run_at: null,
+    last_run_at: null,
+    last_status: "",
+    last_error: "",
+    quiet_streak: 0,
+    created_at: 0,
+    updated_at: 0,
+    expires_at: null,
+};
+
 beforeEach(() => {
     cleanup();
     vi.mocked(fetchSlashCommands).mockReset();
     vi.mocked(fetchSlashCommands).mockResolvedValue(catalog);
+    vi.mocked(setGoal).mockReset().mockResolvedValue(goal);
+    vi.mocked(getGoal).mockReset().mockResolvedValue(goal);
+    vi.mocked(pauseGoal).mockReset().mockResolvedValue({ ...goal, status: "paused" });
+    vi.mocked(resumeGoal).mockReset().mockResolvedValue(goal);
+    vi.mocked(clearGoal).mockReset().mockResolvedValue(null);
+    vi.mocked(getSessionLoop).mockReset().mockResolvedValue(loop);
+    vi.mocked(setLoop).mockReset().mockResolvedValue(loop);
+    vi.mocked(updateLoop).mockReset().mockResolvedValue({ ...loop, status: "paused" });
+    vi.mocked(compactSession).mockReset().mockResolvedValue({ compacted: true });
+    vi.mocked(listMessages).mockReset().mockResolvedValue([]);
+    vi.mocked(fetchSessionContext).mockReset().mockResolvedValue({
+        used: 10,
+        limit: 100,
+        percent: 10,
+        message_count: 2,
+        prompt_tokens: 0,
+        cached_tokens: 0,
+        hit_rate: null,
+    });
     useComposerStore.getState().clear();
+    useNoticeStore.getState().clear();
+    useConversationStore.setState({
+        currentThreadId: "sess-1",
+        threads: [],
+        messagesByThreadId: { "sess-1": [] },
+        runningByThread: {},
+    });
+    useContextUsageStore.setState({ bySession: {} });
 });
+
+async function submitText(deps: ReturnType<typeof makeDeps>, text: string) {
+    useComposerStore.getState().setText(text);
+    const { result } = renderHook(() => useNovaRuntime(deps));
+    await act(async () => {
+        await result.current.handleComposerSubmit();
+    });
+}
 
 describe("useNovaRuntime slash expansion on submit", () => {
     it("expands a known custom command and keeps the raw slash text as title source", async () => {
@@ -120,5 +220,129 @@ describe("useNovaRuntime slash expansion on submit", () => {
             undefined,
             "/skill:review foo",
         );
+    });
+});
+
+describe("useNovaRuntime built-in slash commands", () => {
+    it("sets a goal via the API instead of submitting a prompt", async () => {
+        const deps = makeDeps();
+        await submitText(deps, "/goal ship it");
+
+        expect(setGoal).toHaveBeenCalledWith("sess-1", "ship it");
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+        expect(useNoticeStore.getState().message).toContain("Goal active");
+        expect(useComposerStore.getState().text).toBe("");
+    });
+
+    it("shows goal status for bare /goal and passes backend detail through on failure", async () => {
+        const deps = makeDeps();
+        await submitText(deps, "/goal");
+        expect(getGoal).toHaveBeenCalledWith("sess-1");
+        expect(useNoticeStore.getState().message).toContain("Goal active");
+
+        vi.mocked(pauseGoal).mockRejectedValueOnce(
+            new Error("No active goal to pause."),
+        );
+        await submitText(deps, "/goal pause");
+        expect(useNoticeStore.getState().message).toContain(
+            "No active goal to pause.",
+        );
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+    });
+
+    it("prefers the built-in over a custom command with the same name", async () => {
+        const deps = makeDeps();
+        vi.mocked(fetchSlashCommands).mockResolvedValue({
+            commands: [
+                {
+                    name: "goal",
+                    description: "Custom",
+                    body: "Custom $1",
+                    scope: "user",
+                },
+            ],
+            skills: [],
+        });
+        await submitText(deps, "/goal mine");
+
+        expect(setGoal).toHaveBeenCalledWith("sess-1", "mine");
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+    });
+
+    it("sets a loop with TUI-parsed args and shows its status line", async () => {
+        const deps = makeDeps();
+        await submitText(deps, "/loop 5m poll CI --times 3");
+
+        expect(setLoop).toHaveBeenCalledWith("sess-1", {
+            action: "set",
+            prompt: "poll CI",
+            interval_seconds: 300,
+            times_limit: 3,
+        });
+        expect(useNoticeStore.getState().message).toContain("Loop active");
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+    });
+
+    it("surfaces the loop usage line for malformed set args", async () => {
+        const deps = makeDeps();
+        await submitText(deps, "/loop poll --times");
+        expect(setLoop).not.toHaveBeenCalled();
+        expect(useNoticeStore.getState().message).toContain("Usage: /loop");
+    });
+
+    it("refuses writes while streaming but allows reads", async () => {
+        const deps = makeDeps();
+        useConversationStore.setState({
+            runningByThread: { "sess-1": true },
+        });
+
+        await submitText(deps, "/goal ship it");
+        expect(setGoal).not.toHaveBeenCalled();
+        expect(useNoticeStore.getState().message).toContain(
+            "builtinBusyWait",
+        );
+
+        await submitText(deps, "/context");
+        expect(fetchSessionContext).toHaveBeenCalledWith("sess-1");
+        expect(useNoticeStore.getState().message).toContain("Context 10/100");
+    });
+
+    it("asks for a session first when there is none (draft)", async () => {
+        const deps = makeDeps();
+        useConversationStore.setState({ currentThreadId: "__draft__" });
+        await submitText(deps, "/goal ship it");
+
+        expect(setGoal).not.toHaveBeenCalled();
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+        expect(useNoticeStore.getState().message).toContain(
+            "builtinNeedSession",
+        );
+    });
+
+    it("/new switches to the draft thread and /clear empties messages and context", async () => {
+        const deps = makeDeps();
+        await submitText(deps, "/new");
+        expect(deps.switchToDraftThread).toHaveBeenCalled();
+
+        useContextUsageStore
+            .getState()
+            .setForSession("sess-1", { used: 1, limit: 2, percent: 50 });
+        await submitText(deps, "/clear");
+        expect(deps.setThreadMessages).toHaveBeenCalledWith("sess-1", []);
+        expect(
+            useContextUsageStore.getState().bySession["sess-1"],
+        ).toBeUndefined();
+    });
+
+    it("/compact reloads messages and context after compacting", async () => {
+        const deps = makeDeps();
+        await submitText(deps, "/compact");
+
+        expect(compactSession).toHaveBeenCalledWith("sess-1");
+        expect(listMessages).toHaveBeenCalledWith("sess-1");
+        expect(deps.setThreadMessages).toHaveBeenCalledWith("sess-1", []);
+        expect(
+            useContextUsageStore.getState().bySession["sess-1"]?.used,
+        ).toBe(10);
     });
 });

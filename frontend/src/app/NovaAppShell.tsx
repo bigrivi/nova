@@ -1,6 +1,7 @@
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
 import { useEffect } from "react";
 import { LoginDialog } from "../components/auth/login-dialog";
+import { NoticeBanner } from "../components/notice-banner";
 import { resolveModelEffort } from "../components/assistant-ui/elements/model-selector";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { agentDisplayName } from "../lib/agent-display";
@@ -208,6 +209,8 @@ export function NovaAppShell() {
                         workspaceDir={activeWorkspace}
                     />
                 </div>
+
+                <NoticeBanner />
 
                 <LoginDialog
                     open={bootstrap.authRequired}

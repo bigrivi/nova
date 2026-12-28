@@ -117,19 +117,27 @@ describe("expandSkillBody", () => {
 });
 
 describe("filterSlashCommands and applySlashCommand", () => {
-    it("puts commands before skills and shadows colliding skills", () => {
+    it("puts built-ins first, then commands, and shadows colliding skills", () => {
         const entries = slashEntries(catalog);
         expect(entries.map((e) => e.token)).toEqual([
+            "goal",
+            "loop",
+            "compact",
+            "context",
+            "clear",
+            "new",
             "review",
             "skill:review",
             "deep",
         ]);
-        expect(entries[1].kind).toBe("skill");
+        expect(entries[0].kind).toBe("builtin");
+        expect(entries[7].kind).toBe("skill");
     });
 
     it("filters by token, name and description; skill: restricts", () => {
+        // The built-in /loop usage mentions --forever, which contains "rev".
         expect(filterSlashCommands(catalog, "rev").map((e) => e.token)).toEqual(
-            ["review", "skill:review"],
+            ["loop", "review", "skill:review"],
         );
         expect(
             filterSlashCommands(catalog, "skill:rev").map((e) => e.token),
@@ -137,7 +145,7 @@ describe("filterSlashCommands and applySlashCommand", () => {
         expect(filterSlashCommands(catalog, "go deep").length).toBeGreaterThan(
             0,
         );
-        expect(filterSlashCommands(catalog, "")).toHaveLength(3);
+        expect(filterSlashCommands(catalog, "")).toHaveLength(9);
         expect(filterSlashCommands(catalog, "zzz")).toEqual([]);
     });
 

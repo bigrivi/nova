@@ -58,11 +58,18 @@ export function SlashCommandPicker({
                                 <span className="ml-2 text-[11px] font-normal text-muted-foreground">
                                     {entry.kind === "skill"
                                         ? t("composer.slashSkill")
-                                        : t("composer.slashCommand")}
+                                        : entry.kind === "builtin"
+                                          ? t("composer.slashBuiltin")
+                                          : t("composer.slashCommand")}
                                 </span>
                             </span>
                             <span className="truncate text-xs text-muted-foreground">
-                                {entry.description || entry.name}
+                                {entry.kind === "builtin"
+                                    ? t(`composer.slashBuiltin.${entry.key}`, {
+                                          defaultValue:
+                                              entry.description || entry.name,
+                                      })
+                                    : entry.description || entry.name}
                             </span>
                         </span>
                     </div>

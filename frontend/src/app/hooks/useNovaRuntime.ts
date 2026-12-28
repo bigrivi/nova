@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { ThreadMessageLike } from "@assistant-ui/react";
 import {
@@ -17,9 +18,32 @@ import {
     selectIsRunning,
     useConversationStore,
 } from "../../stores/conversation-store";
-import { fetchSlashCommands } from "../../lib/nova-api";
+import {
+    clearGoal,
+    compactSession,
+    fetchSessionContext,
+    fetchSlashCommands,
+    getGoal,
+    getSessionLoop,
+    listMessages,
+    pauseGoal,
+    resumeGoal,
+    setGoal,
+    setLoop,
+    updateLoop,
+} from "../../lib/nova-api";
+import {
+    formatGoal,
+    formatLoop,
+    parseBuiltinSlash,
+    parseLoopSetArgs,
+    type ParsedBuiltinSlash,
+} from "../../lib/builtin-slash";
+import { toThreadMessages } from "../../lib/history-messages";
 import { DRAFT_THREAD_ID } from "../../lib/nova-constants";
 import { expandSlashPrompt } from "../../lib/slash-command";
+import { useContextUsageStore } from "../../stores/context-usage-store";
+import { useNoticeStore } from "../../stores/notice-store";
 import type { NovaAttachmentData } from "../../types/nova";
 
 /** Stable empty buffer so an empty thread never churns the runtime's input. */
@@ -82,6 +106,7 @@ export function useNovaRuntime(deps: NovaRuntimeDeps) {
     // Conversation state is read straight from the store; only the action
     // callbacks still arrive as deps, so the runtime no longer depends on the
     // shell to thread five state fields through on every render.
+    const { t } = useTranslation();
     const currentThreadId = useConversationStore(
         (state) => state.currentThreadId,
     );
@@ -134,9 +159,216 @@ export function useNovaRuntime(deps: NovaRuntimeDeps) {
         },
     });
 
+    /**
+     * Run a built-in slash command (`/goal`, `/loop`, `/compact`, `/context`,
+     * `/clear`, `/new`) instead of sending it as a prompt. Reads run even
+     * while streaming; writes (goal/loop set and actions, compact) refuse
+     * with a notice until the turn ends. `/new` and `/clear` follow the
+     * existing primitives' own behaviour. Every failure lands in the notice
+     * store with the backend `detail` verbatim; nothing throws to the shell.
+     */
+    async function handleBuiltinSlash(parsed: ParsedBuiltinSlash) {
+        const notice = (message: string) =>
+            useNoticeStore.getState().show(message);
+        const fail = (error: unknown) =>
+            notice(error instanceof Error ? error.message : String(error));
+        const state = useConversationStore.getState();
+        const sessionId =
+            state.currentThreadId === DRAFT_THREAD_ID
+                ? null
+                : state.currentThreadId;
+        const streaming = selectIsRunning(state);
+        const lowered = parsed.args.toLowerCase();
+        const needSession = () => notice(t("composer.builtinNeedSession"));
+        const busyWait = () => notice(t("composer.builtinBusyWait"));
+        const clearComposer = () => useComposerStore.getState().clear();
+
+        try {
+            switch (parsed.command) {
+                case "new": {
+                    if (!sessionId) {
+                        notice(t("composer.builtinAlreadyNew"));
+                        clearComposer();
+                        return;
+                    }
+                    switchToDraftThread();
+                    return;
+                }
+                case "clear": {
+                    if (!sessionId) {
+                        clearComposer();
+                        return;
+                    }
+                    setThreadMessages(sessionId, []);
+                    useContextUsageStore.getState().clearSession(sessionId);
+                    clearComposer();
+                    notice(t("composer.builtinCleared"));
+                    return;
+                }
+                case "context": {
+                    if (!sessionId) {
+                        needSession();
+                        clearComposer();
+                        return;
+                    }
+                    const usage = await fetchSessionContext(sessionId);
+                    clearComposer();
+                    if (!usage) {
+                        notice(t("composer.builtinContextUnavailable"));
+                        return;
+                    }
+                    useContextUsageStore
+                        .getState()
+                        .setForSession(sessionId, usage);
+                    const lines = [
+                        `Context ${usage.used}/${usage.limit} (${usage.percent}%)`,
+                    ];
+                    if (usage.breakdown) {
+                        const b = usage.breakdown;
+                        lines.push(
+                            `messages ${b.messages_tokens} · overhead ${b.prompt_overhead_tokens} · images ${b.image_messages}`,
+                        );
+                        for (const [role, bucket] of Object.entries(
+                            b.by_role,
+                        )) {
+                            lines.push(`${role}: ${bucket.tokens} (${bucket.count})`);
+                        }
+                    }
+                    notice(lines.join("\n"));
+                    return;
+                }
+                case "compact": {
+                    if (!sessionId) {
+                        needSession();
+                        clearComposer();
+                        return;
+                    }
+                    if (streaming) {
+                        busyWait();
+                        return;
+                    }
+                    const result = await compactSession(sessionId);
+                    clearComposer();
+                    if (!result.compacted) {
+                        notice(t("composer.builtinNothingToCompact"));
+                        return;
+                    }
+                    const records = await listMessages(sessionId);
+                    setThreadMessages(sessionId, toThreadMessages(records));
+                    const usage = await fetchSessionContext(sessionId);
+                    if (usage) {
+                        useContextUsageStore
+                            .getState()
+                            .setForSession(sessionId, usage);
+                    }
+                    notice(t("composer.builtinCompacted"));
+                    return;
+                }
+                case "goal": {
+                    const verb = lowered;
+                    const isRead = verb === "" || verb === "status";
+                    if (!sessionId) {
+                        needSession();
+                        clearComposer();
+                        return;
+                    }
+                    if (!isRead && streaming) {
+                        busyWait();
+                        return;
+                    }
+                    clearComposer();
+                    if (isRead) {
+                        const goal = await getGoal(sessionId);
+                        notice(
+                            goal
+                                ? formatGoal(goal)
+                                : t("composer.builtinNoGoal"),
+                        );
+                        return;
+                    }
+                    if (verb === "pause" || verb === "resume") {
+                        const goal =
+                            verb === "pause"
+                                ? await pauseGoal(sessionId)
+                                : await resumeGoal(sessionId);
+                        notice(goal ? formatGoal(goal) : `Goal ${verb === "pause" ? "paused" : "active"}`);
+                        return;
+                    }
+                    if (verb === "clear") {
+                        await clearGoal(sessionId);
+                        notice(t("composer.builtinGoalCleared"));
+                        return;
+                    }
+                    const goal = await setGoal(sessionId, parsed.args);
+                    notice(
+                        goal
+                            ? `${t("composer.builtinGoalSet")} ${formatGoal(goal)}`
+                            : t("composer.builtinGoalSet"),
+                    );
+                    return;
+                }
+                case "loop": {
+                    const isRead = lowered === "" || lowered === "status";
+                    const isAction =
+                        lowered === "pause" ||
+                        lowered === "resume" ||
+                        lowered === "stop";
+                    if (!sessionId) {
+                        needSession();
+                        clearComposer();
+                        return;
+                    }
+                    if (!isRead && streaming) {
+                        busyWait();
+                        return;
+                    }
+                    clearComposer();
+                    if (isRead) {
+                        const loop = await getSessionLoop(sessionId);
+                        notice(
+                            loop
+                                ? formatLoop(loop)
+                                : t("composer.builtinNoLoop"),
+                        );
+                        return;
+                    }
+                    if (isAction) {
+                        const action = lowered as "pause" | "resume" | "stop";
+                        const loop = await updateLoop(sessionId, action);
+                        notice(
+                            loop
+                                ? formatLoop(loop)
+                                : action === "stop"
+                                  ? t("composer.builtinLoopStopped")
+                                  : `Loop ${action === "pause" ? "paused" : "active"}`,
+                        );
+                        return;
+                    }
+                    const loop = await setLoop(
+                        sessionId,
+                        parseLoopSetArgs(parsed.args),
+                    );
+                    notice(formatLoop(loop));
+                    return;
+                }
+            }
+        } catch (error) {
+            clearComposer();
+            fail(error);
+        }
+    }
+
     async function handleComposerSubmit() {
         const rawPrompt = useComposerStore.getState().text.trim();
-        if (!rawPrompt || isRunning) {
+        if (!rawPrompt) {
+            return;
+        }
+        const builtin = parseBuiltinSlash(rawPrompt);
+        if (builtin) {
+            await handleBuiltinSlash(builtin);
+            return;
+        }
+        if (isRunning) {
             return;
         }
         let prompt = rawPrompt;

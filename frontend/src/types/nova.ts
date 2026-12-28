@@ -59,6 +59,58 @@ export type NovaLoopLastStatus = "" | "running" | "ok" | "error";
 
 export type NovaLoopAction = "pause" | "resume" | "stop";
 
+/** Body of a loop `set` POST; mirrors the TUI `LoopSetPayload` parse output. */
+export type NovaLoopSetPayload = {
+    action: "set";
+    prompt: string;
+    interval_seconds: number | null;
+    times_limit: number | null;
+    until_condition?: string;
+    until_command?: string;
+    forever?: boolean;
+    later?: boolean;
+};
+
+export type NovaGoalAction = "set" | "pause" | "resume" | "clear";
+
+/** Session goal as returned by `GET|POST /api/sessions/{id}/goal` (`{goal}`). */
+export type NovaGoal = {
+    id: string;
+    objective: string;
+    status: string;
+    reason: string;
+    rounds: number;
+    max_rounds: number;
+    stalls: number;
+    updated_at: number;
+    token_budget: number | null;
+    tokens_used: number;
+    parse_failures: number;
+    transport_failures: number;
+    gates?: {
+        command: string;
+        timeout_seconds: number;
+        max_retries: number;
+        attempts: number;
+        last_exit_code: number | null;
+        last_output_tail: string;
+    }[];
+    contract?: {
+        outcome: string;
+        verification: string;
+        constraints: string;
+        boundaries: string;
+        stop_when: string;
+    };
+    waiting_on_pid?: number | null;
+    waiting_on_session?: string | null;
+    waiting_until?: number;
+    waiting_reason?: string;
+    waiting_since?: number;
+    blocker_checks?: number;
+    next_blocker_check_at?: number;
+};
+
 export type NovaLoop = {
     id: string;
     session_id: string;
