@@ -275,6 +275,7 @@
     "reasoning.thoughtNoTime": "Thought",
     "reasoning.workedFor": "Thought for {{time}}",
     "reasoning.toolsCount": "· {{count}} tool calls",
+    "reasoning.thinkingsCount": "· {{count}} thinking steps",
     "reasoning.compacting": "Compacting conversation history…",
     "reasoning.retryDue": "Retry due",
     "reasoning.retryAttempt": "attempt {{attempt}}",

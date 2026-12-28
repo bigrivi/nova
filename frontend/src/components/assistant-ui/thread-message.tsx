@@ -265,6 +265,13 @@ const AssistantMessage: FC<{ name: string; agentKey: string | null }> = ({
             0,
         );
 
+    const countThinking = (indices: readonly number[]) =>
+        indices.reduce(
+            (total, index) =>
+                parts[index]?.type === "reasoning" ? total + 1 : total,
+            0,
+        );
+
     // A detached background task can fail after its tool call already returned
     // a handle, so the card header needs the live task state, not just the
     // part. Subscribed per message by task id: selecting the whole map would
@@ -359,6 +366,9 @@ const AssistantMessage: FC<{ name: string; agentKey: string | null }> = ({
                                     <ReasoningChainGroup
                                         status={part.status}
                                         toolCount={countVisibleTools(
+                                            groupIndices(part),
+                                        )}
+                                        thinkingCount={countThinking(
                                             groupIndices(part),
                                         )}
                                         elapsedMs={segmentElapsedMs(

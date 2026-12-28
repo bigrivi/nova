@@ -274,6 +274,7 @@
     "reasoning.thoughtNoTime": "思考",
     "reasoning.workedFor": "已完成思考 · {{time}}",
     "reasoning.toolsCount": "· {{count}} 次工具调用",
+    "reasoning.thinkingsCount": "· {{count}} 次思考",
     "reasoning.compacting": "正在压缩历史记录…",
     "reasoning.retryDue": "重试中",
     "reasoning.retryAttempt": "第 {{attempt}} 次",

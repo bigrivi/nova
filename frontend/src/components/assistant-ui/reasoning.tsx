@@ -37,11 +37,13 @@ function formatTime(ms: number): string {
 export const ReasoningChainGroup = ({
     status,
     toolCount,
+    thinkingCount,
     elapsedMs = null,
     children,
 }: {
     status?: MessagePartStatus | ToolCallMessagePartStatus;
     toolCount?: number;
+    thinkingCount?: number;
     elapsedMs?: number | null;
     children: ReactNode;
 }) => {
@@ -71,12 +73,29 @@ export const ReasoningChainGroup = ({
         headerLabel = t("reasoning.thoughtNoTime");
     }
 
-    if (!chainActive && visibleToolCount > 0) {
-        const toolsCount = t("reasoning.toolsCount", { count: visibleToolCount });
-        headerSub =
-            toolsCount === "reasoning.toolsCount"
-                ? `· ${visibleToolCount} tool calls`
-                : toolsCount;
+    if (!chainActive && (visibleToolCount > 0 || (thinkingCount ?? 0) > 0)) {
+        const subs: string[] = [];
+        if ((thinkingCount ?? 0) > 0) {
+            const thinkingsCount = t("reasoning.thinkingsCount", {
+                count: thinkingCount,
+            });
+            subs.push(
+                thinkingsCount === "reasoning.thinkingsCount"
+                    ? `· ${thinkingCount} thinking steps`
+                    : thinkingsCount,
+            );
+        }
+        if (visibleToolCount > 0) {
+            const toolsCount = t("reasoning.toolsCount", {
+                count: visibleToolCount,
+            });
+            subs.push(
+                toolsCount === "reasoning.toolsCount"
+                    ? `· ${visibleToolCount} tool calls`
+                    : toolsCount,
+            );
+        }
+        headerSub = subs.join(" ");
     }
 
     return (

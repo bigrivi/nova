@@ -12,7 +12,7 @@ import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useReasoningStore } from "../../stores/reasoning-store";
-import { ThinkingIndicator } from "./reasoning";
+import { ReasoningChainGroup, ThinkingIndicator } from "./reasoning";
 
 vi.mock("react-i18next", () => ({
     useTranslation: () => ({
@@ -20,6 +20,12 @@ vi.mock("react-i18next", () => ({
             vars?.attempt != null ? `${key}:${vars.attempt}` : key,
     }),
 }));
+
+vi.mock("@assistant-ui/react", async (importOriginal) => {
+    const actual =
+        await importOriginal<typeof import("@assistant-ui/react")>();
+    return { ...actual, useAuiState: () => false };
+});
 
 function dotClasses(container: HTMLElement): string[] {
     return [
@@ -72,5 +78,43 @@ describe("ThinkingIndicator", () => {
         const { container } = render(<ThinkingIndicator />);
 
         expect(retryLine(container)?.textContent).not.toContain("· ·");
+    });
+});
+
+describe("ReasoningChainGroup header counts", () => {
+    it("shows the thinking count before the tool call count", () => {
+        const { container } = render(
+            <ReasoningChainGroup
+                status={{ type: "complete" }}
+                toolCount={2}
+                thinkingCount={2}
+                elapsedMs={396}
+            >
+                <div>blocks</div>
+            </ReasoningChainGroup>,
+        );
+
+        const text = container.textContent ?? "";
+        const thinkingsAt = text.indexOf("thinking steps");
+        const toolsAt = text.indexOf("tool calls");
+        expect(thinkingsAt).toBeGreaterThanOrEqual(0);
+        expect(toolsAt).toBeGreaterThan(thinkingsAt);
+    });
+
+    it("shows the thinking count alone when there are no tool calls", () => {
+        const { container } = render(
+            <ReasoningChainGroup
+                status={{ type: "complete" }}
+                toolCount={0}
+                thinkingCount={3}
+                elapsedMs={120}
+            >
+                <div>blocks</div>
+            </ReasoningChainGroup>,
+        );
+
+        const text = container.textContent ?? "";
+        expect(text).toContain("thinking steps");
+        expect(text).not.toContain("tool calls");
     });
 });
