@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { AgentsManagerContent } from "@/components/assistant-ui/agents-manager-dialog";
 import { McpManagerContent } from "@/components/assistant-ui/mcp-manager-dialog";
@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import type { SettingsSectionId } from "@/stores/settings-store";
 import { useThemeMode, type ThemeMode } from "@/lib/theme";
 import { setZoomLevel, useZoomLevel } from "@/lib/use-zoom";
 import {
@@ -39,13 +40,7 @@ import {
 const ACTIVE_NAV_CLASS = "bg-brand-soft text-brand";
 const IDLE_NAV_CLASS = "text-foreground hover:bg-muted/60";
 
-type SettingsSection =
-    | "general"
-    | "memory"
-    | "models"
-    | "agents"
-    | "mcp"
-    | "schedules";
+type SettingsSection = SettingsSectionId;
 
 const SECTIONS: ReadonlyArray<{
     id: SettingsSection;
@@ -94,6 +89,8 @@ const SEND_SHORTCUTS: ReadonlyArray<{
 export interface SettingsDialogProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
+    /** Section shown on open; defaults to "general". */
+    initialSection?: SettingsSectionId;
     agents: NovaAgent[];
     workspaceDir?: string | null;
     models: NovaModelRecord[];
@@ -113,6 +110,7 @@ export interface SettingsDialogProps {
 export function SettingsDialog({
     open,
     onOpenChange,
+    initialSection,
     agents,
     workspaceDir = null,
     models,
@@ -124,6 +122,9 @@ export function SettingsDialog({
 }: SettingsDialogProps) {
     const { t, i18n } = useTranslation();
     const [section, setSection] = useState<SettingsSection>("general");
+    useEffect(() => {
+        if (open && initialSection) setSection(initialSection);
+    }, [open, initialSection]);
     const { mode: themeMode, setMode: setThemeMode } = useThemeMode();
     const zoom = useZoomLevel();
     const { value: sendShortcut, setValue: setSendShortcut } =

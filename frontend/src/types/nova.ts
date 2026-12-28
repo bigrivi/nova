@@ -111,6 +111,50 @@ export type NovaGoal = {
     next_blocker_check_at?: number;
 };
 
+/** One comment on the current branch's PR; `kind`/`state` are shown as-is. */
+export type NovaPrComment = {
+    author: string;
+    kind: string;
+    state?: string | null;
+    body: string;
+    path?: string | null;
+    line?: number | null;
+    url: string;
+    created_at: string;
+};
+
+/** `POST /api/git/pr-comments` reply for the current branch's PR. */
+export type NovaPrCommentsResult = {
+    number: number | null;
+    title: string;
+    url: string;
+    state: string;
+    comments: NovaPrComment[];
+    truncated: boolean;
+    review_comments_error?: string | null;
+};
+
+/** One changed file in `GET /api/git/status`; `status` is the porcelain code. */
+export type NovaGitFile = {
+    path: string;
+    status: string;
+    staged: boolean;
+};
+
+/** Branch, upstream distance and changed files of a session workspace. */
+export type NovaGitStatus = {
+    branch: string;
+    ahead: number;
+    behind: number;
+    files: NovaGitFile[];
+};
+
+/** `GET /api/git/diff` reply; `diff` is already truncated by the backend. */
+export type NovaGitDiff = {
+    diff: string;
+    truncated: boolean;
+};
+
 export type NovaLoop = {
     id: string;
     session_id: string;

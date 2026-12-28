@@ -62,6 +62,19 @@ async def test_get_all_sessions_returns_every_session_unless_limited(repository)
 
 
 @pytest.mark.asyncio
+async def test_get_all_sessions_projects_only_requested_columns(repository):
+    await repository.save_session(Session(id="session-projected", title="hi"))
+
+    projected = await repository.get_all_sessions(columns=("id", "title", "agent_key"))
+
+    assert len(projected) == 1
+    assert projected[0]["id"] == "session-projected"
+    assert projected[0]["title"] == "hi"
+    assert "metadata" not in projected[0]
+    assert "metadata" in (await repository.get_all_sessions())[0]
+
+
+@pytest.mark.asyncio
 async def test_session_pinned_round_trips_and_updates(repository):
     await repository.save_session(Session(id="session-pinned", pinned=True))
 

@@ -31,7 +31,10 @@ class SessionStore(Protocol):
     ) -> bool: ...
     async def delete_session(self, session_id: str) -> bool: ...
     async def get_all_sessions(
-        self, limit: int | None = None, agent_key: str | None = None
+        self,
+        limit: int | None = None,
+        agent_key: str | None = None,
+        columns: tuple[str, ...] | None = None,
     ) -> list[dict[str, Any]]: ...
     async def get_sessions_by_parent_id(
         self, parent_id: str, limit: int = 50

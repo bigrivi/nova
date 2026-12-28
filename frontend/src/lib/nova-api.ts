@@ -12,6 +12,8 @@ import type {
     NovaMessageRecord,
     NovaModelCreateRequest,
     NovaModelRecord,
+    NovaGitDiff,
+    NovaGitStatus,
     NovaGoal,
     NovaGoalAction,
     NovaLoop,
@@ -23,6 +25,7 @@ import type {
     NovaProviderPreset,
     NovaProviderRecord,
     NovaProviderUpdateRequest,
+    NovaPrCommentsResult,
     NovaScheduleCreateRequest,
     NovaScheduleJob,
     NovaScheduleUpdateRequest,
@@ -1480,6 +1483,30 @@ export async function clearGoal(sessionId: string): Promise<NovaGoal | null> {
     return postGoalAction(sessionId, "clear");
 }
 
+/** Ask a side question against a session's history; nothing is stored. */
+export async function askBtw(
+    sessionId: string,
+    question: string,
+): Promise<string> {
+    const body = await parseJson<{ answer: string }>(
+        await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/btw`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ question }),
+        }),
+    );
+    return body.answer ?? "";
+}
+
+/** Review, discussion and inline comments on the current branch's PR. */
+export async function fetchPrComments(
+    sessionId: string,
+): Promise<NovaPrCommentsResult> {
+    return postJson<NovaPrCommentsResult>("/api/git/pr-comments", {
+        session_id: sessionId,
+    });
+}
+
 export async function runScheduleNow(id: string): Promise<string> {
     const body = await parseJson<{ ok: boolean; task_id: string }>(
         await apiFetch(`/api/schedules/${encodeURIComponent(id)}/run`, {
@@ -1487,4 +1514,29 @@ export async function runScheduleNow(id: string): Promise<string> {
         }),
     );
     return body.task_id;
+}
+
+/** Branch, upstream distance and changed files of a session's workspace. */
+export async function getGitStatus(
+    sessionId: string,
+): Promise<NovaGitStatus> {
+    return parseJson<NovaGitStatus>(
+        await apiFetch(
+            `/api/git/status?session_id=${encodeURIComponent(sessionId)}`,
+        ),
+    );
+}
+
+/** Unified diff against HEAD (one path when given); truncated server-side. */
+export async function getGitDiff(
+    sessionId: string,
+    path?: string,
+): Promise<NovaGitDiff> {
+    const params = new URLSearchParams({ session_id: sessionId });
+    if (path) {
+        params.set("path", path);
+    }
+    return parseJson<NovaGitDiff>(
+        await apiFetch(`/api/git/diff?${params.toString()}`),
+    );
 }

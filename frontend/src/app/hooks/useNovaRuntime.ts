@@ -42,6 +42,9 @@ import {
 import { toThreadMessages } from "../../lib/history-messages";
 import { DRAFT_THREAD_ID } from "../../lib/nova-constants";
 import { expandSlashPrompt } from "../../lib/slash-command";
+import { useBtwStore } from "../../stores/btw-store";
+import { usePrCommentsStore } from "../../stores/pr-comments-store";
+import { useChangesStore } from "../../stores/changes-store";
 import { useContextUsageStore } from "../../stores/context-usage-store";
 import { useNoticeStore } from "../../stores/notice-store";
 import type { NovaAttachmentData } from "../../types/nova";
@@ -161,7 +164,7 @@ export function useNovaRuntime(deps: NovaRuntimeDeps) {
 
     /**
      * Run a built-in slash command (`/goal`, `/loop`, `/compact`, `/context`,
-     * `/clear`, `/new`) instead of sending it as a prompt. Reads run even
+     * `/clear`, `/new`, `/btw`, `/pr-comments`, `/diff`) instead of sending it as a prompt. Reads run even
      * while streaming; writes (goal/loop set and actions, compact) refuse
      * with a notice until the turn ends. `/new` and `/clear` follow the
      * existing primitives' own behaviour. Every failure lands in the notice
@@ -305,6 +308,47 @@ export function useNovaRuntime(deps: NovaRuntimeDeps) {
                             ? `${t("composer.builtinGoalSet")} ${formatGoal(goal)}`
                             : t("composer.builtinGoalSet"),
                     );
+                    return;
+                }
+                case "btw": {
+                    // A read like goal/loop status: allowed while streaming,
+                    // and the answer never joins the conversation.
+                    if (!parsed.args) {
+                        notice(t("composer.builtinBtwUsage"));
+                        clearComposer();
+                        return;
+                    }
+                    if (!sessionId) {
+                        needSession();
+                        clearComposer();
+                        return;
+                    }
+                    clearComposer();
+                    useBtwStore.getState().open(sessionId, parsed.args);
+                    return;
+                }
+                case "pr-comments": {
+                    // A read like /btw: allowed while streaming, extra args
+                    // ignored, and nothing joins the conversation.
+                    if (!sessionId) {
+                        needSession();
+                        clearComposer();
+                        return;
+                    }
+                    clearComposer();
+                    usePrCommentsStore.getState().open(sessionId);
+                    return;
+                }
+                case "diff": {
+                    // A read like /pr-comments: allowed while streaming,
+                    // extra args ignored, and nothing joins the conversation.
+                    if (!sessionId) {
+                        needSession();
+                        clearComposer();
+                        return;
+                    }
+                    clearComposer();
+                    useChangesStore.getState().open(sessionId);
                     return;
                 }
                 case "loop": {

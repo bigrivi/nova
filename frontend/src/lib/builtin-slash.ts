@@ -9,6 +9,9 @@ export const BUILTIN_SLASH_COMMANDS = [
     "context",
     "clear",
     "new",
+    "btw",
+    "pr-comments",
+    "diff",
 ] as const;
 
 export type BuiltinSlashCommand = (typeof BUILTIN_SLASH_COMMANDS)[number];
@@ -53,6 +56,9 @@ const BUILTIN_USAGE: Record<BuiltinSlashCommand, string> = {
     context: "/context",
     clear: "/clear",
     new: "/new",
+    btw: "/btw <question>",
+    "pr-comments": "/pr-comments",
+    diff: "/diff",
 };
 
 /** Menu rows for the built-ins, ahead of custom commands and skills. */

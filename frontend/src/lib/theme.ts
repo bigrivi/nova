@@ -52,12 +52,41 @@ export function applyThemeMode(mode: ThemeMode): void {
     );
 }
 
+// Module-level current mode, so several hook instances (settings dialog,
+// command palette) stay in sync -- same pattern as `ui-prefs.ts`.
+let currentMode: ThemeMode =
+    typeof window === "undefined" ? "system" : readThemeMode();
+const themeSubscribers = new Set<(mode: ThemeMode) => void>();
+
+function publishThemeMode(next: ThemeMode): void {
+    currentMode = next;
+    applyThemeMode(next);
+    for (const notify of themeSubscribers) {
+        notify(next);
+    }
+}
+
+/** Advance light -> dark -> system -> light and apply immediately. */
+export function cycleThemeMode(): ThemeMode {
+    const index = MODES.indexOf(currentMode);
+    const next = MODES[(index + 1) % MODES.length]!;
+    publishThemeMode(next);
+    return next;
+}
+
 /** Reactive mode for the settings control; follows the OS while "system". */
 export function useThemeMode(): {
     mode: ThemeMode;
     setMode: (mode: ThemeMode) => void;
 } {
-    const [mode, setModeState] = useState<ThemeMode>(() => readThemeMode());
+    const [mode, setModeState] = useState<ThemeMode>(currentMode);
+
+    useEffect(() => {
+        themeSubscribers.add(setModeState);
+        return () => {
+            themeSubscribers.delete(setModeState);
+        };
+    }, []);
 
     useEffect(() => {
         applyThemeMode(mode);
@@ -73,6 +102,6 @@ export function useThemeMode(): {
 
     return {
         mode,
-        setMode: (next: ThemeMode) => setModeState(next),
+        setMode: publishThemeMode,
     };
 }

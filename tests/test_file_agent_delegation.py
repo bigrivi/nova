@@ -125,7 +125,11 @@ async def test_deleted_subagent_child_session_stays_hidden_from_session_list() -
     from nova.server.session_service import SessionService
 
     class _Sessions:
-        async def get_all_sessions(self, agent_key: str | None = None) -> list[dict]:
+        async def get_all_sessions(
+            self,
+            agent_key: str | None = None,
+            columns: tuple[str, ...] | None = None,
+        ) -> list[dict]:
             return [
                 {
                     "id": "child-1",
@@ -151,3 +155,108 @@ async def test_deleted_subagent_child_session_stays_hidden_from_session_list() -
     listed = await service.list_sessions()
 
     assert [item.id for item in listed.items] == ["root-1"]
+
+
+class _FakeSessionSource:
+    def __init__(self, rows: list[dict]) -> None:
+        self._rows = rows
+
+    async def get_all_sessions(
+        self,
+        agent_key: str | None = None,
+        columns: tuple[str, ...] | None = None,
+    ) -> list[dict]:
+        if columns:
+            return [
+                {name: row[name] for name in columns if name in row}
+                for row in self._rows
+            ]
+        return list(self._rows)
+
+
+def _row(row_id: str, agent_key: str, workspace: str, parent_id=None) -> dict:
+    return {
+        "id": row_id,
+        "agent_key": agent_key,
+        "parent_id": parent_id,
+        "title": row_id,
+        "updated_at": 1,
+        "workspace_dir": workspace,
+    }
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_root_only_ignores_agent_mode(monkeypatch) -> None:
+    """Root-only listing: parent_id alone decides; mode never consulted."""
+    from nova.server.session_service import SessionService
+    from nova.settings import get_settings
+
+    _subagent("root-worker-bot")
+    calls: list[tuple] = []
+
+    def spy_definition(key, workspace_dir=None):
+        calls.append((key, workspace_dir))
+        if key in ("root-worker-bot", "general"):
+            return SimpleNamespace(mode="subagent")
+        if key == "primary-bot":
+            return SimpleNamespace(mode="primary")
+        return None
+
+    monkeypatch.setattr("nova.agent.catalog.get_agent_definition", spy_definition)
+
+    rows = [
+        _row("root-worker-1", "root-worker-bot", "/ws-a"),
+        _row("root-general-1", "general", "/ws-a"),
+        _row("root-primary-1", "primary-bot", "/ws-a"),
+        _row("child-primary-1", "primary-bot", "/ws-a", parent_id="parent-1"),
+        _row("child-worker-1", "root-worker-bot", "/ws-a", parent_id="parent-1"),
+    ]
+
+    service = SessionService(
+        settings=get_settings(), data_source=_FakeSessionSource(rows)  # type: ignore[arg-type]
+    )
+    listed = await service.list_sessions()
+
+    assert {item.id for item in listed.items} == {
+        "root-worker-1",
+        "root-general-1",
+        "root-primary-1",
+    }
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_caches_workspace_normalization(monkeypatch) -> None:
+    import nova.server.session_service as session_service
+    from nova.server.session_service import SessionService
+    from nova.settings import get_settings
+
+    monkeypatch.setattr(
+        "nova.agent.catalog.get_agent_definition",
+        lambda key, workspace_dir=None: SimpleNamespace(mode="primary"),
+    )
+    real_normalize = session_service.normalize_workspace_dir
+    calls: list = []
+
+    def spy_normalize(value):
+        calls.append(value)
+        return real_normalize(value)
+
+    monkeypatch.setattr(session_service, "normalize_workspace_dir", spy_normalize)
+
+    rows = (
+        [_row(f"tmp-{rep}", "main", "/tmp") for rep in range(6)]
+        + [_row(f"tmp-slash-{rep}", "main", "/tmp/") for rep in range(3)]
+        + [_row(f"other-{rep}", "main", "/other") for rep in range(3)]
+    )
+    service = SessionService(
+        settings=get_settings(), data_source=_FakeSessionSource(rows)  # type: ignore[arg-type]
+    )
+    listed = await service.list_sessions(workspace_dir="/tmp")
+
+    assert {item.id for item in listed.items} == {
+        row["id"] for row in rows if row["workspace_dir"].startswith("/tmp")
+    }
+    # One call for the query plus one per distinct raw row value (3),
+    # not one per row (12).
+    assert len(calls) <= 4

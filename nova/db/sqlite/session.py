@@ -17,6 +17,35 @@ if TYPE_CHECKING:
     from nova.session.manager import SessionContext
 
 
+_SESSION_COLUMNS = frozenset(
+    {
+        "id",
+        "agent_key",
+        "title",
+        "parent_id",
+        "forked_from",
+        "fork_point_message_id",
+        "summary_goal",
+        "summary_accomplished",
+        "summary_remaining",
+        "created_at",
+        "updated_at",
+        "compacted_at",
+        "message_count",
+        "turn_count",
+        "metadata",
+        "workspace_dir",
+        "pinned",
+        "project_id",
+        "provider",
+        "model",
+        "reasoning_effort",
+        "tenant_id",
+        "user_id",
+    }
+)
+
+
 def _row_to_session(row: aiosqlite.Row) -> dict[str, Any]:
     record = dict(row)
     # DB column stays turn_count (no schema migration) -> new field user_turn_count;
@@ -250,10 +279,16 @@ class SqliteSessionMixin(SessionStore):
             return cursor.rowcount > 0
 
     async def get_all_sessions(
-        self, limit: int | None = None, agent_key: str | None = None
+        self,
+        limit: int | None = None,
+        agent_key: str | None = None,
+        columns: tuple[str, ...] | None = None,
     ) -> list[dict[str, Any]]:
         await self._ensure_connected()
-        query = "SELECT * FROM sessions"
+        # Column names cannot be bound parameters, so only allowlisted
+        # names reach the SQL text; anything else is dropped.
+        selected = [name for name in (columns or ()) if name in _SESSION_COLUMNS]
+        query = f"SELECT {', '.join(selected) if selected else '*'} FROM sessions"
         params: list[Any] = []
         if agent_key:
             query += " WHERE agent_key = ?"

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
     clearGoal,
     compactSession,
+    fetchPrComments,
     fetchSessionContext,
     fetchSlashCommands,
     getGoal,
@@ -17,6 +18,9 @@ import {
     setLoop,
     updateLoop,
 } from "../../lib/nova-api";
+import { useBtwStore } from "../../stores/btw-store";
+import { usePrCommentsStore } from "../../stores/pr-comments-store";
+import { useChangesStore } from "../../stores/changes-store";
 import { useComposerStore } from "../../stores/composer-store";
 import { useContextUsageStore } from "../../stores/context-usage-store";
 import { useConversationStore } from "../../stores/conversation-store";
@@ -45,6 +49,7 @@ vi.mock("@assistant-ui/react", () => ({
 vi.mock("../../components/assistant-ui/toolkit", () => ({ toolkit: {} }));
 
 vi.mock("../../lib/nova-api", () => ({
+    fetchPrComments: vi.fn(),
     fetchSlashCommands: vi.fn(),
     fetchSessionContext: vi.fn(),
     getGoal: vi.fn(),
@@ -155,6 +160,10 @@ beforeEach(() => {
         hit_rate: null,
     });
     useComposerStore.getState().clear();
+    useBtwStore.getState().close();
+    usePrCommentsStore.getState().close();
+    useChangesStore.getState().close();
+    vi.mocked(fetchPrComments).mockReset();
     useNoticeStore.getState().clear();
     useConversationStore.setState({
         currentThreadId: "sess-1",
@@ -332,6 +341,114 @@ describe("useNovaRuntime built-in slash commands", () => {
         expect(
             useContextUsageStore.getState().bySession["sess-1"],
         ).toBeUndefined();
+    });
+
+    it("/btw without a session asks for one first (draft)", async () => {
+        const deps = makeDeps();
+        useConversationStore.setState({ currentThreadId: "__draft__" });
+        await submitText(deps, "/btw why three attempts?");
+
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+        expect(useBtwStore.getState().question).toBeNull();
+        expect(useNoticeStore.getState().message).toContain(
+            "builtinNeedSession",
+        );
+    });
+
+    it("/btw with a session opens the side-question panel instead of submitting", async () => {
+        const deps = makeDeps();
+        await submitText(deps, "/btw why three attempts?");
+
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+        expect(useBtwStore.getState().sessionId).toBe("sess-1");
+        expect(useBtwStore.getState().question).toBe("why three attempts?");
+        expect(useComposerStore.getState().text).toBe("");
+    });
+
+    it("/btw is allowed while streaming (a read)", async () => {
+        const deps = makeDeps();
+        useConversationStore.setState({
+            runningByThread: { "sess-1": true },
+        });
+        await submitText(deps, "/btw why three attempts?");
+
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+        expect(useBtwStore.getState().question).toBe("why three attempts?");
+        expect(useNoticeStore.getState().message ?? "").not.toContain(
+            "builtinBusyWait",
+        );
+    });
+
+    it("/pr-comments without a session asks for one first (draft)", async () => {
+        const deps = makeDeps();
+        useConversationStore.setState({ currentThreadId: "__draft__" });
+        await submitText(deps, "/pr-comments");
+
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+        expect(usePrCommentsStore.getState().sessionId).toBeNull();
+        expect(useNoticeStore.getState().message).toContain(
+            "builtinNeedSession",
+        );
+    });
+
+    it("/pr-comments with a session opens the panel, ignoring extra args", async () => {
+        const deps = makeDeps();
+        await submitText(deps, "/pr-comments 42");
+
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+        expect(usePrCommentsStore.getState().sessionId).toBe("sess-1");
+        expect(useComposerStore.getState().text).toBe("");
+        // The dialog fetches on open; dispatch itself must not.
+        expect(fetchPrComments).not.toHaveBeenCalled();
+    });
+
+    it("/pr-comments is allowed while streaming (a read)", async () => {
+        const deps = makeDeps();
+        useConversationStore.setState({
+            runningByThread: { "sess-1": true },
+        });
+        await submitText(deps, "/pr-comments");
+
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+        expect(usePrCommentsStore.getState().sessionId).toBe("sess-1");
+        expect(useNoticeStore.getState().message ?? "").not.toContain(
+            "builtinBusyWait",
+        );
+    });
+
+    it("/diff without a session asks for one first (draft)", async () => {
+        const deps = makeDeps();
+        useConversationStore.setState({ currentThreadId: "__draft__" });
+        await submitText(deps, "/diff");
+
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+        expect(useChangesStore.getState().sessionId).toBeNull();
+        expect(useNoticeStore.getState().message).toContain(
+            "builtinNeedSession",
+        );
+    });
+
+    it("/diff with a session opens the panel, ignoring extra args", async () => {
+        const deps = makeDeps();
+        await submitText(deps, "/diff src/app.ts");
+
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+        expect(useChangesStore.getState().sessionId).toBe("sess-1");
+        expect(useComposerStore.getState().text).toBe("");
+    });
+
+    it("/diff is allowed while streaming (a read)", async () => {
+        const deps = makeDeps();
+        useConversationStore.setState({
+            runningByThread: { "sess-1": true },
+        });
+        await submitText(deps, "/diff");
+
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+        expect(useChangesStore.getState().sessionId).toBe("sess-1");
+        expect(useNoticeStore.getState().message ?? "").not.toContain(
+            "builtinBusyWait",
+        );
     });
 
     it("/compact reloads messages and context after compacting", async () => {

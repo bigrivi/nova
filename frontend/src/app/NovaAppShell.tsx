@@ -1,11 +1,17 @@
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
 import { useEffect } from "react";
+import { BtwDialog } from "../components/assistant-ui/btw-dialog";
+import { CommandPalette } from "../components/command-palette";
+import { PrCommentsDialog } from "../components/assistant-ui/pr-comments-dialog";
+import { ChangesDialog } from "../components/assistant-ui/changes-dialog";
 import { LoginDialog } from "../components/auth/login-dialog";
 import { NoticeBanner } from "../components/notice-banner";
 import { resolveModelEffort } from "../components/assistant-ui/elements/model-selector";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { agentDisplayName } from "../lib/agent-display";
+import { cycleThemeMode } from "../lib/theme";
 import { useReasoningEffortStore } from "../stores/reasoning-effort-store";
+import { useSettingsStore } from "../stores/settings-store";
 import { NovaMainPanel } from "./components/NovaMainPanel";
 import { NovaSidebarPanel } from "./components/NovaSidebarPanel";
 import { useAgentSelection } from "./hooks/useAgentSelection";
@@ -211,6 +217,35 @@ export function NovaAppShell() {
                 </div>
 
                 <NoticeBanner />
+
+                <BtwDialog />
+
+                <PrCommentsDialog />
+
+                <ChangesDialog />
+
+                <CommandPalette
+                    threads={conversations.threads}
+                    onSelectThread={(threadId) => {
+                        conversations.selectThread(threadId);
+                        viewport.collapseSidebarOnNarrowViewport();
+                    }}
+                    onNewThread={() => {
+                        conversations.switchToDraftThread();
+                        viewport.collapseSidebarOnNarrowViewport();
+                    }}
+                    onOpenSettings={(section) =>
+                        useSettingsStore.getState().requestOpen(section)
+                    }
+                    onToggleTheme={() => cycleThemeMode()}
+                    onFocusComposer={() => {
+                        requestAnimationFrame(() =>
+                            conversations.composerRef.current?.focus({
+                                preventScroll: true,
+                            }),
+                        );
+                    }}
+                />
 
                 <LoginDialog
                     open={bootstrap.authRequired}

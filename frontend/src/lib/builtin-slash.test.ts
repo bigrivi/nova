@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { NovaSlashCommands } from "../types/nova";
 import {
     LOOP_USAGE,
+    builtinSlashEntries,
     formatGoal,
     formatLoop,
     parseBuiltinSlash,
@@ -23,6 +24,26 @@ describe("parseBuiltinSlash", () => {
         expect(parseBuiltinSlash("/compact")).toEqual({
             command: "compact",
             args: "",
+        });
+        expect(parseBuiltinSlash("/btw why three attempts?")).toEqual({
+            command: "btw",
+            args: "why three attempts?",
+        });
+        expect(parseBuiltinSlash("/pr-comments")).toEqual({
+            command: "pr-comments",
+            args: "",
+        });
+        expect(parseBuiltinSlash("/pr-comments extra ignored")).toEqual({
+            command: "pr-comments",
+            args: "extra ignored",
+        });
+        expect(parseBuiltinSlash("/diff")).toEqual({
+            command: "diff",
+            args: "",
+        });
+        expect(parseBuiltinSlash("/diff src/app.ts")).toEqual({
+            command: "diff",
+            args: "src/app.ts",
         });
         expect(parseBuiltinSlash("  /CONTEXT  ")).toEqual({
             command: "context",
@@ -64,6 +85,88 @@ describe("built-in priority over custom commands and skills", () => {
         expect(entries.filter((e) => e.token === "goal")).toHaveLength(1);
         expect(entries[0]).toMatchObject({ kind: "builtin", token: "goal" });
         expect(entries.map((e) => e.token)).toContain("skill:goal");
+    });
+
+    it("lists btw in the built-in menu entries with its usage", () => {
+        const entry = builtinSlashEntries().find((e) => e.token === "btw");
+        expect(entry).toMatchObject({
+            kind: "builtin",
+            description: "/btw <question>",
+        });
+    });
+
+    it("prefers the btw built-in over a custom command with the same name", () => {
+        const entries = slashEntries({
+            commands: [
+                {
+                    name: "btw",
+                    description: "Custom btw",
+                    body: "Custom $1",
+                    scope: "user",
+                },
+            ],
+            skills: [],
+        });
+        expect(entries.filter((e) => e.token === "btw")).toHaveLength(1);
+        expect(entries.find((e) => e.token === "btw")).toMatchObject({
+            kind: "builtin",
+        });
+    });
+
+    it("lists pr-comments in the built-in menu entries with its usage", () => {
+        const entry = builtinSlashEntries().find(
+            (e) => e.token === "pr-comments",
+        );
+        expect(entry).toMatchObject({
+            kind: "builtin",
+            description: "/pr-comments",
+        });
+    });
+
+    it("prefers the pr-comments built-in over a custom command with the same name", () => {
+        const entries = slashEntries({
+            commands: [
+                {
+                    name: "pr-comments",
+                    description: "Custom pr-comments",
+                    body: "Custom $1",
+                    scope: "user",
+                },
+            ],
+            skills: [],
+        });
+        expect(entries.filter((e) => e.token === "pr-comments")).toHaveLength(
+            1,
+        );
+        expect(entries.find((e) => e.token === "pr-comments")).toMatchObject({
+            kind: "builtin",
+        });
+    });
+
+    it("lists diff in the built-in menu entries with its usage", () => {
+        const entry = builtinSlashEntries().find((e) => e.token === "diff");
+        expect(entry).toMatchObject({
+            kind: "builtin",
+            description: "/diff",
+        });
+    });
+
+    it("prefers the diff built-in over a custom command with the same name", () => {
+        const entries = slashEntries({
+            commands: [
+                {
+                    name: "diff",
+                    description: "Custom diff",
+                    body: "Custom $1",
+                    scope: "user",
+                },
+            ],
+            skills: [],
+        });
+        expect(entries.filter((e) => e.token === "diff")).toHaveLength(1);
+        expect(entries.find((e) => e.token === "diff")).toMatchObject({
+            kind: "builtin",
+        });
     });
 
     it("still expands a skill named like a built-in via the skill: prefix", () => {

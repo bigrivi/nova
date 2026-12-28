@@ -126,12 +126,15 @@ describe("filterSlashCommands and applySlashCommand", () => {
             "context",
             "clear",
             "new",
+            "btw",
+            "pr-comments",
+            "diff",
             "review",
             "skill:review",
             "deep",
         ]);
         expect(entries[0].kind).toBe("builtin");
-        expect(entries[7].kind).toBe("skill");
+        expect(entries[10].kind).toBe("skill");
     });
 
     it("filters by token, name and description; skill: restricts", () => {
@@ -145,7 +148,7 @@ describe("filterSlashCommands and applySlashCommand", () => {
         expect(filterSlashCommands(catalog, "go deep").length).toBeGreaterThan(
             0,
         );
-        expect(filterSlashCommands(catalog, "")).toHaveLength(9);
+        expect(filterSlashCommands(catalog, "")).toHaveLength(12);
         expect(filterSlashCommands(catalog, "zzz")).toEqual([]);
     });
 

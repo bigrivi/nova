@@ -80,24 +80,42 @@ afterEach(() => {
     cleanup();
 });
 
+async function openRowMenu() {
+    render(
+        <ThreadSidebar
+            threads={[thread]}
+            projects={[]}
+            activeThreadId={thread.id}
+            appVersion={null}
+            dispatch={dispatch()}
+        />,
+    );
+    fireEvent.pointerDown(
+        screen.getByRole("button", { name: "More actions" }),
+    );
+}
+
 describe("ThreadSidebar export action", () => {
-    it("offers Export in the row menu and downloads on select", async () => {
-        render(
-            <ThreadSidebar
-                threads={[thread]}
-                projects={[]}
-                activeThreadId={thread.id}
-                appVersion={null}
-                dispatch={dispatch()}
-            />,
-        );
+    it("offers Export Markdown and downloads markdown on select", async () => {
+        await openRowMenu();
 
-        fireEvent.pointerDown(
-            screen.getByRole("button", { name: "More actions" }),
-        );
-        const item = await screen.findByText("Export chat");
-        fireEvent.click(item);
+        expect(screen.queryByText("Export chat")).toBeNull();
+        fireEvent.click(await screen.findByText("Export Markdown"));
 
-        expect(downloadSessionExport).toHaveBeenCalledWith("ses_123456789");
+        expect(downloadSessionExport).toHaveBeenCalledWith(
+            "ses_123456789",
+            "md",
+        );
+    });
+
+    it("offers Export JSONL and downloads JSONL on select", async () => {
+        await openRowMenu();
+
+        fireEvent.click(await screen.findByText("Export JSONL"));
+
+        expect(downloadSessionExport).toHaveBeenCalledWith(
+            "ses_123456789",
+            "jsonl",
+        );
     });
 });

@@ -26,6 +26,21 @@ from nova.settings import Settings
 
 log = logging.getLogger(__name__)
 
+# Only the columns the list endpoint reads (plus parent_id for the subagent
+# filter); the full row carries metadata/summary blobs it never displays.
+_SESSION_LIST_COLUMNS = (
+    "id",
+    "title",
+    "updated_at",
+    "agent_key",
+    "workspace_dir",
+    "parent_id",
+    "pinned",
+    "project_id",
+    "forked_from",
+    "fork_point_message_id",
+)
+
 
 async def _turn_is_running(registry: RequestRegistry, session_id: str) -> bool:
     """True only while a stream holds the session.
@@ -119,9 +134,11 @@ class SessionService:
         workspace_dir: str | None = None,
     ) -> SessionListResponse:
         data_source = await self._get_data_source()
-        sessions = await data_source.get_all_sessions(agent_key=agent_key)
-        # Sub-agents run internal child sessions; those are not user-facing
-        # conversations, so only primary-agent sessions belong in the list.
+        sessions = await data_source.get_all_sessions(
+            agent_key=agent_key, columns=_SESSION_LIST_COLUMNS
+        )
+        # Root-only listing: delegated children carry parent_id and stay out;
+        # a root session stays listed whatever mode its agent has now.
         sessions = [
             session for session in sessions if not self._is_subagent_session(session)
         ]
@@ -129,11 +146,17 @@ class SessionService:
         if normalized_workspace is not None:
             # Normalize rows too: /tmp vs /private/tmp and trailing separators
             # would otherwise silently drop sessions of the same directory.
+            workspace_cache: dict[str | None, str | None] = {}
+
+            def _normalized(raw: str | None) -> str | None:
+                if raw not in workspace_cache:
+                    workspace_cache[raw] = normalize_workspace_dir(raw)
+                return workspace_cache[raw]
+
             sessions = [
                 session
                 for session in sessions
-                if normalize_workspace_dir(session.get("workspace_dir"))
-                == normalized_workspace
+                if _normalized(session.get("workspace_dir")) == normalized_workspace
             ]
         items = [
             SessionSummary(
@@ -153,22 +176,21 @@ class SessionService:
 
     @staticmethod
     def _is_subagent_session(session: dict) -> bool:
-        """Whether *session* is a delegated child or runs a catalog sub-agent.
+        """Whether *session* is a delegated child session.
 
-        A child session keeps its ``parent_id``, so it stays hidden even after
-        its sub-agent definition is deleted. Project-scope definitions depend
-        on the session's workspace, so the catalog lookup uses it and falls
-        back to the workspace-less catalog.
+        Root-only listing: only ``parent_id`` decides. Delegation always sets
+        it, so children stay hidden even after their definition is deleted.
+        Agent ``mode`` does not participate: a root session running a worker
+        (subagent-mode) agent was really started and must stay visible, and
+        redefining an agent's mode must not retroactively hide its history.
+
+        Args:
+            session: Session row being classified.
+
+        Returns:
+            True when the session has a parent.
         """
-        if session.get("parent_id"):
-            return True
-        from nova.agent.catalog import get_agent_definition
-
-        key = session.get("agent_key", DEFAULT_AGENT_KEY)
-        definition = get_agent_definition(key, session.get("workspace_dir")) or (
-            get_agent_definition(key)
-        )
-        return definition is not None and definition.mode == "subagent"
+        return bool(session.get("parent_id"))
 
     async def _subagent_agent_keys(self, data_source: DataSourceProtocol) -> set[str]:
         """Keys of catalog sub-agents (workspace-less; kept for compatibility)."""

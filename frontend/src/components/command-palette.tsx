@@ -1,0 +1,269 @@
+"use client";
+
+import { MessageCircleIcon, SearchIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogTitle,
+} from "@/components/ui/dialog";
+import {
+    filterCommandItems,
+    isPaletteShortcut,
+    type PaletteItem,
+} from "@/lib/command-palette";
+import { cn } from "@/lib/utils";
+import type { SettingsSectionId } from "@/stores/settings-store";
+
+export interface CommandPaletteProps {
+    threads: ReadonlyArray<{ id: string; title: string }>;
+    onSelectThread: (threadId: string) => void;
+    onNewThread: () => void;
+    onOpenSettings: (section: SettingsSectionId) => void;
+    onToggleTheme: () => void;
+    /** Focus the composer; also used to return focus after Esc-close. */
+    onFocusComposer: () => void;
+}
+
+type PaletteEntry = PaletteItem & { run: () => void };
+
+interface PaletteActionDef {
+    id: string;
+    labelKey: string;
+    keywords?: string;
+    section?: SettingsSectionId;
+}
+
+/**
+ * Cmd/Ctrl+K palette: fuzzy-search sessions and jump to the common actions.
+ * Registers its shortcut in the capture phase so the sidebar's own
+ * session-search overlay (bubble listener on the same key) does not also
+ * open -- this palette's session rows supersede it.
+ */
+export function CommandPalette(props: CommandPaletteProps) {
+    const { t } = useTranslation();
+    const [open, setOpen] = useState(false);
+    const [query, setQuery] = useState("");
+    const [activeIndex, setActiveIndex] = useState(0);
+    const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+    const openRef = useRef(false);
+    openRef.current = open;
+    // Callbacks are fresh closures each shell render; always dispatch to the
+    // latest ones so a stale `selectThread` never sees an old current thread.
+    const latest = useRef(props);
+    latest.current = props;
+
+    useEffect(() => {
+        const onKey = (event: globalThis.KeyboardEvent) => {
+            if (!isPaletteShortcut(event)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const next = !openRef.current;
+            setOpen(next);
+            if (!next) latest.current.onFocusComposer();
+        };
+        window.addEventListener("keydown", onKey, true);
+        return () => window.removeEventListener("keydown", onKey, true);
+    }, []);
+
+    useEffect(() => {
+        if (open) {
+            setQuery("");
+            setActiveIndex(0);
+        }
+    }, [open]);
+
+    const items = useMemo<PaletteEntry[]>(() => {
+        const settings: PaletteActionDef[] = [
+            { id: "settings-memory", labelKey: "settings.section.memory", keywords: "memory 记忆", section: "memory" },
+            { id: "settings-models", labelKey: "settings.section.models", keywords: "model 模型", section: "models" },
+            { id: "settings-agents", labelKey: "settings.section.agents", keywords: "agent 智能体", section: "agents" },
+            { id: "settings-mcp", labelKey: "settings.section.mcp", keywords: "mcp 插件", section: "mcp" },
+            { id: "settings-schedules", labelKey: "settings.section.schedules", keywords: "schedules loops cron 定时 循环", section: "schedules" },
+            { id: "settings-general", labelKey: "settings.section.general", keywords: "settings 设置", section: "general" },
+        ];
+        const actions: PaletteEntry[] = [
+            {
+                id: "new-session",
+                label: t("commandPalette.newSession"),
+                keywords: "new chat session 新建 会话",
+                group: "actions",
+                run: () => latest.current.onNewThread(),
+            },
+            ...settings.map<PaletteEntry>((def) => ({
+                id: def.id,
+                label: t(def.labelKey),
+                keywords: def.keywords,
+                group: "actions",
+                run: () => latest.current.onOpenSettings(def.section!),
+            })),
+            {
+                id: "toggle-theme",
+                label: t("commandPalette.toggleTheme"),
+                keywords: "theme dark light appearance 主题 深色 浅色",
+                group: "actions",
+                run: () => latest.current.onToggleTheme(),
+            },
+            {
+                id: "focus-composer",
+                label: t("commandPalette.focusComposer"),
+                keywords: "focus composer input 输入框 聚焦",
+                group: "actions",
+                run: () => latest.current.onFocusComposer(),
+            },
+        ];
+        const sessions: PaletteEntry[] = props.threads.map((thread) => ({
+            id: `session:${thread.id}`,
+            label: thread.title,
+            keywords: thread.id,
+            group: "sessions",
+            run: () => latest.current.onSelectThread(thread.id),
+        }));
+        return [...actions, ...sessions];
+    }, [props.threads, t]);
+
+    const results = useMemo(
+        () => filterCommandItems(items, query),
+        [items, query],
+    );
+    const clampedActive =
+        results.length === 0 ? 0 : Math.min(activeIndex, results.length - 1);
+
+    useEffect(() => {
+        itemRefs.current[clampedActive]?.scrollIntoView?.({
+            block: "nearest",
+        });
+    }, [clampedActive, open]);
+
+    function closeAndRun(run: () => void): void {
+        setOpen(false);
+        run();
+    }
+
+    function handleOpenChange(next: boolean): void {
+        setOpen(next);
+        if (!next) latest.current.onFocusComposer();
+    }
+
+    function handleInputKeyDown(
+        event: React.KeyboardEvent<HTMLInputElement>,
+    ): void {
+        if (event.key === "ArrowDown") {
+            event.preventDefault();
+            if (results.length > 0) {
+                setActiveIndex((i) => (i + 1) % results.length);
+            }
+        } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            if (results.length > 0) {
+                setActiveIndex(
+                    (i) => (i - 1 + results.length) % results.length,
+                );
+            }
+        } else if (event.key === "Enter") {
+            const item = results[clampedActive];
+            if (item) {
+                event.preventDefault();
+                closeAndRun(item.run);
+            }
+        }
+    }
+
+    const groupLabels: Record<PaletteItem["group"], string> = {
+        actions: t("commandPalette.actions"),
+        sessions: t("commandPalette.sessions"),
+    };
+
+    return (
+        <Dialog open={open} onOpenChange={handleOpenChange}>
+            <DialogContent
+                showCloseButton={false}
+                className="top-[12%] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-xl"
+                onCloseAutoFocus={(event) => event.preventDefault()}
+            >
+                <DialogTitle className="sr-only">
+                    {t("commandPalette.title")}
+                </DialogTitle>
+                <DialogDescription className="sr-only">
+                    {t("commandPalette.title")}
+                </DialogDescription>
+                <div className="flex items-center gap-2.5 border-b border-border px-4 py-3.5">
+                    <SearchIcon className="size-[17px] shrink-0 text-weak" />
+                    <input
+                        autoFocus
+                        value={query}
+                        onChange={(event) => {
+                            setQuery(event.target.value);
+                            setActiveIndex(0);
+                        }}
+                        onKeyDown={handleInputKeyDown}
+                        placeholder={t("commandPalette.placeholder")}
+                        aria-label={t("commandPalette.title")}
+                        className="min-w-0 flex-1 bg-transparent text-[15px] outline-none"
+                    />
+                    <kbd className="rounded border border-border px-1.5 py-0.5 font-mono text-[11px] text-weak">
+                        Esc
+                    </kbd>
+                </div>
+                <div className="max-h-[50vh] overflow-y-auto p-1.5">
+                    {results.length === 0 ? (
+                        <div className="px-4 py-6 text-center text-[13px] text-weak">
+                            {t("commandPalette.empty")}
+                        </div>
+                    ) : (
+                        (["actions", "sessions"] as const).map((group) => {
+                            const groupItems = results.filter(
+                                (item) => item.group === group,
+                            );
+                            if (groupItems.length === 0) return null;
+                            return (
+                                <div key={group}>
+                                    <div className="px-2.5 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-weak">
+                                        {groupLabels[group]}
+                                    </div>
+                                    {groupItems.map((item) => {
+                                        const index = results.indexOf(item);
+                                        const isActive =
+                                            index === clampedActive;
+                                        return (
+                                            <button
+                                                key={item.id}
+                                                ref={(node) => {
+                                                    itemRefs.current[index] =
+                                                        node;
+                                                }}
+                                                type="button"
+                                                onMouseEnter={() =>
+                                                    setActiveIndex(index)
+                                                }
+                                                onClick={() =>
+                                                    closeAndRun(item.run)
+                                                }
+                                                className={cn(
+                                                    "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13.5px]",
+                                                    isActive
+                                                        ? "bg-muted/70 text-foreground"
+                                                        : "text-foreground",
+                                                )}
+                                            >
+                                                {item.group === "sessions" ? (
+                                                    <MessageCircleIcon className="size-4 shrink-0 text-weak" />
+                                                ) : null}
+                                                <span className="min-w-0 flex-1 truncate">
+                                                    {item.label}
+                                                </span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            );
+                        })
+                    )}
+                </div>
+            </DialogContent>
+        </Dialog>
+    );
+}

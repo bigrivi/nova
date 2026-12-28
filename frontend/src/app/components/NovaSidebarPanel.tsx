@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { SettingsDialog } from "../../components/settings-dialog";
 import {
@@ -11,6 +11,7 @@ import {
     selectIsRunning,
     useConversationStore,
 } from "../../stores/conversation-store";
+import { useSettingsStore } from "../../stores/settings-store";
 import type {
     NovaAgent,
     NovaModelRecord,
@@ -73,7 +74,10 @@ export function NovaSidebarPanel(props: NovaSidebarPanelProps) {
     const threads = useConversationStore((state) => state.threads);
     const activeThreadListId = useConversationStore(selectActiveThreadListId);
     const isRunning = useConversationStore(selectIsRunning);
-    const [isSettingsDialogOpen, setIsSettingsDialogOpen] = useState(false);
+    const settingsSection = useSettingsStore((state) => state.section);
+    const requestSettingsOpen = useSettingsStore((state) => state.requestOpen);
+    const closeSettings = useSettingsStore((state) => state.close);
+    const isSettingsDialogOpen = settingsSection !== null;
 
     const latest = useRef(props);
     useEffect(() => {
@@ -105,7 +109,7 @@ export function NovaSidebarPanel(props: NovaSidebarPanelProps) {
                 latest.current.onRenameProject(projectId, name),
             deleteProject: (projectId) =>
                 latest.current.onDeleteProject(projectId),
-            openSettings: () => setIsSettingsDialogOpen(true),
+            openSettings: () => requestSettingsOpen("general"),
         }),
         [],
     );
@@ -126,7 +130,10 @@ export function NovaSidebarPanel(props: NovaSidebarPanelProps) {
         () => (
             <SettingsDialog
                 open={isSettingsDialogOpen}
-                onOpenChange={setIsSettingsDialogOpen}
+                initialSection={settingsSection ?? undefined}
+                onOpenChange={(next) => {
+                    if (!next) closeSettings();
+                }}
                 agents={agents}
                 workspaceDir={props.workspaceDir ?? null}
                 models={models}
@@ -136,6 +143,8 @@ export function NovaSidebarPanel(props: NovaSidebarPanelProps) {
         ),
         [
             isSettingsDialogOpen,
+            settingsSection,
+            closeSettings,
             agents,
             models,
             providers,

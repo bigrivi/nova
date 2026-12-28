@@ -321,13 +321,29 @@ const ThreadRow = memo(function ThreadRow({
                         </DropdownMenuItem>
                         <DropdownMenuItem
                             onSelect={() => {
-                                void downloadSessionExport(thread.id).catch(() =>
+                                void downloadSessionExport(
+                                    thread.id,
+                                    "md",
+                                ).catch(() =>
                                     showToast(t("sidebar.exportFailedToast")),
                                 );
                             }}
                         >
                             <DownloadIcon className="size-4" />
-                            {t("sidebar.export")}
+                            {t("sidebar.exportMarkdown")}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                            onSelect={() => {
+                                void downloadSessionExport(
+                                    thread.id,
+                                    "jsonl",
+                                ).catch(() =>
+                                    showToast(t("sidebar.exportFailedToast")),
+                                );
+                            }}
+                        >
+                            <DownloadIcon className="size-4" />
+                            {t("sidebar.exportJsonl")}
                         </DropdownMenuItem>
                         <DropdownMenuItem
                             onSelect={(event) => {

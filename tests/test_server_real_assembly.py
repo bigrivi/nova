@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import json
 
-import pytest
+import pytest_asyncio
 from fastapi.testclient import TestClient
 
 import nova.server.app as app_module
+from nova.db.database import close_db
 from nova.server import create_app
 from nova.settings import Settings
 
@@ -53,15 +54,21 @@ def _write_config(monkeypatch, tmp_path, options: dict | None = None) -> Setting
     return Settings.load_config()
 
 
-@pytest.fixture
-def app(monkeypatch, tmp_path):
+@pytest_asyncio.fixture
+async def app(monkeypatch, tmp_path):
     async def _no_refresh(_settings):
         return None
 
     # The only stub: the models.dev fetch runs on a background task at startup
     # and would otherwise make this test depend on the network.
     monkeypatch.setattr(app_module, "_refresh_registry_quietly", _no_refresh)
-    return create_app(settings=_write_config(monkeypatch, tmp_path))
+    # Each TestClient runs on its own event loop, but the repository behind
+    # ensure_db is process-global and its asyncio.Lock binds to the first
+    # loop that contends it. Closing around every case (the test_server.py
+    # pattern) keeps a previous case's loop from owning the lock.
+    await close_db()
+    yield create_app(settings=_write_config(monkeypatch, tmp_path))
+    await close_db()
 
 
 def _frames(body: bytes) -> list[dict]:

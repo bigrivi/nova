@@ -188,15 +188,23 @@ class InMemorySessionMixin(SessionStore):
         return True
 
     async def get_all_sessions(
-        self, limit: int | None = None, agent_key: str | None = None
+        self,
+        limit: int | None = None,
+        agent_key: str | None = None,
+        columns: tuple[str, ...] | None = None,
     ) -> list[dict[str, Any]]:
         sessions = list(self._sessions.values())
         if agent_key:
             sessions = [s for s in sessions if s["agent_key"] == agent_key]
         sessions.sort(key=lambda item: item["updated_at"], reverse=True)
-        if limit is None:
-            return [dict(session) for session in sessions]
-        return [dict(session) for session in sessions[:limit]]
+        if limit is not None:
+            sessions = sessions[:limit]
+        if columns:
+            return [
+                {name: session[name] for name in columns if name in session}
+                for session in sessions
+            ]
+        return [dict(session) for session in sessions]
 
     async def get_sessions_by_parent_id(
         self, parent_id: str, limit: int = 50
