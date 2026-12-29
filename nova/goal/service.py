@@ -484,6 +484,8 @@ class GoalService:
         tokens_used: int | None = None,
         parse_failures: int | None = None,
         transport_failures: int | None = None,
+        *,
+        preserve_last_turn_at: bool = False,
     ) -> bool:
         """Settle *goal* to a terminal-adjacent status with a guard.
 
@@ -498,6 +500,11 @@ class GoalService:
             tokens_used: New token total; None keeps the current value.
             parse_failures: New parse failure count; None keeps current.
             transport_failures: New transport failure count; None keeps it.
+            preserve_last_turn_at: When True, keep the round watermark
+                instead of stamping it to now. Restart settles use this so
+                a round whose messages persisted but whose spend was never
+                banked is still counted by the first post-resume judging;
+                advancing the watermark would silently drop that spend.
 
         Returns:
             True when the write landed, False when the goal moved meanwhile.
@@ -522,7 +529,7 @@ class GoalService:
             max_rounds=current.max_rounds,
             stalls=current.stalls,
             boot=current.boot,
-            last_turn_at=now,
+            last_turn_at=current.last_turn_at if preserve_last_turn_at else now,
             updated_at=now,
             token_budget=current.token_budget,
             tokens_used=current.tokens_used if tokens_used is None else tokens_used,
@@ -842,7 +849,13 @@ class GoalService:
             if record.get("boot") == boot:
                 continue
             goal = _from_record(record)
-            if await self.settle(goal.root_session_id, goal, "paused", RESTART_REASON):
+            if await self.settle(
+                goal.root_session_id,
+                goal,
+                "paused",
+                RESTART_REASON,
+                preserve_last_turn_at=True,
+            ):
                 paused += 1
         return paused
 
@@ -896,6 +909,8 @@ async def settle(
     tokens_used: int | None = None,
     parse_failures: int | None = None,
     transport_failures: int | None = None,
+    *,
+    preserve_last_turn_at: bool = False,
 ) -> bool:
     """Move *goal* to *status* unless the user moved it first."""
     return await (await _service()).settle(
@@ -906,6 +921,7 @@ async def settle(
         tokens_used,
         parse_failures,
         transport_failures,
+        preserve_last_turn_at=preserve_last_turn_at,
     )
 
 

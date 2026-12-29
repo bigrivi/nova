@@ -514,6 +514,7 @@ class GoalRunner:
                     goal,
                     "paused",
                     "The server restarted while the goal was active",
+                    preserve_last_turn_at=True,
                 ):
                     await self._notify_goal_changed(session_id)
                 return
