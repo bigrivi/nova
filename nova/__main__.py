@@ -369,6 +369,7 @@ def main() -> None:
             "profiles",
             "websearch-stats",
             "gateway",
+            "acp",
         ],
         default=None,
         help="Run mode: tui (terminal client; the default when there is a terminal, otherwise serve), serve (HTTP backend), web (backend + browser UI), desktop (GUI window), run (one non-interactive turn), sessions (list sessions), delete (delete a session), plugins (manage plugins: list|install|remove|reload|disable|enable|validate|new), profiles (switch orchestration profiles: list|use), websearch-stats (summarise web_search backend usage), gateway (messaging gateway for Telegram/Feishu/QQ)",
@@ -675,6 +676,18 @@ def main() -> None:
             from nova.gateway.main import run as run_gateway
 
             asyncio.run(run_gateway())
+            return
+        if args.mode == "acp":
+            from nova.acp import run_acp
+
+            asyncio.run(
+                run_acp(
+                    settings,
+                    agent_key=args.agent,
+                    provider=args.provider,
+                    model=args.model,
+                )
+            )
             return
         if args.mode == "desktop":
             # Imported here, not at the top: the desktop stack is ~90ms of

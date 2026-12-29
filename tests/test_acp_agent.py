@@ -1,0 +1,262 @@
+"""ACP adapter unit tests (protocol translation, approvals, cancellation)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from acp.schema import (
+    AgentMessageChunk,
+    AgentThoughtChunk,
+    AllowedOutcome,
+    RequestPermissionResponse,
+    ToolCallProgress,
+    ToolCallStart,
+)
+
+from nova.acp.agent import NovaAcpAgent
+
+
+def _sse(part: dict) -> bytes:
+    return f"data: {json.dumps(part)}\n\n".encode()
+
+
+class FakeChatService:
+    def __init__(self, parts: list[dict]) -> None:
+        self.parts = parts
+        self.requests: list[object] = []
+        self.interrupted: list[str] = []
+
+    async def chat_stream_ai_sdk(self, request: object, **kwargs: object):
+        del kwargs
+        self.requests.append(request)
+        for part in self.parts:
+            yield _sse(part)
+
+    async def interrupt(self, session_id: str) -> bool:
+        self.interrupted.append(session_id)
+        return True
+
+
+class FakeConnection:
+    def __init__(self, response: RequestPermissionResponse | None = None) -> None:
+        self.updates: list[object] = []
+        self.permission_requests: list[dict] = []
+        self._response = response or RequestPermissionResponse(
+            outcome=AllowedOutcome(option_id="allow_once")
+        )
+
+    async def session_update(self, session_id: str, update: object) -> None:
+        self.updates.append(update)
+
+    async def request_permission(
+        self, session_id: str, tool_call: object, options: list
+    ) -> RequestPermissionResponse:
+        self.permission_requests.append(
+            {"session_id": session_id, "tool_call": tool_call, "options": options}
+        )
+        return self._response
+
+
+class FakeApprovalManager:
+    def __init__(self) -> None:
+        self.resolved: list[tuple[str, bool, bool]] = []
+
+    def resolve(self, request_id: str, approved: bool, remember: bool = False) -> bool:
+        self.resolved.append((request_id, approved, remember))
+        return True
+
+
+class FakeSessions:
+    def __init__(self) -> None:
+        self.created: list[dict] = []
+
+    async def create_session(self, **kwargs: object):
+        self.created.append(dict(kwargs))
+        return SimpleNamespace(id="nova-session-1", **kwargs)
+
+    async def load_session(self, session_id: str):
+        if session_id == "nova-session-1":
+            return SimpleNamespace(
+                id=session_id, agent_key="main", workspace_dir="/tmp", title="t"
+            )
+        return None
+
+
+@pytest.fixture
+def session_env(monkeypatch):
+    sessions = FakeSessions()
+    monkeypatch.setattr("nova.acp.agent.get_session_manager", lambda: sessions)
+    return sessions
+
+
+@pytest.mark.asyncio
+async def test_initialize_and_new_session(session_env) -> None:
+    agent = NovaAcpAgent(chat_service=FakeChatService([]))
+    response = await agent.initialize(1)
+    assert response.protocol_version == 1
+    assert response.agent_capabilities.load_session is True
+    assert response.agent_info.name == "nova"
+
+    created = await agent.new_session("/tmp")
+    assert created.session_id == "nova-session-1"
+    assert created.modes.current_mode_id == "ask"
+    assert {mode.id for mode in created.modes.available_modes} == {
+        "ask",
+        "acceptEdits",
+        "dontAsk",
+    }
+    assert session_env.created[0]["workspace_dir"] == str(Path("/tmp").resolve())
+
+
+@pytest.mark.asyncio
+async def test_prompt_translates_text_thought_and_tools(session_env) -> None:
+    chat = FakeChatService(
+        [
+            {"type": "reasoning-delta", "delta": "plan"},
+            {"type": "text-delta", "delta": "hello"},
+            {
+                "type": "tool-input-start",
+                "toolCallId": "c1",
+                "toolName": "edit",
+            },
+            {
+                "type": "tool-input-available",
+                "toolCallId": "c1",
+                "toolName": "edit",
+                "input": {"filePath": "a.txt", "oldString": "a", "newString": "b"},
+            },
+            {"type": "tool-output-available", "toolCallId": "c1", "output": "ok"},
+            {"type": "finish"},
+        ]
+    )
+    agent = NovaAcpAgent(chat_service=chat)
+    conn = FakeConnection()
+    agent.on_connect(conn)
+    await agent.new_session("/tmp")
+
+    result = await agent.prompt("nova-session-1", [SimpleNamespace(text="please edit")])
+
+    assert result.stop_reason == "end_turn"
+    assert chat.requests
+    request = chat.requests[0]
+    assert request.message == "please edit"
+    assert request.workspace_dir == str(Path("/tmp").resolve())
+    kinds = [type(update) for update in conn.updates]
+    assert kinds == [
+        AgentThoughtChunk,
+        AgentMessageChunk,
+        ToolCallStart,
+        ToolCallProgress,
+        ToolCallProgress,
+    ]
+    assert conn.updates[2].tool_call_id == "c1"
+    assert conn.updates[3].status == "in_progress"
+    assert conn.updates[3].raw_input["oldString"] == "a"
+    assert conn.updates[4].status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_approval_bridge_resolves_nova_approval(session_env) -> None:
+    chat = FakeChatService(
+        [
+            {
+                "type": "data-nova-approval-required",
+                "data": {
+                    "requestId": "req-1",
+                    "sessionId": "nova-session-1",
+                    "toolName": "shell",
+                    "toolCallId": "call-1",
+                    "command": "rm -rf /tmp/x",
+                    "description": "delete",
+                    "rememberable": True,
+                },
+            },
+            {"type": "finish"},
+        ]
+    )
+    approvals = FakeApprovalManager()
+    conn = FakeConnection(
+        RequestPermissionResponse(outcome=AllowedOutcome(option_id="allow_always"))
+    )
+    agent = NovaAcpAgent(
+        chat_service=chat,
+        approval_manager=approvals,  # type: ignore[arg-type]
+    )
+    agent.on_connect(conn)
+    await agent.new_session("/tmp")
+
+    result = await agent.prompt("nova-session-1", [SimpleNamespace(text="go")])
+
+    assert result.stop_reason == "end_turn"
+    assert approvals.resolved == [("req-1", True, True)]
+    request = conn.permission_requests[0]
+    assert request["session_id"] == "nova-session-1"
+    assert [opt.option_id for opt in request["options"]] == [
+        "allow_once",
+        "allow_always",
+        "reject_once",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cancel_resolves_permission_and_interrupts(session_env) -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class BlockingConnection(FakeConnection):
+        async def request_permission(self, session_id, tool_call, options):
+            del session_id, tool_call, options
+            started.set()
+            await release.wait()
+            return RequestPermissionResponse(
+                outcome=AllowedOutcome(option_id="allow_once")
+            )
+
+    chat = FakeChatService(
+        [
+            {
+                "type": "data-nova-approval-required",
+                "data": {
+                    "requestId": "req-2",
+                    "toolName": "shell",
+                    "command": "echo hi",
+                },
+            },
+            {"type": "abort"},
+        ]
+    )
+    approvals = FakeApprovalManager()
+    agent = NovaAcpAgent(
+        chat_service=chat,
+        approval_manager=approvals,  # type: ignore[arg-type]
+    )
+    agent.on_connect(BlockingConnection())
+    await agent.new_session("/tmp")
+
+    task = asyncio.create_task(
+        agent.prompt("nova-session-1", [SimpleNamespace(text="go")])
+    )
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    await agent.cancel("nova-session-1")
+    result = await asyncio.wait_for(task, timeout=1.0)
+
+    assert result.stop_reason == "cancelled"
+    assert approvals.resolved == [("req-2", False, False)]
+    assert chat.interrupted == ["nova-session-1"]
+
+
+@pytest.mark.asyncio
+async def test_set_session_mode(session_env) -> None:
+    agent = NovaAcpAgent(chat_service=FakeChatService([]))
+    conn = FakeConnection()
+    agent.on_connect(conn)
+    await agent.new_session("/tmp")
+    await agent.set_session_mode("nova-session-1", "acceptEdits")
+    assert agent._sessions["nova-session-1"].mode == "acceptEdits"
+    assert any(
+        getattr(u, "current_mode_id", None) == "acceptEdits" for u in conn.updates
+    )

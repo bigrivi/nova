@@ -1,0 +1,50 @@
+"""Stdio entry point for Nova's ACP Agent."""
+
+from __future__ import annotations
+
+import logging
+from typing import cast
+
+from acp import Agent, run_agent
+
+from nova.acp.agent import NovaAcpAgent
+from nova.logging_setup import configure_logging
+from nova.session.manager import close_session_manager
+from nova.settings import Settings, get_settings
+
+log = logging.getLogger(__name__)
+
+
+async def run_acp(
+    settings: Settings | None = None,
+    *,
+    agent_key: str = "main",
+    provider: str | None = None,
+    model: str | None = None,
+) -> None:
+    """Run Nova as an ACP Agent over stdin/stdout.
+
+    Logging is forced to the file handler so stdout stays reserved for
+    JSON-RPC frames.
+
+    Args:
+        settings: Runtime settings; loaded from Nova config when omitted.
+        agent_key: Default Nova agent key for new ACP sessions.
+        provider: Optional provider override for ACP turns.
+        model: Optional model override for ACP turns.
+    """
+    resolved = settings or get_settings()
+    configure_logging(resolved, console=False)
+    agent = NovaAcpAgent(
+        settings=resolved,
+        agent_key=agent_key,
+        provider=provider,
+        model=model,
+    )
+    try:
+        await run_agent(cast(Agent, agent))
+    finally:
+        try:
+            await close_session_manager()
+        except Exception:
+            log.debug("ACP session manager shutdown failed", exc_info=True)

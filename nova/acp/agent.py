@@ -1,0 +1,460 @@
+"""ACP Agent implementation backed by Nova's ChatService runtime."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+from acp import (
+    PROTOCOL_VERSION,
+    Client,
+    InitializeResponse,
+    LoadSessionResponse,
+    NewSessionResponse,
+    PromptResponse,
+    RequestError,
+    SetSessionModeResponse,
+)
+from acp.schema import (
+    AgentCapabilities,
+    AgentMessageChunk,
+    AllowedOutcome,
+    CloseSessionResponse,
+    Implementation,
+    ListSessionsResponse,
+    PermissionOption,
+    ResumeSessionResponse,
+    SessionInfo,
+    SessionMode,
+    SessionModeState,
+    TextContentBlock,
+    ToolCallUpdate,
+)
+
+from nova.acp.events import AcpEventTranslator, tool_kind
+from nova.server.ai_sdk_frames import iter_parts
+from nova.server.chat_service import ChatService
+from nova.server.schemas import ChatRequest
+from nova.server.session_service import SessionService
+from nova.session.manager import get_session_manager
+from nova.settings import Settings, get_settings
+from nova.tools.approval import ApprovalManager, get_approval_manager
+from nova.version import __version__
+
+log = logging.getLogger(__name__)
+
+#: Nova permission modes exposed as ACP session modes.
+_MODE_DESCRIPTIONS = {
+    "ask": "Ask before actions that need approval",
+    "acceptEdits": "Automatically approve in-workspace edits",
+    "dontAsk": "Refuse actions that would need approval",
+}
+
+
+@dataclass
+class _AcpSession:
+    cwd: str
+    agent_key: str
+    mode: str = "ask"
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    cancel: asyncio.Event = field(default_factory=asyncio.Event)
+    pending_approvals: set[str] = field(default_factory=set)
+
+
+class NovaAcpAgent:
+    """Serve Nova sessions to an ACP client.
+
+    One ACP connection can host several sessions. Each session maps to one
+    Nova session and runs turns through ``ChatService.chat_stream_ai_sdk`` so
+    the ACP surface reuses the same agent loop, tools, persistence and
+    approval manager as Nova's own clients.
+    """
+
+    def __init__(
+        self,
+        *,
+        settings: Settings | None = None,
+        chat_service: ChatService | None = None,
+        agent_key: str = "main",
+        provider: str | None = None,
+        model: str | None = None,
+        approval_manager: ApprovalManager | None = None,
+    ) -> None:
+        """Create the ACP agent adapter.
+
+        Args:
+            settings: Nova settings; loaded lazily when omitted.
+            chat_service: Optional ChatService (tests inject a fake).
+            agent_key: Nova agent key used for sessions created over ACP.
+            provider: Optional provider override for turns.
+            model: Optional model override for turns.
+            approval_manager: Optional approval manager (tests inject a fake).
+        """
+        self._settings = settings
+        self._chat_service = chat_service
+        self._agent_key = agent_key
+        self._provider = provider
+        self._model = model
+        self._approval_manager = approval_manager
+        self._conn: Client | None = None
+        self._sessions: dict[str, _AcpSession] = {}
+
+    def _resolved_settings(self) -> Settings:
+        if self._settings is None:
+            self._settings = get_settings()
+        return self._settings
+
+    def _service(self) -> ChatService:
+        if self._chat_service is None:
+            self._chat_service = ChatService(settings=self._resolved_settings())
+        return self._chat_service
+
+    def _approvals(self) -> ApprovalManager:
+        if self._approval_manager is None:
+            self._approval_manager = get_approval_manager()
+        return self._approval_manager
+
+    def on_connect(self, conn: Client) -> None:
+        """Remember the client connection used for reverse requests.
+
+        Args:
+            conn: ACP client-side connection.
+        """
+        self._conn = conn
+
+    def _modes(self, current: str = "ask") -> SessionModeState:
+        return SessionModeState(
+            current_mode_id=current,
+            available_modes=[
+                SessionMode(
+                    id=mode,
+                    name=mode,
+                    description=_MODE_DESCRIPTIONS[mode],
+                )
+                for mode in ("ask", "acceptEdits", "dontAsk")
+            ],
+        )
+
+    async def initialize(
+        self,
+        protocol_version: int,
+        client_capabilities: Any = None,
+        client_info: Any = None,
+        **kwargs: Any,
+    ) -> InitializeResponse:
+        """Negotiate protocol version and advertise capabilities.
+
+        Returns protocol v1; remote/HTTP extras and client fs/terminal
+        bridging are not advertised yet.
+        """
+        del protocol_version, client_capabilities, client_info, kwargs
+        return InitializeResponse(
+            protocol_version=PROTOCOL_VERSION,
+            agent_capabilities=AgentCapabilities(load_session=True),
+            agent_info=Implementation(name="nova", title="Nova", version=__version__),
+            auth_methods=[],
+        )
+
+    async def new_session(
+        self,
+        cwd: str,
+        additional_directories: list[str] | None = None,
+        mcp_servers: list[Any] | None = None,
+        system_prompt: Any = None,
+        config_options: list[Any] | None = None,
+        **kwargs: Any,
+    ) -> NewSessionResponse:
+        """Create a Nova session bound to the ACP workspace."""
+        del additional_directories, system_prompt, config_options, kwargs
+        workspace = str(Path(cwd).expanduser().resolve())
+        if mcp_servers:
+            log.warning(
+                "ACP client passed %d MCP server(s); ACP-supplied MCP wiring "
+                "is not supported yet",
+                len(mcp_servers),
+            )
+        session = await get_session_manager().create_session(
+            workspace_dir=workspace,
+            agent_key=self._agent_key,
+        )
+        self._sessions[session.id] = _AcpSession(
+            cwd=workspace, agent_key=self._agent_key
+        )
+        return NewSessionResponse(
+            session_id=session.id,
+            modes=self._modes("ask"),
+        )
+
+    async def load_session(
+        self,
+        cwd: str,
+        session_id: str,
+        mcp_servers: list[Any] | None = None,
+        additional_directories: list[str] | None = None,
+        system_prompt: Any = None,
+        config_options: list[Any] | None = None,
+        **kwargs: Any,
+    ) -> LoadSessionResponse:
+        """Load an existing persisted Nova session into this ACP connection."""
+        del mcp_servers, additional_directories, system_prompt, config_options, kwargs
+        session = await get_session_manager().load_session(session_id)
+        if session is None:
+            raise RequestError.session_not_found(session_id)
+        workspace = str(Path(cwd).expanduser().resolve())
+        existing = self._sessions.get(session_id)
+        if existing is None:
+            self._sessions[session_id] = _AcpSession(
+                cwd=session.workspace_dir or workspace,
+                agent_key=session.agent_key or self._agent_key,
+            )
+        return LoadSessionResponse(modes=self._modes(self._sessions[session_id].mode))
+
+    async def resume_session(
+        self,
+        session_id: str,
+        cwd: str,
+        additional_directories: list[str] | None = None,
+        mcp_servers: list[Any] | None = None,
+        system_prompt: Any = None,
+        config_options: list[Any] | None = None,
+        **kwargs: Any,
+    ) -> ResumeSessionResponse:
+        """Resume a persisted session (ACP v2 surface)."""
+        loaded = await self.load_session(
+            cwd,
+            session_id,
+            mcp_servers=mcp_servers,
+            additional_directories=additional_directories,
+            system_prompt=system_prompt,
+            config_options=config_options,
+            **kwargs,
+        )
+        return ResumeSessionResponse(
+            modes=loaded.modes, config_options=loaded.config_options
+        )
+
+    async def list_sessions(
+        self,
+        cwd: str | None = None,
+        cursor: str | None = None,
+        archived: str | None = None,
+        **kwargs: Any,
+    ) -> ListSessionsResponse:
+        """List persisted Nova sessions, filtered by workspace when given."""
+        del cursor, archived, kwargs
+        response = await SessionService(
+            settings=self._resolved_settings()
+        ).list_sessions(workspace_dir=cwd)
+        return ListSessionsResponse(
+            sessions=[
+                SessionInfo(
+                    session_id=item.id,
+                    cwd=item.workspace_dir or cwd or "",
+                    title=item.title,
+                    updated_at=str(item.updated_at),
+                )
+                for item in response.items
+            ]
+        )
+
+    async def close_session(
+        self, session_id: str, **kwargs: Any
+    ) -> CloseSessionResponse:
+        """Release adapter state for one session."""
+        del kwargs
+        self._sessions.pop(session_id, None)
+        return CloseSessionResponse()
+
+    async def set_session_mode(
+        self, session_id: str, mode_id: str, **kwargs: Any
+    ) -> SetSessionModeResponse:
+        """Switch the Nova permission mode for a session."""
+        del kwargs
+        state = self._sessions.get(session_id)
+        if state is None:
+            raise RequestError.session_not_found(session_id)
+        if mode_id not in _MODE_DESCRIPTIONS:
+            raise RequestError.invalid_params({"mode": mode_id})
+        state.mode = mode_id
+        if self._conn is not None:
+            from acp.schema import CurrentModeUpdate
+
+            await self._conn.session_update(
+                session_id=session_id,
+                update=CurrentModeUpdate(current_mode_id=mode_id),
+            )
+        return SetSessionModeResponse()
+
+    async def cancel(self, session_id: str, **kwargs: Any) -> None:
+        """Cancel the active prompt turn for a session."""
+        del kwargs
+        state = self._sessions.get(session_id)
+        if state is None:
+            return
+        state.cancel.set()
+        try:
+            await self._service().interrupt(session_id)
+        except Exception:
+            log.exception("ACP interrupt failed for session %s", session_id)
+
+    async def prompt(
+        self, session_id: str, prompt: list[Any], **kwargs: Any
+    ) -> PromptResponse:
+        """Run one Nova turn for an ACP prompt and stream updates back."""
+        del kwargs
+        state = self._sessions.get(session_id)
+        if state is None:
+            raise RequestError.session_not_found(session_id)
+        if self._conn is None:
+            raise RequestError.internal_error(
+                {"message": "ACP connection not initialized"}
+            )
+        text = _prompt_text(prompt)
+        if not text.strip():
+            raise RequestError.invalid_params({"prompt": "empty prompt"})
+        async with state.lock:
+            state.cancel.clear()
+            translator = AcpEventTranslator(state.cwd)
+            request = ChatRequest(
+                session_id=session_id,
+                message=text,
+                display_text=text,
+                agent_key=state.agent_key,
+                provider=self._provider,
+                model=self._model,
+                workspace_dir=state.cwd,
+                permission_mode=state.mode,
+            )
+            stream = self._service().chat_stream_ai_sdk(request, origin="user")
+            stop_reason: Literal[
+                "end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"
+            ] = "end_turn"
+            try:
+                async for part in iter_parts(stream):
+                    kind = str(part.get("type") or "")
+                    if kind == "data-nova-approval-required":
+                        await self._handle_approval(state, session_id, part)
+                        continue
+                    if kind == "data-nova-input-required":
+                        data = part.get("data")
+                        message = data.get("message") if isinstance(data, dict) else ""
+                        if message:
+                            await self._send_update(
+                                session_id,
+                                AgentMessageChunk(
+                                    content=TextContentBlock(text=str(message))
+                                ),
+                            )
+                        continue
+                    for update in translator.translate(part):
+                        await self._send_update(session_id, update)
+                    if kind == "finish":
+                        stop_reason = "end_turn"
+                    elif kind == "abort":
+                        stop_reason = "cancelled"
+                    elif kind == "error":
+                        message = str(part.get("errorText") or "Agent error")
+                        raise RequestError(-32603, message)
+            finally:
+                await stream.aclose()
+            if state.cancel.is_set():
+                stop_reason = "cancelled"
+            return PromptResponse(stop_reason=stop_reason)
+
+    async def _send_update(self, session_id: str, update: Any) -> None:
+        if self._conn is None:
+            return
+        await self._conn.session_update(session_id=session_id, update=update)
+
+    async def _handle_approval(
+        self, state: _AcpSession, session_id: str, part: dict[str, Any]
+    ) -> None:
+        if self._conn is None:
+            return
+        raw_data = part.get("data")
+        data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        request_id = str(data.get("requestId") or "")
+        if not request_id:
+            return
+        tool_call_id = str(data.get("toolCallId") or f"approval-{request_id}")
+        tool_name = str(data.get("toolName") or "shell")
+        title = str(data.get("description") or data.get("command") or tool_name)
+        options = [
+            PermissionOption(
+                option_id="allow_once", name="Allow once", kind="allow_once"
+            ),
+        ]
+        if bool(data.get("rememberable", True)):
+            options.append(
+                PermissionOption(
+                    option_id="allow_always", name="Allow always", kind="allow_always"
+                )
+            )
+        options.append(
+            PermissionOption(option_id="reject_once", name="Reject", kind="reject_once")
+        )
+        tool_call = ToolCallUpdate(
+            tool_call_id=tool_call_id,
+            title=title[:200],
+            name=tool_name,
+            kind=tool_kind(tool_name),  # type: ignore[arg-type]
+            status="pending",
+            raw_input={
+                "command": data.get("command", ""),
+                "target": data.get("target", ""),
+            },
+        )
+        approval_manager = self._approvals()
+        state.pending_approvals.add(request_id)
+        permission_task = asyncio.create_task(
+            self._conn.request_permission(
+                session_id=session_id, tool_call=tool_call, options=options
+            )
+        )
+        cancel_task = asyncio.create_task(state.cancel.wait())
+        try:
+            done, _ = await asyncio.wait(
+                {permission_task, cancel_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if cancel_task in done and permission_task not in done:
+                permission_task.cancel()
+                await asyncio.gather(permission_task, return_exceptions=True)
+                approval_manager.resolve(request_id, False, False)
+                return
+            response = permission_task.result()
+            outcome = response.outcome
+            option_id = getattr(outcome, "option_id", "") or ""
+            if getattr(outcome, "outcome", None) == "selected" or isinstance(
+                outcome, AllowedOutcome
+            ):
+                approved = option_id.startswith("allow")
+                remember = option_id == "allow_always"
+            else:
+                approved = False
+                remember = False
+            approval_manager.resolve(request_id, approved, remember)
+        finally:
+            cancel_task.cancel()
+            if not permission_task.done():
+                permission_task.cancel()
+            await asyncio.gather(cancel_task, permission_task, return_exceptions=True)
+            state.pending_approvals.discard(request_id)
+
+
+def _prompt_text(prompt: list[Any]) -> str:
+    """Flatten ACP prompt content blocks into Nova's message text."""
+    parts: list[str] = []
+    for block in prompt:
+        text = getattr(block, "text", None)
+        if isinstance(text, str):
+            parts.append(text)
+            continue
+        uri = getattr(block, "uri", None)
+        name = getattr(block, "name", None)
+        if isinstance(uri, str):
+            parts.append(f"[{name or 'resource'}]({uri})")
+    return "\n\n".join(parts)
