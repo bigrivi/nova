@@ -6,6 +6,7 @@ import asyncio
 import json
 import time
 import uuid
+from collections.abc import Sequence
 from typing import Any
 
 import aiosqlite
@@ -257,6 +258,54 @@ class SqliteMessageMixin(MessageStore):
         messages = await self._fetch_messages(sql, tuple(params))
         messages.reverse()
         return messages
+
+    async def get_latest_messages_by_session(
+        self, session_ids: Sequence[str], *, role: str = "user"
+    ) -> dict[str, Message]:
+        """Latest message of *role* per session; see the protocol.
+
+        Requires SQLite >= 3.25 for window functions.
+        """
+        ids = list(session_ids)
+        if not ids:
+            return {}
+        await self._ensure_connected()
+        conditions = ["compacted = 0"]
+        params: list[object] = []
+        if role:
+            conditions.append("role = ?")
+            params.append(role)
+        placeholders = ",".join("?" * len(ids))
+        conditions.append(f"session_id IN ({placeholders})")
+        params.extend(ids)
+        sql = (
+            "SELECT * FROM ("
+            "SELECT *, ROW_NUMBER() OVER ("
+            "PARTITION BY session_id ORDER BY time_created DESC, rowid DESC"
+            ") AS _rn FROM messages WHERE "
+            + " AND ".join(conditions)
+            + ") WHERE _rn = 1"
+        )
+        messages = await self._fetch_messages(sql, tuple(params))
+        return {message.session_id: message for message in messages}
+
+    async def get_messages_since(
+        self, session_id: str, since_ms: int, *, include_compacted: bool = False
+    ) -> list[Message]:
+        """Messages after *since_ms*, oldest first; see the protocol."""
+        await self._ensure_connected()
+        conditions = ["session_id = ?"]
+        if not include_compacted:
+            conditions.append("compacted = 0")
+        params: list[object] = [session_id]
+        if since_ms > 0:
+            conditions.append("time_created > ?")
+            params.append(since_ms)
+        sql = (
+            f"SELECT * FROM messages WHERE {' AND '.join(conditions)}"
+            " ORDER BY time_created ASC"
+        )
+        return await self._fetch_messages(sql, tuple(params))
 
     async def compress_messages(self, session_id: str, target_count: int = 50) -> None:
         await self._ensure_connected()

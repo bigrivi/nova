@@ -7,7 +7,9 @@ through the SessionEventBus, plus ``title`` frames when a background job
 regenerates a session title, ``task`` frames when a background task is
 created or changes status, and ``goal`` frames when a session goal is set,
 advances a round, settles, or is cleared (``goal`` is null then). A periodic
-ping keeps the connection alive through idle proxies.
+ping after 15 seconds without traffic keeps the connection alive through
+idle proxies while a shorter poll timeout still checks shutdown and client
+disconnect promptly.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -28,7 +31,8 @@ log = logging.getLogger(__name__)
 
 router = APIRouter()
 
-_PING_INTERVAL_SECONDS = 2.0
+_POLL_INTERVAL_SECONDS = 2.0
+_PING_INTERVAL_SECONDS = 15.0
 
 
 def _frame(payload: dict[str, Any]) -> bytes:
@@ -63,12 +67,13 @@ async def session_events(
                     "tasks": task_snapshot(),
                 }
             )
+            last_write = time.monotonic()
             while True:
                 if is_server_stopping(http_request):
                     break
                 try:
                     item = await asyncio.wait_for(
-                        queue.get(), timeout=_PING_INTERVAL_SECONDS
+                        queue.get(), timeout=_POLL_INTERVAL_SECONDS
                     )
                 except TimeoutError:
                     if (
@@ -76,11 +81,15 @@ async def session_events(
                         or await http_request.is_disconnected()
                     ):
                         break
-                    yield b": ping\n\n"
+                    now = time.monotonic()
+                    if now - last_write >= _PING_INTERVAL_SECONDS:
+                        yield b": ping\n\n"
+                        last_write = now
                     continue
                 if item is None:
                     break
                 yield _frame(item)
+                last_write = time.monotonic()
         finally:
             bus.unsubscribe(queue)
 

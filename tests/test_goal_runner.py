@@ -1433,6 +1433,87 @@ async def test_round_tokens_include_descendant_sessions_only() -> None:
     assert await runner._round_tokens("s1", goal) == 870
 
 
+def _token_message(
+    time_created: int, tokens_input: int, tokens_output: int, cache: int = 0
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        time_created=time_created,
+        tokens_input=tokens_input,
+        tokens_output=tokens_output,
+        cache_read_tokens=cache,
+    )
+
+
+class _SinceOnlyRepo:
+    """Only ``get_messages_since``; the full scan explodes if touched."""
+
+    def __init__(self) -> None:
+        self.messages = {
+            "s1": [_token_message(50, 999, 999), _token_message(150, 100, 10, 40)],
+            "c1": [_token_message(150, 50, 5)],
+            "g1": [_token_message(150, 20, 2)],
+        }
+        self.children = {"s1": [{"id": "c1"}], "c1": [{"id": "g1"}], "g1": []}
+        self.since_calls: list[tuple[str, int, bool]] = []
+
+    async def get_messages_since(
+        self, session_id: str, since_ms: int, *, include_compacted: bool = False
+    ) -> list[SimpleNamespace]:
+        self.since_calls.append((session_id, since_ms, include_compacted))
+        return [
+            m for m in self.messages.get(session_id, []) if m.time_created > since_ms
+        ]
+
+    async def get_messages(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("full scan must not run")
+
+    async def get_sessions_by_parent_id(
+        self, parent_id: str, limit: int = 50
+    ) -> list[dict[str, str]]:
+        return self.children.get(parent_id, [])
+
+
+class _LegacyTokenRepo(_SinceOnlyRepo):
+    """No ``get_messages_since`` attribute; full scan + Python filter."""
+
+    get_messages_since = None  # type: ignore[assignment]
+
+    async def get_messages(self, session_id: str) -> list[SimpleNamespace]:
+        return list(self.messages.get(session_id, []))
+
+
+@pytest.mark.asyncio
+async def test_round_tokens_uses_get_messages_since_with_descendants() -> None:
+    repo = _SinceOnlyRepo()
+    runner = GoalRunner(
+        SimpleNamespace(),  # type: ignore[arg-type]
+        data_source=repo,  # type: ignore[arg-type]
+        judge=lambda sid, goal: None,  # type: ignore[arg-type]
+        start_turn=lambda sid, text, meta: None,  # type: ignore[arg-type]
+    )
+    goal = SimpleNamespace(last_turn_at=100)
+    # (100-40)+10 + 50+5 + 20+2 = 147; the t=50 row is before the bound.
+    assert await runner._round_tokens("s1", goal) == 147  # type: ignore[arg-type]
+    assert repo.since_calls == [
+        ("s1", 100, True),
+        ("c1", 100, True),
+        ("g1", 100, True),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_round_tokens_falls_back_without_get_messages_since() -> None:
+    repo = _LegacyTokenRepo()
+    runner = GoalRunner(
+        SimpleNamespace(),  # type: ignore[arg-type]
+        data_source=repo,  # type: ignore[arg-type]
+        judge=lambda sid, goal: None,  # type: ignore[arg-type]
+        start_turn=lambda sid, text, meta: None,  # type: ignore[arg-type]
+    )
+    goal = SimpleNamespace(last_turn_at=100)
+    assert await runner._round_tokens("s1", goal) == 147  # type: ignore[arg-type]
+
+
 @pytest.mark.asyncio
 async def test_done_tokens_used_include_descendant_sessions() -> None:
     repository = _repo()

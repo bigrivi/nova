@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +24,7 @@ from novakit.checkpoints import CheckpointStore
 from novakit.session.models import MessageFilter, NewMessage, SessionContext
 
 import nova.goal.service as goal_service_module
+from nova.agent.compaction.store import DataSourceCompactionStore
 from nova.db.config import DatabaseConfig
 from nova.db.sqlite.repository import SqliteRepository
 from nova.goal.service import RESTART_REASON, GoalService
@@ -57,11 +59,13 @@ class _ScriptedDrive:
         *,
         stop_after_starts: int | None = None,
         first_index: int = 1,
+        on_judge: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._factory_verdicts = verdicts
         self._tokens = tokens_per_start
         self._stop_after = stop_after_starts
         self._first_index = first_index
+        self._on_judge = on_judge
         self._repository = repository
         self._clock = clock
         self.starts: list[dict[str, str]] = []
@@ -71,6 +75,8 @@ class _ScriptedDrive:
         verdicts = list(self._factory_verdicts)
 
         async def judge(session_id: str, goal: object) -> Verdict:
+            if self._on_judge is not None:
+                await self._on_judge()
             if verdicts:
                 return verdicts.pop(0)
             return Verdict(verdict="done", reason="script exhausted")
@@ -425,3 +431,156 @@ def test_checkpoint_restore_across_fresh_instances_then_second_cycle(
     assert target.read_text(encoding="utf-8") == "v0\n"
     listed_after = {s.checkpoint_id for s in store4.list_checkpoints("s1")}
     assert listed_after == {"msg-1", "msg-2"}
+
+
+@pytest.mark.asyncio
+async def test_compaction_between_turn_and_judge_still_banks_round_tokens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compaction landing before judging must not erase the round's spend.
+
+    The compaction is driven through the real compaction store (mark the
+    round's row compacted, persist a zero-token summary row) from inside
+    the judge — after the turn's message is stored, before the runner
+    banks tokens. The compacted row keeps its original spend; the summary
+    row carries none. Expected total: 250 (compacted round) + 150.
+    """
+    # Arrange
+    clock = _fake_clock(monkeypatch)
+    repository = await _open_repo(tmp_path / "goal.db")
+    service = GoalService(repository)
+    await service.set_objective("s1", "bank through compaction", token_budget=100_000)
+    store = DataSourceCompactionStore(repository)
+    compacted = False
+
+    async def compact_latest_round() -> None:
+        nonlocal compacted
+        if compacted:
+            return
+        messages = await repository.get_messages(
+            "s1", MessageFilter(include_compacted=True)
+        )
+        if not messages:
+            return
+        compacted = True
+        latest = messages[-1]
+        await store.mark_messages_compacted_by_ids("s1", [latest.id])
+        await store.add_summary("s1", "SUMMARY OF EARLIER TURNS", latest.time_created)
+
+    # Act: round 1's row is compacted while its spend is still unbanked.
+    drive = _ScriptedDrive(
+        repository,
+        clock,
+        [
+            Verdict(verdict="continue", reason="step one"),
+            Verdict(verdict="continue", reason="step two"),
+            Verdict(verdict="done", reason="all done"),
+        ],
+        [250, 150],
+        on_judge=compact_latest_round,
+    )
+    runner = drive.runner()
+    await runner._loop("s1")
+
+    # Assert
+    assert compacted is True
+    settled = await service.get("s1")
+    assert settled is not None and settled.status == "complete"
+    assert settled.tokens_used == 400
+    # The watermark passed both rows at settle time, so re-measuring the
+    # same window counts nothing again — the compacted row is banked once.
+    assert await runner._round_tokens("s1", settled) == 0
+    visible = await repository.get_messages("s1")
+    assert [m.content for m in visible] == ["SUMMARY OF EARLIER TURNS", "round-2 work"]
+    await repository.close()
+
+
+@pytest.mark.asyncio
+async def test_compacted_tool_calls_do_not_count_as_a_stall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every round's tool evidence is compacted before judging.
+
+    Distinct continue reasons isolate the tool-evidence path: with the
+    compacted rows invisible the stall counter hits the limit and settles
+    paused as stalled; counting them keeps stalls at zero and the goal
+    completes.
+    """
+    # Arrange: each judge call compacts every currently visible row.
+    clock = _fake_clock(monkeypatch)
+    repository = await _open_repo(tmp_path / "goal.db")
+    service = GoalService(repository)
+    await service.set_objective("s1", "keep progressing", token_budget=100_000)
+    store = DataSourceCompactionStore(repository)
+
+    async def compact_visible_rows() -> None:
+        visible = await repository.get_messages("s1")
+        if not visible:
+            return
+        await store.mark_messages_compacted_by_ids(
+            "s1", [message.id for message in visible]
+        )
+        await store.add_summary(
+            "s1", "SUMMARY OF EARLIER TURNS", visible[-1].time_created
+        )
+
+    # Act
+    drive = _ScriptedDrive(
+        repository,
+        clock,
+        [
+            Verdict(verdict="continue", reason="step one"),
+            Verdict(verdict="continue", reason="step two"),
+            Verdict(verdict="continue", reason="step three"),
+            Verdict(verdict="done", reason="all done"),
+        ],
+        [10, 10, 10],
+        on_judge=compact_visible_rows,
+    )
+    await drive.runner()._loop("s1")
+
+    # Assert
+    settled = await service.get("s1")
+    assert settled is not None and settled.status == "complete"
+    assert settled.stalls == 0
+    assert settled.rounds == 3
+    await repository.close()
+
+
+@pytest.mark.asyncio
+async def test_no_tool_evidence_anywhere_still_counts_as_no_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control: no tool call in the window, compacted or not, stays False.
+
+    The empty-history guard is the mirror case: with no rows at all the
+    check still counts as progress (True), exactly as before.
+    """
+    # Arrange
+    clock = _fake_clock(monkeypatch)
+    repository = await _open_repo(tmp_path / "goal.db")
+    service = GoalService(repository)
+    await service.set_objective("s1", "control goal", token_budget=100_000)
+    goal = await service.get("s1")
+    assert goal is not None
+    runner = _ScriptedDrive(repository, clock, [], []).runner()
+
+    # Act / Assert: empty history keeps the progress guard.
+    assert await runner._used_tools("s1", goal) is True
+
+    # Act: a tool-free assistant row, then compacted.
+    message = await repository.add_message(
+        NewMessage(
+            session_id="s1",
+            role="assistant",
+            content="talked, did not act",
+            time_created=goal.last_turn_at + 1000,
+        )
+    )
+    await DataSourceCompactionStore(repository).mark_messages_compacted_by_ids(
+        "s1", [message.id]
+    )
+
+    # Assert: still no tool evidence anywhere in the window.
+    assert await runner._used_tools("s1", goal) is False
+    await repository.close()

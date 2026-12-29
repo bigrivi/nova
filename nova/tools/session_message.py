@@ -125,6 +125,56 @@ async def _last_user_message(data_source: Any, session_id: str) -> str:
         return ""
 
 
+async def _last_user_summaries(
+    data_source: Any, session_ids: list[str]
+) -> dict[str, str]:
+    """Last-user-message summaries for many sessions in one batch read.
+
+    Uses ``get_latest_messages_by_session`` when the data source offers
+    it; a missing method or any failure there falls back to the
+    per-session ``_last_user_message`` probe, so summaries are identical.
+    Sessions absent from the batch result simply have no user message.
+    """
+    getter = getattr(data_source, "get_latest_messages_by_session", None)
+    if callable(getter) and session_ids:
+        try:
+            latest = await getter(list(session_ids), role="user")
+        except Exception:
+            log.warning(
+                "batch latest-message lookup failed; falling back per session",
+                exc_info=True,
+            )
+        else:
+            if isinstance(latest, dict):
+                batch_summaries: dict[str, str] = {}
+                for sid in session_ids:
+                    if sid not in latest:
+                        batch_summaries[sid] = ""
+                        continue
+                    try:
+                        batch_summaries[sid] = _summarize_last_user_message(
+                            [latest[sid]]
+                        )
+                    except Exception:
+                        log.exception("summarizing batch message failed for %s", sid)
+                        batch_summaries[sid] = ""
+                return batch_summaries
+    summaries: dict[str, str] = {}
+    for sid in session_ids:
+        summaries[sid] = await _last_user_message(data_source, sid)
+    return summaries
+
+
+async def _all_session_rows(data_source: Any) -> Any:
+    """All session rows with the list projection when supported."""
+    from nova.server.session_service import _SESSION_LIST_COLUMNS
+
+    try:
+        return await data_source.get_all_sessions(columns=_SESSION_LIST_COLUMNS)
+    except TypeError:
+        return await data_source.get_all_sessions()
+
+
 async def _workspace_branch(workspace: Any, cache: dict[str, str]) -> str:
     """Current git branch of *workspace*, cached per list_sessions call."""
     if not isinstance(workspace, str) or not workspace.strip():
@@ -220,7 +270,7 @@ async def list_sessions(scope: str = "repo", session_id: str = "") -> ToolResult
     chat_service = get_chat_service()
     try:
         data_source = await _data_source(chat_service)
-        rows = await data_source.get_all_sessions()
+        rows = await _all_session_rows(data_source)
     except Exception as exc:
         log.exception("list_sessions could not read sessions")
         return ToolResult(success=False, content=f"list_sessions failed: {exc}")
@@ -264,10 +314,11 @@ async def list_sessions(scope: str = "repo", session_id: str = "") -> ToolResult
         peer.pop("_updated_at", None)
     listed = peers[:_MAX_LISTED]
     branch_cache: dict[str, str] = {}
+    summaries = await _last_user_summaries(
+        data_source, [str(peer["session_id"]) for peer in listed]
+    )
     for peer in listed:
-        peer["last_user_message"] = await _last_user_message(
-            data_source, peer["session_id"]
-        )
+        peer["last_user_message"] = summaries.get(str(peer["session_id"]), "")
         peer["branch"] = await _workspace_branch(
             peer.get("workspace_dir"), branch_cache
         )

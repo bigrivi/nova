@@ -255,10 +255,54 @@ async def test_create_app_pushes_task_updates_onto_the_event_bus(
     assert all("output_tail" not in frame["task"] for frame in non_terminal)
 
 
-def test_events_ping_interval_bounds_shutdown_latency() -> None:
+def test_events_poll_and_ping_intervals_are_decoupled() -> None:
     from nova.server.routers import events as events_module
 
-    assert events_module._PING_INTERVAL_SECONDS <= 5
+    # The poll timeout drives shutdown/disconnect checks and must stay short;
+    # the keepalive ping is only sent after a longer idle stretch.
+    assert events_module._POLL_INTERVAL_SECONDS <= 5
+    assert events_module._PING_INTERVAL_SECONDS >= 10
+
+
+@pytest.mark.asyncio
+async def test_events_ping_waits_for_the_idle_interval(monkeypatch) -> None:
+    """An idle stream pings on the ping interval, not on every poll."""
+    import asyncio
+    import time
+    from types import SimpleNamespace
+
+    from nova.server.routers import events as events_module
+
+    class _Request:
+        app = SimpleNamespace(
+            state=SimpleNamespace(
+                context=SimpleNamespace(uvicorn_server=None),
+                background_task_manager=None,
+            )
+        )
+
+        async def is_disconnected(self) -> bool:
+            return False
+
+    monkeypatch.setattr(events_module, "_POLL_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(events_module, "_PING_INTERVAL_SECONDS", 0.15)
+    response = await events_module.session_events(
+        _Request(), SessionEventBus()  # type: ignore[arg-type]
+    )
+    iterator = response.body_iterator
+    started = time.monotonic()
+    try:
+        first = await iterator.__anext__()
+        assert b'"snapshot"' in first
+        ping_at: float | None = None
+        while ping_at is None:
+            chunk = await asyncio.wait_for(iterator.__anext__(), timeout=2)
+            if chunk == b": ping\n\n":
+                ping_at = time.monotonic() - started
+    finally:
+        await iterator.aclose()
+    # Pings come from the idle deadline, not the (0.01s) poll cadence.
+    assert ping_at >= 0.12
 
 
 def test_events_stream_exits_promptly_when_server_stopping(

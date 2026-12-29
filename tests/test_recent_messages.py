@@ -194,6 +194,88 @@ class _EmptyRecentSource:
 
 
 @pytest.mark.asyncio
+async def test_latest_by_session_picks_newest_per_session(
+    repository: Any,
+) -> None:
+    await _seed(
+        repository,
+        "s1",
+        [
+            ("user", "s1 old", 10),
+            ("assistant", "s1 reply", 20),
+            ("user", "s1 new", 30),
+        ],
+    )
+    await _seed(
+        repository,
+        "s2",
+        [("user", "s2 first", 100), ("user", "s2 second", 100)],
+    )
+    await _seed(repository, "s3", [("assistant", "no user here", 10)])
+
+    latest = await repository.get_latest_messages_by_session(["s1", "s2", "s3"])
+    assert {sid: m.content for sid, m in latest.items()} == {
+        "s1": "s1 new",
+        "s2": "s2 second",
+    }
+    # Consistent with the per-session limit=1 probe.
+    for sid in ("s1", "s2"):
+        probe = await repository.get_recent_messages(sid, limit=1, role="user")
+        assert latest[sid].id == probe[0].id
+    assert await repository.get_latest_messages_by_session([]) == {}
+
+
+@pytest.mark.asyncio
+async def test_latest_by_session_excludes_compacted(repository: Any) -> None:
+    await _seed(
+        repository,
+        "s1",
+        [("user", "kept", 10), ("user", "compacted newest", 20)],
+    )
+    newest = (await repository.get_recent_messages("s1", limit=1, role="user"))[0]
+    await repository.mark_messages_compacted_by_ids("s1", [newest.id])
+
+    latest = await repository.get_latest_messages_by_session(["s1"])
+    assert latest["s1"].content == "kept"
+
+    assistants = await repository.get_latest_messages_by_session(
+        ["s1"], role="assistant"
+    )
+    assert assistants == {}
+
+
+@pytest.mark.asyncio
+async def test_messages_since_boundaries_and_order(repository: Any) -> None:
+    await _seed(
+        repository,
+        "s1",
+        [
+            ("user", "at-30", 30),
+            ("user", "at-10", 10),
+            ("assistant", "at-20", 20),
+        ],
+    )
+    compacted = await repository.get_recent_messages("s1", limit=1)
+    await repository.mark_messages_compacted_by_ids("s1", [compacted[0].id])
+
+    # Strictly greater than the bound, ascending, compacted excluded.
+    since_10 = await repository.get_messages_since("s1", 10)
+    assert [m.content for m in since_10] == ["at-20"]
+    assert [m.content for m in await repository.get_messages_since("s1", 0)] == [
+        "at-10",
+        "at-20",
+    ]
+    assert [m.content for m in await repository.get_messages_since("s1", -5)] == [
+        "at-10",
+        "at-20",
+    ]
+    with_compacted = await repository.get_messages_since(
+        "s1", 0, include_compacted=True
+    )
+    assert [m.content for m in with_compacted] == ["at-10", "at-20", "at-30"]
+
+
+@pytest.mark.asyncio
 async def test_last_user_message_prefers_recent_probe() -> None:
     source = _RecentOnlySource()
     assert await _last_user_message(source, "peer-1") == "via recent"

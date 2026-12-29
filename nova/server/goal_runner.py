@@ -1159,15 +1159,41 @@ class GoalRunner:
         Assistant tool calls are the evidence; bookkeeping tools
         (``todo_write``, ``plan_write``, ``plan_update``) never count. An
         unreadable history counts as progress so a compaction cannot stall
-        a goal that may have done work.
+        a goal that may have done work. Compacted rows still count as
+        evidence, so a round whose tool calls were compacted before this
+        check does not read as a stall.
         """
+        from novakit.session.models import MessageFilter
+
         repository = await self._repository()
+
+        async def _fetch_all() -> list:
+            try:
+                return await repository.get_messages(
+                    session_id, MessageFilter(include_compacted=True)
+                )
+            except TypeError:
+                return await repository.get_messages(session_id)
+
         try:
-            messages = await repository.get_messages(session_id)
+            since = getattr(repository, "get_messages_since", None)
+            if callable(since):
+                try:
+                    messages = await since(
+                        session_id, goal.last_turn_at, include_compacted=True
+                    )
+                except TypeError:
+                    messages = await since(session_id, goal.last_turn_at)
+                if not messages:
+                    # The progress guard applies only when the whole
+                    # history is empty, not merely the since-window.
+                    return not await _fetch_all()
+            else:
+                messages = await _fetch_all()
+                if not messages:
+                    return True
         except Exception:
             log.warning("goal progress check could not read messages", exc_info=True)
-            return True
-        if not messages:
             return True
         for message in messages:
             created_at = getattr(message, "time_created", 0) or 0
@@ -1188,7 +1214,12 @@ class GoalRunner:
         work and are subtracted from the input side. Sub-agent sessions are
         descendants of the goal session, so their spend bills to the root
         goal too; a read failure on one subtree only skips that subtree.
+        Compacted rows still count: compaction landing between the turn
+        and this accounting must not erase the round's spend (the summary
+        row replacing them carries no tokens of its own).
         """
+        from novakit.session.models import MessageFilter
+
         repository = await self._repository()
         total = 0
         visited = {session_id}
@@ -1196,7 +1227,23 @@ class GoalRunner:
         while queue:
             current_id = queue.pop(0)
             try:
-                messages = await repository.get_messages(current_id)
+                since = getattr(repository, "get_messages_since", None)
+                if callable(since):
+                    try:
+                        messages = await since(
+                            current_id,
+                            goal.last_turn_at,
+                            include_compacted=True,
+                        )
+                    except TypeError:
+                        messages = await since(current_id, goal.last_turn_at)
+                else:
+                    try:
+                        messages = await repository.get_messages(
+                            current_id, MessageFilter(include_compacted=True)
+                        )
+                    except TypeError:
+                        messages = await repository.get_messages(current_id)
             except Exception:
                 log.warning("goal token check could not read messages", exc_info=True)
                 messages = []

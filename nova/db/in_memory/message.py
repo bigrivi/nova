@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Sequence
 from typing import Any
 
 from novakit.session.models import Message, MessageFilter, NewMessage
@@ -108,6 +109,41 @@ class InMemoryMessageMixin(MessageStore):
         ]
         messages.sort(key=lambda message: message.time_created)
         return messages[-min(limit, MAX_RECENT_MESSAGES) :]
+
+    async def get_latest_messages_by_session(
+        self, session_ids: Sequence[str], *, role: str = "user"
+    ) -> dict[str, Message]:
+        """Latest message of *role* per session; see the protocol."""
+        wanted = set(session_ids)
+        if not wanted:
+            return {}
+        best: dict[str, tuple[tuple[int, int], Message]] = {}
+        for seq, message in enumerate(self._messages.values()):
+            if (
+                message.session_id not in wanted
+                or message.compacted != 0
+                or (role and message.role != role)
+            ):
+                continue
+            key = (message.time_created, seq)
+            current = best.get(message.session_id)
+            if current is None or key > current[0]:
+                best[message.session_id] = (key, message)
+        return {sid: msg for sid, (_, msg) in best.items()}
+
+    async def get_messages_since(
+        self, session_id: str, since_ms: int, *, include_compacted: bool = False
+    ) -> list[Message]:
+        """Messages after *since_ms*, oldest first; see the protocol."""
+        messages = [
+            m
+            for m in self._messages.values()
+            if m.session_id == session_id
+            and (include_compacted or m.compacted == 0)
+            and (since_ms <= 0 or m.time_created > since_ms)
+        ]
+        messages.sort(key=lambda message: message.time_created)
+        return messages
 
     async def usage_by_model(
         self,

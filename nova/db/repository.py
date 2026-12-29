@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -73,6 +74,41 @@ class MessageStore(Protocol):
         1000 are clamped to 1000 by the implementations); ``role`` keeps
         only that role when non-empty. Compacted rows are excluded, as in
         the default ``get_messages`` view.
+        """
+        ...
+
+    async def get_latest_messages_by_session(
+        self, session_ids: Sequence[str], *, role: str = "user"
+    ) -> dict[str, Message]:
+        """Latest message of *role* per session, in one batch.
+
+        Args:
+            session_ids: Sessions to read; empty yields ``{}``.
+            role: Role to keep; empty keeps any role.
+
+        Returns:
+            ``{session_id: message}`` with, per session, the newest
+            non-compacted row of that role by ``time_created`` (insertion
+            order breaks ties) — the same row ``get_recent_messages`` with
+            ``limit=1`` and the same ``role`` would return. Sessions with
+            no matching row are absent from the dict.
+        """
+        ...
+
+    async def get_messages_since(
+        self, session_id: str, since_ms: int, *, include_compacted: bool = False
+    ) -> list[Message]:
+        """Messages of a session created after *since_ms*.
+
+        Args:
+            session_id: Session to read.
+            since_ms: Exclusive lower bound on ``time_created``;
+                ``<= 0`` disables the bound.
+            include_compacted: Keep compacted rows too; the default
+                matches the default ``get_messages`` view.
+
+        Returns:
+            Messages in ascending ``time_created`` order.
         """
         ...
 

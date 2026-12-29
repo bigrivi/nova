@@ -313,6 +313,93 @@ async def test_list_message_lookup_failure_is_isolated(
     assert by_id["peer-ok"]["last_user_message"] == "hello frontend"
 
 
+class _BatchOnlyDataSource:
+    """Only the batch probe; per-session reads explode if touched."""
+
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self._rows = {row["id"]: row for row in rows}
+        self._order = rows
+        self.batch_calls: list[tuple[list[str], str]] = []
+        self.columns_seen: tuple[str, ...] | None = None
+
+    async def get_all_sessions(
+        self, columns: tuple[str, ...] | None = None, **kwargs: Any
+    ) -> list[dict[str, Any]]:
+        self.columns_seen = columns
+        return [
+            {key: row[key] for key in (columns or row) if key in row}
+            if columns
+            else dict(row)
+            for row in self._order
+        ]
+
+    async def get_session(self, session_id: str) -> dict[str, Any] | None:
+        return self._rows.get(session_id)
+
+    async def get_latest_messages_by_session(
+        self, session_ids: Any, *, role: str = "user"
+    ) -> dict[str, Any]:
+        self.batch_calls.append((list(session_ids), role))
+        messages = {
+            "peer-a": SimpleNamespace(role="user", content="batch   ask"),
+        }
+        return {sid: messages[sid] for sid in session_ids if sid in messages}
+
+    async def get_recent_messages(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("per-session probe must not run")
+
+    async def get_messages(self, session_id: str) -> Any:
+        raise AssertionError("full scan must not run")
+
+
+class _BatchFailingDataSource(_FakeDataSource):
+    async def get_latest_messages_by_session(
+        self, session_ids: Any, *, role: str = "user"
+    ) -> dict[str, Any]:
+        raise RuntimeError("batch boom")
+
+
+def _install_custom(monkeypatch: pytest.MonkeyPatch, data_source: Any) -> None:
+    svc = _FakeChatService(data_source)  # type: ignore[arg-type]
+    monkeypatch.setattr("nova.server.service_ref.get_chat_service", lambda: svc)
+    monkeypatch.setattr("nova.tasks.manager.has_running", lambda sid: False)
+
+
+@pytest.mark.asyncio
+async def test_list_uses_batch_latest_and_column_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ds = _BatchOnlyDataSource([_sender_row(), _row("peer-a"), _row("peer-b")])
+    _install_custom(monkeypatch, ds)
+    result = await list_sessions(session_id="sender-1")
+    assert result.success is True
+    by_id = {item["session_id"]: item for item in json.loads(result.content)}
+    assert by_id["peer-a"]["last_user_message"] == "batch ask"
+    assert by_id["peer-b"]["last_user_message"] == ""
+    assert ds.batch_calls == [(["peer-a", "peer-b"], "user")]
+    # Projection keeps every column list_sessions reads.
+    assert ds.columns_seen is not None
+    assert {"id", "title", "updated_at", "workspace_dir", "parent_id"} <= set(
+        ds.columns_seen
+    )
+    assert by_id["peer-a"]["title"] == "title-peer-a"
+
+
+@pytest.mark.asyncio
+async def test_list_batch_failure_falls_back_per_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [_sender_row(), _row("peer-a")]
+    ds = _BatchFailingDataSource(
+        rows, messages={"peer-a": [{"role": "user", "content": "fallback ask"}]}
+    )
+    _install_custom(monkeypatch, ds)
+    result = await list_sessions(session_id="sender-1")
+    assert result.success is True
+    [item] = json.loads(result.content)
+    assert item["last_user_message"] == "fallback ask"
+
+
 def _git(repo: Path, *args: str) -> None:
     subprocess.run(
         ["git", "-c", "user.email=t@t", "-c", "user.name=t", *args],
