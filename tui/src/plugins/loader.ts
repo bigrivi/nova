@@ -67,6 +67,11 @@ function entriesOf(parsed: unknown): unknown[] | string {
         return parsed;
     }
     if (parsed !== null && typeof parsed === "object") {
+        // No `plugin` key: the file only configures other TUI options
+        // (e.g. `statusline`), so there is simply nothing to load.
+        if (!("plugin" in parsed)) {
+            return [];
+        }
         const plugin = (parsed as { plugin?: unknown }).plugin;
         if (Array.isArray(plugin)) {
             return plugin;

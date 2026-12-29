@@ -20,6 +20,7 @@ import {
 import { findMenuSkill } from "../lib/skill-commands.ts";
 import { prCommentsOpenSession } from "../lib/pr-comments.ts";
 import { renameOpenSession } from "../lib/rename-session.ts";
+import { statuslineOpenSession } from "../lib/statusline.ts";
 import { closeTab, openDraftTab, reopenLastClosed } from "../lib/tab-actions.ts";
 import { useChatStore } from "../stores/chat-store.ts";
 import { useCtxStore } from "../stores/ctx-store.ts";
@@ -227,6 +228,13 @@ const COMMAND_TABLE = new Map<string, CommandHandler>([
             const notice = btwOpenSession(args);
             if (notice) useToastStore.getState().show(notice, 3000);
         },
+    ],
+    [
+        "statusline",
+        (_ctx, args) =>
+            runWithToast("Statusline", async () =>
+                statuslineOpenSession(args ?? ""),
+            )(_ctx, args),
     ],
     ["help", openScreen({ kind: "help" })],
 ]);

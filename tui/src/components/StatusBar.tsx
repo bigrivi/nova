@@ -1,12 +1,11 @@
 /** Bottom status bar: two rows, running state on top and environment/help below.
  *
- * Row 1 (dynamic): status dot, model, provider, permission mode — context usage
- * on the right.
- * Row 2 (static): shortened workspace path, git branch — shortcuts on the right.
- * Optional pieces drop in a fixed order as the terminal narrows; the status dot
- * and model name are always kept.
+ * Which items appear, and in what order, comes from the `statusline` section
+ * of $NOVA_HOME/tui.json (see lib/statusline-config.ts); the status dot is
+ * always kept. Optional pieces still drop in a fixed order as the terminal
+ * narrows; the status dot and model name are never dropped by density.
  */
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { homedir } from "node:os";
 import { useTerminalDimensions } from "@opentui/react";
 import { useTheme } from "../context/theme.tsx";
@@ -21,6 +20,12 @@ import { formatDuration, getLoop } from "../lib/loop.ts";
 import { ensureSessionContext } from "../lib/session-context.ts";
 import { deriveAgentStatus, lastAssistantStatus } from "../lib/status.ts";
 import {
+    resolveStatuslineLayout,
+    sessionStatuslineLabel,
+    versionStatuslineLabel,
+    type StatuslineItemId,
+} from "../lib/statusline-config.ts";
+import {
     SHORTCUTS_COMPACT,
     SHORTCUTS_FULL,
     shortenPath,
@@ -30,8 +35,10 @@ import {
 import { useApprovalStore } from "../stores/approval-store.ts";
 import { useAskUserStore } from "../stores/ask-user-store.ts";
 import { useChatStore } from "../stores/chat-store.ts";
+import { useStatuslineStore } from "../stores/statusline-store.ts";
 import { useSubagentPanelStore } from "../stores/subagent-panel-store.ts";
 import { MODE_LABEL, usePermissionStore } from "../stores/permission-store.ts";
+import { useTabStore } from "../stores/tab-store.ts";
 import { useSubagentTasks, isSubagentActive } from "../lib/subagents.ts";
 import { useCtx } from "../stores/ctx-store.ts";
 import { useGoal, useGoalStore } from "../stores/goal-store.ts";
@@ -49,6 +56,14 @@ export function StatusBar() {
     const dimensions = useTerminalDimensions();
     const contentWidth = Math.max(1, dimensions.width - PADDING_X * 2);
 
+    const statuslineEnabled = useStatuslineStore((state) => state.enabled);
+    const statuslineItems = useStatuslineStore((state) => state.items);
+
+    // Read tui.json once; /statusline keeps the store in sync afterwards.
+    useEffect(() => {
+        useStatuslineStore.getState().hydrate();
+    }, []);
+
     const isStreaming = useChatStore((state) => state.isStreaming);
     const provider = useChatStore((state) => state.provider);
     const model = useChatStore((state) => state.model);
@@ -64,6 +79,10 @@ export function StatusBar() {
     const goal = useGoal(sessionId);
     const loop = useLoop(sessionId);
     const mode = usePermissionStore((state) => state.mode);
+    const activeTabTitle = useTabStore((state) => {
+        const tab = state.tabs.find((item) => item.id === state.activeId);
+        return tab?.title ?? "";
+    });
     const modeColor =
         mode === "dontAsk"
             ? theme.feedback.error
@@ -117,10 +136,12 @@ export function StatusBar() {
         ? SHORTCUTS_COMPACT
         : SHORTCUTS_FULL;
     const branchText = !density.hideBranch && branch ? `⎇ ${branch}` : "";
+    const showShortcutsInWidthCalc = statuslineItems.includes("shortcuts");
     const reserved =
-        displayWidth(shortcutText(shortcuts)) +
-        2 +
-        (branchText ? displayWidth(branchText) + 1 : 0);
+        (showShortcutsInWidthCalc ? displayWidth(shortcutText(shortcuts)) + 2 : 0) +
+        (branchText && statuslineItems.includes("branch")
+            ? displayWidth(branchText) + 1
+            : 0);
     const pathWidth = Math.max(8, contentWidth - reserved);
     const path = shortenPath(WORKSPACE_DIR, homedir(), pathWidth);
     const modelName = modelLabel(catalog, provider, model);
@@ -143,6 +164,154 @@ export function StatusBar() {
             : loop?.status === "paused"
               ? "loop paused"
               : null;
+    const goalText =
+        goal && goal.status !== "complete"
+            ? goal.status === "active"
+                ? `goal ${goal.rounds}/${goal.max_rounds}`
+                : goal.status === "paused"
+                  ? "goal paused"
+                  : goal.status === "blocked"
+                    ? "goal blocked"
+                    : goal.status === "usage_limited"
+                      ? "goal usage limited"
+                      : "goal budget"
+            : null;
+    const sessionText = sessionStatuslineLabel(activeTabTitle, sessionId);
+    const versionText = versionStatuslineLabel(process.env.NOVA_VERSION);
+
+    if (!statuslineEnabled) return null;
+
+    const layout = resolveStatuslineLayout(statuslineItems);
+
+    const plain = (
+        id: StatuslineItemId,
+        fg: string,
+        content: string,
+        truncateItem = false,
+    ): ReactNode => (
+        <text
+            key={id}
+            fg={fg}
+            content={content}
+            wrapMode="none"
+            truncate={truncateItem}
+            flexShrink={truncateItem ? 1 : 0}
+            minWidth={truncateItem ? 0 : undefined}
+        />
+    );
+
+    const topLeftNode = (id: StatuslineItemId): ReactNode | null => {
+        switch (id) {
+            case "agent":
+                return plain(id, theme.primary.muted, agentName || "main");
+            case "model":
+                return plain(
+                    id,
+                    theme.text.base,
+                    modelName || model || "no model",
+                    true,
+                );
+            case "provider":
+                return !density.hideProvider && providerName
+                    ? plain(id, theme.text.muted, providerName)
+                    : null;
+            case "reasoning":
+                return reasoningEffort
+                    ? plain(id, theme.feedback.running, reasoningEffort)
+                    : null;
+            case "mode":
+                // Red once prompts are off: a mode the user forgot is how a
+                // refusal gets mistaken for a broken tool.
+                return density.hideMode
+                    ? null
+                    : plain(id, modeColor, MODE_LABEL[mode]);
+            case "subagents":
+                return runningCount > 0 && !density.compactHints ? (
+                    <box
+                        key={id}
+                        flexDirection="row"
+                        flexShrink={0}
+                        onMouseUp={() =>
+                            useSubagentPanelStore.getState().toggle()
+                        }
+                    >
+                        <text
+                            fg={theme.primary.base}
+                            content="↓"
+                            wrapMode="none"
+                            flexShrink={0}
+                        />
+                        <text
+                            fg={theme.text.muted}
+                            content={` ${runningCount} subagent${runningCount === 1 ? "" : "s"}`}
+                            wrapMode="none"
+                            flexShrink={0}
+                        />
+                    </box>
+                ) : null;
+            case "goal":
+                return goalText
+                    ? plain(
+                          id,
+                          goal?.status === "active"
+                              ? theme.feedback.running
+                              : theme.text.muted,
+                          goalText,
+                      )
+                    : null;
+            case "loop":
+                return loopBadge
+                    ? plain(
+                          id,
+                          loop?.status === "active"
+                              ? theme.feedback.running
+                              : theme.text.muted,
+                          loopBadge,
+                      )
+                    : null;
+            case "session":
+                return sessionText
+                    ? plain(id, theme.text.muted, sessionText, true)
+                    : null;
+            case "version":
+                return versionText
+                    ? plain(id, theme.text.faint, versionText)
+                    : null;
+            default:
+                return null;
+        }
+    };
+
+    const bottomLeftNode = (id: StatuslineItemId): ReactNode | null => {
+        if (id === "cwd") {
+            return path ? plain(id, theme.text.faint, path, true) : null;
+        }
+        return branchText ? plain(id, theme.text.muted, branchText) : null;
+    };
+
+    const withSeparators = (nodes: ReactNode[]): ReactNode[] =>
+        nodes.flatMap((node, index) =>
+            index === 0
+                ? [node]
+                : [
+                      <text
+                          key={`sep-${index}`}
+                          fg={theme.text.muted}
+                          content="·"
+                          flexShrink={0}
+                      />,
+                      node,
+                  ],
+        );
+
+    const topLeftNodes = layout.topLeft
+        .map((id) => topLeftNode(id))
+        .filter((node): node is ReactNode => node !== null);
+    const bottomLeftNodes = layout.bottomLeft
+        .map((id) => bottomLeftNode(id))
+        .filter((node): node is ReactNode => node !== null);
+    const showContext = layout.topRight.includes("context");
+    const showShortcuts = layout.bottomRight.includes("shortcuts");
 
     return (
         <box
@@ -157,180 +326,30 @@ export function StatusBar() {
                 left={
                     <>
                         <StatusGlyph status={status} />
-                        <text
-                            fg={theme.primary.muted}
-                            content={agentName || "main"}
-                            wrapMode="none"
-                            flexShrink={0}
-                        />
-                        <text fg={theme.text.muted} content="·" flexShrink={0} />
-                        <text
-                            fg={theme.text.base}
-                            content={modelName || model || "no model"}
-                            wrapMode="none"
-                            truncate
-                            flexShrink={1}
-                            minWidth={0}
-                        />
-                        {density.hideProvider || !providerName ? null : (
-                            <>
-                                <text
-                                    fg={theme.text.muted}
-                                    content="·"
-                                    flexShrink={0}
-                                />
-                                <text
-                                    fg={theme.text.muted}
-                                    content={providerName}
-                                    wrapMode="none"
-                                    flexShrink={0}
-                                />
-                            </>
-                        )}
-                        {reasoningEffort ? (
-                            <>
-                                <text
-                                    fg={theme.text.muted}
-                                    content="·"
-                                    flexShrink={0}
-                                />
-                                <text
-                                    fg={theme.feedback.running}
-                                    content={reasoningEffort}
-                                    wrapMode="none"
-                                    flexShrink={0}
-                                />
-                            </>
-                        ) : null}
-                        {density.hideMode ? null : (
-                            <>
-                                <text
-                                    fg={theme.text.muted}
-                                    content="·"
-                                    flexShrink={0}
-                                />
-                                {/* Red once prompts are off: a mode the user
-                                    forgot is how a refusal gets mistaken for a
-                                    broken tool. */}
-                                <text
-                                    fg={modeColor}
-                                    content={MODE_LABEL[mode]}
-                                    wrapMode="none"
-                                    flexShrink={0}
-                                />
-                            </>
-                        )}
-                        {runningCount > 0 && !density.compactHints ? (
-                            <>
-                                <text
-                                    fg={theme.text.muted}
-                                    content="·"
-                                    flexShrink={0}
-                                />
-                                <box
-                                    flexDirection="row"
-                                    flexShrink={0}
-                                    onMouseUp={() =>
-                                        useSubagentPanelStore.getState().toggle()
-                                    }
-                                >
-                                    <text
-                                        fg={theme.primary.base}
-                                        content="↓"
-                                        wrapMode="none"
-                                        flexShrink={0}
-                                    />
-                                    <text
-                                        fg={theme.text.muted}
-                                        content={` ${runningCount} subagent${runningCount === 1 ? "" : "s"}`}
-                                        wrapMode="none"
-                                        flexShrink={0}
-                                    />
-                                </box>
-                            </>
-                        ) : null}
-                        {goal && goal.status !== "complete" ? (
-                            <>
-                                <text
-                                    fg={theme.text.muted}
-                                    content="·"
-                                    flexShrink={0}
-                                />
-                                <text
-                                    fg={
-                                        goal.status === "active"
-                                            ? theme.feedback.running
-                                            : theme.text.muted
-                                    }
-                                    content={
-                                        goal.status === "active"
-                                            ? `goal ${goal.rounds}/${goal.max_rounds}`
-                                            : goal.status === "paused"
-                                              ? "goal paused"
-                                              : goal.status === "blocked"
-                                                ? "goal blocked"
-                                                : goal.status === "usage_limited"
-                                                  ? "goal usage limited"
-                                                  : "goal budget"
-                                    }
-                                    wrapMode="none"
-                                    flexShrink={0}
-                                />
-                            </>
-                        ) : null}
-                        {loopBadge ? (
-                            <>
-                                <text
-                                    fg={theme.text.muted}
-                                    content="·"
-                                    flexShrink={0}
-                                />
-                                <text
-                                    fg={
-                                        loop?.status === "active"
-                                            ? theme.feedback.running
-                                            : theme.text.muted
-                                    }
-                                    content={loopBadge}
-                                    wrapMode="none"
-                                    flexShrink={0}
-                                />
-                            </>
-                        ) : null}
+                        {withSeparators(topLeftNodes)}
                     </>
                 }
                 right={
-                    <ContextMeter
-                        used={used}
-                        limit={limit}
-                        percent={percent}
-                        density={density}
-                    />
-                }
-            />
-            <StatusLine
-                left={
-                    <>
-                        <text
-                            fg={theme.text.faint}
-                            content={path}
-                            wrapMode="none"
-                            truncate
-                            flexShrink={1}
-                            minWidth={0}
+                    showContext ? (
+                        <ContextMeter
+                            used={used}
+                            limit={limit}
+                            percent={percent}
+                            density={density}
                         />
-                        {branchText ? (
-                            <text
-                                fg={theme.text.muted}
-                                content={branchText}
-                                wrapMode="none"
-                                flexShrink={0}
-                            />
-                        ) : null}
-                    </>
+                    ) : null
                 }
-                right={<ShortcutHints shortcuts={shortcuts} />}
             />
+            {bottomLeftNodes.length > 0 || showShortcuts ? (
+                <StatusLine
+                    left={<>{withSeparators(bottomLeftNodes)}</>}
+                    right={
+                        showShortcuts ? (
+                            <ShortcutHints shortcuts={shortcuts} />
+                        ) : null
+                    }
+                />
+            ) : null}
         </box>
     );
 }

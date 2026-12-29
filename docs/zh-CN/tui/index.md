@@ -63,6 +63,7 @@ cd tui && bun install && bun run build
 | `/models` | 显示可用模型 |
 | `/variants` | 浏览并切换推理档位 |
 | `/themes` | 浏览并切换界面主题 |
+| `/statusline [on\|off\|reset\|list]` | 查看或更改状态栏显示哪些项 |
 | `/permissions` | 显示当前权限模式与生效的规则 |
 | `/rewind` | 撤销某一回合的文件改动，并丢弃之后的回合 |
 | `/tasks` | 查看并取消后台任务 |
@@ -111,6 +112,52 @@ config 始终只记录你选了什么。
 `Arguments: …` 追加。同 id 时项目级 skill 优先于用户级。内置命令与自定义命令
 优先于 skill，所以被遮蔽的 skill 会标为 `[skill · shadowed]`，只能通过
 `/skill:<id>` 强制调用。
+
+## 状态栏 {#status-bar}
+
+状态栏两行显示哪些项、以什么顺序排列，由 `~/.nova/tui.json`
+（`$NOVA_HOME/tui.json`）里的 `statusline` 一节配置：
+
+```json
+{
+  "statusline": {
+    "enabled": true,
+    "items": ["agent", "model", "provider", "reasoning", "mode",
+              "subagents", "goal", "loop", "context",
+              "cwd", "branch", "shortcuts"]
+  }
+}
+```
+
+上面顺序即默认顺序。各项目按组摆放：`agent` 到 `version` 在第一行左侧，
+`context` 在第一行右侧，`cwd` 和 `branch` 在第二行左侧，`shortcuts` 在
+第二行右侧；同一组内按你列出的顺序显示。最左侧的状态点不可配置、始终
+显示。没有内容可显示的项（没有推理档位、没有目标、没有分支、没有运行中
+的子代理）会被跳过；在窄终端上，部分项仍会像以前一样按宽度隐藏。
+
+| 项目 | 显示内容 |
+|------|----------|
+| `agent` | 当前 Agent 名（默认 Agent 显示 `main`） |
+| `model` | 当前模型 |
+| `provider` | 提供方名 |
+| `reasoning` | 推理档位（设置了才显示） |
+| `mode` | 权限模式 |
+| `subagents` | 运行中的子代理数（可点击） |
+| `goal` | 目标徽标（有目标在进行时） |
+| `loop` | 循环徽标（循环运行或暂停时） |
+| `context` | 上下文用量表（第一行右侧） |
+| `cwd` | 工作区路径（第二行左侧） |
+| `branch` | Git 分支（第二行左侧） |
+| `session` | 当前会话标题（默认关闭；草稿标签显示会话 id 的前八位） |
+| `version` | `v<版本>`（默认关闭；仅通过 `nova tui` 启动时会提供版本号） |
+| `shortcuts` | 快捷键提示（第二行右侧） |
+
+`enabled: false` 隐藏整个状态栏。显式给出空数组 `items: []` 则隐藏所有
+项目（状态点保留）。未知的 id 会被忽略，重复的 id 只保留第一个。
+`/statusline` 查看当前设置，`/statusline off` 和 `/statusline on` 开关
+状态栏，`/statusline reset` 删除 `statusline` 一节以恢复默认；这些命令
+立即生效，并保留 `tui.json` 的其余内容（包括 `plugin`）。手动编辑
+`tui.json` 则与插件变更一样，下次启动 TUI 时生效。
 
 ## 输入区
 

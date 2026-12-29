@@ -155,12 +155,24 @@ test("an invalid default export is an error, not a loaded plugin", async () => {
 
 test("an illegal config shape is recorded without throwing", async () => {
     const dir = makeTempDir();
-    const configPath = writeConfig(dir, { nope: true });
+    const configPath = writeConfig(dir, { plugin: "nope" });
 
     const result = await loadTuiPlugins({ configPath });
 
     expect(result.loaded).toEqual([]);
     expect(result.errors).toHaveLength(1);
+});
+
+test("a tui.json with only a statusline key loads no plugins and no errors", async () => {
+    const dir = makeTempDir();
+    const configPath = writeConfig(dir, {
+        statusline: { enabled: false, items: ["model"] },
+    });
+
+    const result = await loadTuiPlugins({ configPath });
+
+    expect(result).toEqual({ loaded: [], errors: [] });
+    expect(getSlot("home_logo")).toBeUndefined();
 });
 
 test("a top-level array config also loads", async () => {

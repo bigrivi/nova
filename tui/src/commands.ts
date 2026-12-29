@@ -248,6 +248,13 @@ export const COMMANDS: CommandSpec[] = [
         aliases: [],
     },
     {
+        id: "statusline",
+        label: "Statusline",
+        description: "Configure the status bar",
+        usage: "/statusline [on|off|reset|list]",
+        aliases: [],
+    },
+    {
         id: "help",
         label: "Help",
         description: "Show commands and keyboard shortcuts",

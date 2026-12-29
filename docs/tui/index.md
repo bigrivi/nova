@@ -74,6 +74,7 @@ The server port defaults to `51789` and can be set with `server.port` in `~/.nov
 | `/models` | Show available models |
 | `/variants` | Browse and switch reasoning effort levels |
 | `/themes` | Browse and switch UI themes |
+| `/statusline [on\|off\|reset\|list]` | Show or change which items the status bar displays |
 | `/permissions` | Show the permission mode and the rules in force |
 | `/rewind` | Undo a turn's file changes and drop the turns after it |
 | `/tasks` | Show and cancel background tasks |
@@ -130,6 +131,56 @@ has no placeholder, typed arguments are appended as `Arguments: …`. Project
 skills win over user skills of the same id. Builtin and custom commands win
 over skills, so a shadowed skill is listed as `[skill · shadowed]` and can
 only be forced through `/skill:<id>`.
+
+## Status bar
+
+Which items the two-row status bar shows — and in what order — is configured
+in the `statusline` section of `~/.nova/tui.json` (`$NOVA_HOME/tui.json`):
+
+```json
+{
+  "statusline": {
+    "enabled": true,
+    "items": ["agent", "model", "provider", "reasoning", "mode",
+              "subagents", "goal", "loop", "context",
+              "cwd", "branch", "shortcuts"]
+  }
+}
+```
+
+The order above is the default. Items are grouped: `agent` through `version`
+sit on the upper-left row, `context` on the upper right, `cwd` and `branch`
+on the lower left, and `shortcuts` on the lower right; within a group they
+follow the order you list them. The status dot at the far left is not
+configurable and always shows. An item with nothing to say (no reasoning
+effort, no goal, no branch, zero subagents) is skipped, and on a narrow
+terminal some items still drop out by width as before.
+
+| Item | What it shows |
+|------|---------------|
+| `agent` | Active agent name (`main` for the default agent) |
+| `model` | Current model |
+| `provider` | Provider name |
+| `reasoning` | Reasoning effort, when one is set |
+| `mode` | Permission mode |
+| `subagents` | Running subagent count (clickable) |
+| `goal` | Goal badge, when a goal is in progress |
+| `loop` | Loop badge, when a loop is running or paused |
+| `context` | Context usage meter (upper right) |
+| `cwd` | Workspace path (lower left) |
+| `branch` | Git branch (lower left) |
+| `session` | Current session title — off by default; a draft tab shows the first eight characters of its session id |
+| `version` | `v<version>` — off by default; only shown when launched through `nova tui`, which supplies the version |
+| `shortcuts` | Keyboard hints (lower right) |
+
+`enabled: false` hides the whole bar. An explicit empty `items` array hides
+every item (the status dot remains). Unknown ids are ignored and duplicates
+removed. `/statusline` shows the current setting, `/statusline off` and
+`/statusline on` toggle the bar, and `/statusline reset` removes the
+`statusline` section so the defaults apply again; these take effect
+immediately and preserve the rest of `tui.json` (including `plugin`).
+Editing `tui.json` by hand applies on the next TUI start, like plugin
+changes.
 
 ## Composer
 
