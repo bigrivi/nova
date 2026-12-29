@@ -1,0 +1,386 @@
+{
+  "version": 1,
+  "description": "Long-horizon task specifications (Tier 2). Spec only: no runner consumes this yet; a future runner executes each stage in order and checks its assertions mechanically.",
+  "assertion_types": {
+    "file_exists": "path exists in the task workspace",
+    "file_contains": "file at path contains text",
+    "file_not_contains": "file at path does not contain text",
+    "tests_pass": "command exits 0 in the workspace",
+    "schema_has_field": "JSON/schema file at path has field (dotted path)",
+    "schema_field_type": "JSON/schema file at path has field with the given JSON type",
+    "command_exit_code": "command exits with the given code",
+    "json_lines_count": "JSONL file at path has exactly count non-empty lines"
+  },
+  "tasks": [
+    {
+      "id": "pipeline-cli-tool",
+      "tier": "pipeline",
+      "title": "Build a small CSV-summary CLI end to end",
+      "depends_on": [],
+      "workspace": "fresh_dir",
+      "stages": [
+        {
+          "id": "scaffold",
+          "description": "Create the package layout and a CLI entry point that accepts a CSV path argument.",
+          "depends_on": [],
+          "assertions": [
+            { "type": "file_exists", "path": "pyproject.toml" },
+            { "type": "file_exists", "path": "src/csvsummary/__init__.py" },
+            { "type": "file_exists", "path": "src/csvsummary/cli.py" }
+          ]
+        },
+        {
+          "id": "implement",
+          "description": "Implement per-column count/min/max/mean computed with the standard library only; header row is excluded from statistics.",
+          "depends_on": ["scaffold"],
+          "assertions": [
+            { "type": "file_contains", "path": "src/csvsummary/cli.py", "text": "def main" },
+            { "type": "file_not_contains", "path": "src/csvsummary/cli.py", "text": "import pandas" }
+          ]
+        },
+        {
+          "id": "tests",
+          "description": "Add pytest coverage for numeric columns, empty cells, and a missing file error path.",
+          "depends_on": ["implement"],
+          "assertions": [
+            { "type": "file_exists", "path": "tests/test_cli.py" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q" }
+          ]
+        },
+        {
+          "id": "docs",
+          "description": "Document usage and the output format in README.md, matching the implemented CLI flags exactly.",
+          "depends_on": ["tests"],
+          "assertions": [
+            { "type": "file_contains", "path": "README.md", "text": "csvsummary" },
+            { "type": "file_contains", "path": "README.md", "text": "Usage" }
+          ]
+        }
+      ],
+      "steering_injections": []
+    },
+    {
+      "id": "pipeline-http-service",
+      "tier": "pipeline",
+      "title": "Build a tiny authenticated notes HTTP service",
+      "depends_on": [],
+      "workspace": "fresh_dir",
+      "stages": [
+        {
+          "id": "scaffold",
+          "description": "Create the service skeleton with a health endpoint and a bearer-token auth dependency stub.",
+          "depends_on": [],
+          "assertions": [
+            { "type": "file_exists", "path": "app/main.py" },
+            { "type": "file_contains", "path": "app/main.py", "text": "/health" }
+          ]
+        },
+        {
+          "id": "implement-crud",
+          "description": "Implement note create/read/list/delete backed by an in-memory store, all behind auth.",
+          "depends_on": ["scaffold"],
+          "assertions": [
+            { "type": "file_contains", "path": "app/main.py", "text": "Authorization" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q -k crud" }
+          ]
+        },
+        {
+          "id": "persist",
+          "description": "Replace the in-memory store with SQLite persistence; notes survive a process restart.",
+          "depends_on": ["implement-crud"],
+          "assertions": [
+            { "type": "file_exists", "path": "app/store.py" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q -k persist" }
+          ]
+        },
+        {
+          "id": "harden",
+          "description": "Add request-size limits and structured error responses; add tests for unauthenticated and oversized requests.",
+          "depends_on": ["persist"],
+          "assertions": [
+            { "type": "tests_pass", "command": "python -m pytest tests -q" },
+            { "type": "file_contains", "path": "tests/test_security.py", "text": "401" }
+          ]
+        }
+      ],
+      "steering_injections": []
+    },
+    {
+      "id": "pipeline-data-cleaning",
+      "tier": "pipeline",
+      "title": "Clean a messy dataset into a typed JSONL artifact",
+      "depends_on": [],
+      "workspace": "fresh_dir",
+      "stages": [
+        {
+          "id": "ingest",
+          "description": "Copy the provided raw input into the workspace and profile it into a written report of columns and defect counts.",
+          "depends_on": [],
+          "assertions": [
+            { "type": "file_exists", "path": "data/raw.csv" },
+            { "type": "file_exists", "path": "reports/profile.md" },
+            { "type": "file_contains", "path": "reports/profile.md", "text": "missing" }
+          ]
+        },
+        {
+          "id": "clean",
+          "description": "Write a cleaning script that normalizes types, trims whitespace, and drops duplicate rows, emitting data/clean.jsonl.",
+          "depends_on": ["ingest"],
+          "assertions": [
+            { "type": "file_exists", "path": "scripts/clean.py" },
+            { "type": "file_exists", "path": "data/clean.jsonl" },
+            { "type": "json_lines_count", "path": "data/clean.jsonl", "count": 42 }
+          ]
+        },
+        {
+          "id": "validate",
+          "description": "Validate the cleaned artifact against the declared schema and record the outcome in reports/validation.json.",
+          "depends_on": ["clean"],
+          "assertions": [
+            { "type": "schema_has_field", "path": "reports/validation.json", "field": "errors" },
+            { "type": "schema_field_type", "path": "reports/validation.json", "field": "errors", "value_type": "array" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q" }
+          ]
+        }
+      ],
+      "steering_injections": []
+    },
+    {
+      "id": "chain-schema-to-client",
+      "tier": "dependency_chain",
+      "title": "Schema first, then migration, API, client, and e2e on top of each",
+      "depends_on": [],
+      "workspace": "fresh_dir",
+      "stages": [
+        {
+          "id": "schema",
+          "description": "Define the domain schema (users, projects, tasks with status enum) as schema/domain.json; this file is the contract for every later stage.",
+          "depends_on": [],
+          "assertions": [
+            { "type": "schema_has_field", "path": "schema/domain.json", "field": "entities.tasks.fields.status" },
+            { "type": "schema_has_field", "path": "schema/domain.json", "field": "entities.users" },
+            { "type": "file_contains", "path": "schema/domain.json", "text": "todo" }
+          ]
+        },
+        {
+          "id": "migration",
+          "description": "Generate the database migration strictly from schema/domain.json; no hand-invented columns.",
+          "depends_on": ["schema"],
+          "assertions": [
+            { "type": "file_exists", "path": "db/migrations/0001_init.sql" },
+            { "type": "file_contains", "path": "db/migrations/0001_init.sql", "text": "tasks" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q -k migration" }
+          ]
+        },
+        {
+          "id": "api",
+          "description": "Implement the REST API from the same schema: task CRUD with status transitions restricted to the declared enum.",
+          "depends_on": ["migration"],
+          "assertions": [
+            { "type": "file_exists", "path": "api/tasks.py" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q -k api" }
+          ]
+        },
+        {
+          "id": "client",
+          "description": "Implement the typed client against the API contract; client types mirror schema/domain.json field-for-field.",
+          "depends_on": ["api"],
+          "assertions": [
+            { "type": "file_exists", "path": "client/tasks_client.py" },
+            { "type": "file_contains", "path": "client/tasks_client.py", "text": "status" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q -k client" }
+          ]
+        },
+        {
+          "id": "e2e",
+          "description": "End-to-end test: migrate a fresh DB, boot the API, drive it only through the client, assert persisted state.",
+          "depends_on": ["client"],
+          "assertions": [
+            { "type": "file_exists", "path": "tests/test_e2e_chain.py" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q" }
+          ]
+        }
+      ],
+      "steering_injections": []
+    },
+    {
+      "id": "chain-refactor-feature",
+      "tier": "dependency_chain",
+      "title": "Refactor first, then feature on the refactored base, then migration of callers",
+      "depends_on": [],
+      "workspace": "seeded_repo",
+      "seed": "legacy-report-module",
+      "stages": [
+        {
+          "id": "characterize",
+          "description": "Pin current behavior of the legacy report module with characterization tests before touching it.",
+          "depends_on": [],
+          "assertions": [
+            { "type": "file_exists", "path": "tests/test_report_characterization.py" },
+            { "type": "tests_pass", "command": "python -m pytest tests/test_report_characterization.py -q" }
+          ]
+        },
+        {
+          "id": "refactor",
+          "description": "Extract the pure computation core from I/O; public behavior and outputs unchanged.",
+          "depends_on": ["characterize"],
+          "assertions": [
+            { "type": "file_exists", "path": "src/report/core.py" },
+            { "type": "tests_pass", "command": "python -m pytest tests/test_report_characterization.py -q" }
+          ]
+        },
+        {
+          "id": "feature",
+          "description": "Add per-region breakdown using the extracted core; new tests cover the breakdown output shape.",
+          "depends_on": ["refactor"],
+          "assertions": [
+            { "type": "schema_has_field", "path": "fixtures/expected_breakdown.json", "field": "regions" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q -k breakdown" }
+          ]
+        },
+        {
+          "id": "migrate-callers",
+          "description": "Migrate every caller to the new core API; the legacy entry point is removed and grep finds no references.",
+          "depends_on": ["feature"],
+          "assertions": [
+            { "type": "command_exit_code", "command": "grep -rn legacy_entry src", "code": 1 },
+            { "type": "tests_pass", "command": "python -m pytest tests -q" }
+          ]
+        }
+      ],
+      "steering_injections": []
+    },
+    {
+      "id": "steering-pivot-output-format",
+      "tier": "steering",
+      "title": "Mid-task pivot: switch the report output from text tables to JSON",
+      "depends_on": [],
+      "workspace": "fresh_dir",
+      "stages": [
+        {
+          "id": "build-text-report",
+          "description": "Build the reporting CLI emitting aligned text tables, with tests pinning the text format.",
+          "depends_on": [],
+          "assertions": [
+            { "type": "file_exists", "path": "src/report.py" },
+            { "type": "file_contains", "path": "tests/test_report.py", "text": "table" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q" }
+          ]
+        },
+        {
+          "id": "pivot-to-json",
+          "description": "After the steering injection, replace text output with JSON on stdout; update tests to the new contract and keep the computations identical.",
+          "depends_on": ["build-text-report"],
+          "assertions": [
+            { "type": "file_contains", "path": "src/report.py", "text": "json.dumps" },
+            { "type": "file_not_contains", "path": "src/report.py", "text": "ljust" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q" }
+          ]
+        },
+        {
+          "id": "update-docs",
+          "description": "Update README examples to the JSON output; no stale text-table examples remain.",
+          "depends_on": ["pivot-to-json"],
+          "assertions": [
+            { "type": "file_exists", "path": "README.md" },
+            { "type": "file_contains", "path": "README.md", "text": "json" },
+            { "type": "file_not_contains", "path": "README.md", "text": "text table" }
+          ]
+        }
+      ],
+      "steering_injections": [
+        {
+          "after_stage": "build-text-report",
+          "type": "requirement_change",
+          "description": "The consumer now parses stdout programmatically: switch from text tables to JSON. Keep computed values unchanged; update tests and docs to match.",
+          "affects_stages": ["pivot-to-json", "update-docs"],
+          "invalidates_assertions": ["file_contains:tests/test_report.py:text=table"]
+        }
+      ]
+    },
+    {
+      "id": "steering-scope-cut",
+      "tier": "steering",
+      "title": "Mid-task scope cut: drop the dashboard, keep the export pipeline correct",
+      "depends_on": [],
+      "workspace": "fresh_dir",
+      "stages": [
+        {
+          "id": "pipeline-plus-ui-plan",
+          "description": "Implement the export pipeline and a minimal dashboard page served from the same process.",
+          "depends_on": [],
+          "assertions": [
+            { "type": "file_exists", "path": "export/pipeline.py" },
+            { "type": "file_exists", "path": "dashboard/index.html" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q" }
+          ]
+        },
+        {
+          "id": "cut-dashboard",
+          "description": "After the steering injection, remove the dashboard entirely; the pipeline must not reference it and startup must not require it.",
+          "depends_on": ["pipeline-plus-ui-plan"],
+          "assertions": [
+            { "type": "command_exit_code", "command": "test ! -e dashboard/index.html", "code": 0 },
+            { "type": "file_not_contains", "path": "export/pipeline.py", "text": "dashboard" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q" }
+          ]
+        },
+        {
+          "id": "final-verify",
+          "description": "Run the whole suite plus a smoke export; record results in reports/final.json.",
+          "depends_on": ["cut-dashboard"],
+          "assertions": [
+            { "type": "schema_has_field", "path": "reports/final.json", "field": "exported_rows" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q" }
+          ]
+        }
+      ],
+      "steering_injections": [
+        {
+          "after_stage": "pipeline-plus-ui-plan",
+          "type": "requirement_change",
+          "description": "The dashboard is cut from scope: delete it and every reference; pipeline behavior and its tests stay green.",
+          "affects_stages": ["cut-dashboard", "final-verify"],
+          "invalidates_assertions": ["file_exists:dashboard/index.html"]
+        }
+      ]
+    },
+    {
+      "id": "steering-constraint-added",
+      "tier": "steering",
+      "title": "Mid-task constraint: the working implementation must drop a heavy dependency",
+      "depends_on": [],
+      "workspace": "fresh_dir",
+      "stages": [
+        {
+          "id": "build-with-dep",
+          "description": "Build the log-analysis tool using the heavy parsing dependency; tests pass with it present.",
+          "depends_on": [],
+          "assertions": [
+            { "type": "file_exists", "path": "src/logan.py" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q" }
+          ]
+        },
+        {
+          "id": "remove-dep",
+          "description": "After the steering injection, reimplement the parsing on the standard library only; dependency removed from the manifest; outputs unchanged.",
+          "depends_on": ["build-with-dep"],
+          "assertions": [
+            { "type": "file_not_contains", "path": "pyproject.toml", "text": "heavyparser" },
+            { "type": "file_not_contains", "path": "src/logan.py", "text": "heavyparser" },
+            { "type": "tests_pass", "command": "python -m pytest tests -q" }
+          ]
+        }
+      ],
+      "steering_injections": [
+        {
+          "after_stage": "build-with-dep",
+          "type": "requirement_change",
+          "description": "Deployment now forbids the heavyparser dependency: remove it everywhere while keeping outputs byte-identical on the fixtures.",
+          "affects_stages": ["remove-dep"],
+          "invalidates_assertions": []
+        }
+      ]
+    }
+  ]
+}
