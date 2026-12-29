@@ -291,7 +291,7 @@ async def kill_process(
             ),
         )
     try:
-        pids = _pids_on_port(port)
+        pids = await asyncio.to_thread(_pids_on_port, port)
     except subprocess.SubprocessError as exc:
         log.error("kill_process: lsof lookup for port %s failed", port, exc_info=True)
         return ToolResult(

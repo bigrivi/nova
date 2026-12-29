@@ -8,6 +8,7 @@ becomes the message text.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import tempfile
 from pathlib import Path
@@ -145,7 +146,7 @@ async def transcribe(path: Path, nova_url: str) -> str:
             response = await client.post(
                 url,
                 params={"suffix": path.suffix or ".wav"},
-                content=path.read_bytes(),
+                content=await asyncio.to_thread(path.read_bytes),
                 headers={"Content-Type": "application/octet-stream"},
             )
     except httpx.HTTPError as exc:

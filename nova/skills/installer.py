@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 import tempfile
 import zipfile
@@ -226,7 +227,7 @@ async def install_skill_from_clawhub(
 
         source_root = _find_skill_root(extracted_root)
         staged_root = temp_dir / slug
-        shutil.copytree(source_root, staged_root)
+        await asyncio.to_thread(shutil.copytree, source_root, staged_root)
 
         document = load_skill_document(
             staged_root / SKILL_FILE_NAME, skills_dir=temp_dir
@@ -238,7 +239,7 @@ async def install_skill_from_clawhub(
                     f"Existing skill path is not a directory: {target_dir}",
                     code="invalid_target_path",
                 )
-            shutil.rmtree(target_dir)
+            await asyncio.to_thread(shutil.rmtree, target_dir)
             replaced = True
 
         staged_root.replace(target_dir)

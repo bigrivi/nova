@@ -131,7 +131,7 @@ async def synthesize_say(
             raise TTSError(
                 f"say failed: {stderr.decode(errors='replace').strip() or process.returncode}"
             )
-        data = path.read_bytes()
+        data = await asyncio.to_thread(path.read_bytes)
         if not data:
             raise TTSError("say returned no audio")
         return data, "audio/mp4"

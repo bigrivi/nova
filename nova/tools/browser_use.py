@@ -134,7 +134,7 @@ async def _ensure_browser() -> "Page":
 
     user_data_dir = str(nova_home() / "chrome-profile")
     if not os.path.isdir(os.path.join(user_data_dir, "Default")):
-        _seed_profile(user_data_dir)
+        await asyncio.to_thread(_seed_profile, user_data_dir)
 
     launch_kwargs: dict[str, Any] = {
         "headless": False,

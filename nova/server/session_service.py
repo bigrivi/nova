@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import shutil
@@ -283,7 +284,7 @@ class SessionService:
             try:
                 from nova.scratchpad import delete_scratchpad
 
-                delete_scratchpad(session_id)
+                await asyncio.to_thread(delete_scratchpad, session_id)
             except Exception:
                 log.exception(
                     "delete_session scratchpad cleanup failed for %s", session_id
@@ -605,7 +606,9 @@ class SessionService:
         result = await fork_session(
             data_source, session_id, message_id=message_id, title=title
         )
-        _copy_scratchpad(session_id, str(result.get("session_id") or ""))
+        await asyncio.to_thread(
+            _copy_scratchpad, session_id, str(result.get("session_id") or "")
+        )
         return result
 
     async def list_messages(self, session_id: str) -> MessageListResponse:

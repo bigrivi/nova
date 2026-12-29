@@ -390,7 +390,9 @@ class PluginManager:
                     home / "plugins" / ".seeded" / plugin_name / skill.name / "SKILL.md"
                 )
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(skill.skill_md, encoding="utf-8")
+                await asyncio.to_thread(
+                    target.write_text, skill.skill_md, encoding="utf-8"
+                )
                 roots.append(target.parent.parent)
         for root in roots:
             resolved = root.resolve()
@@ -418,7 +420,8 @@ class PluginManager:
         try:
             sidecar_dir = home / "plugins" / ".seeded"
             sidecar_dir.mkdir(parents=True, exist_ok=True)
-            (sidecar_dir / f"{plugin_name}.json").write_text(
+            await asyncio.to_thread(
+                (sidecar_dir / f"{plugin_name}.json").write_text,
                 json.dumps(
                     {
                         "agents": [a.key for a in ctx.agents],

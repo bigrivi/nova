@@ -2,6 +2,7 @@
 Edit tool - perform precise file edits.
 """
 
+import asyncio
 import difflib
 from collections.abc import Callable
 
@@ -221,7 +222,9 @@ async def edit(
             # Decode bytes directly: read_text would translate CRLF to LF
             # (universal newlines) and the CRLF detection below could
             # never fire.
-            content = p.read_bytes().decode("utf-8", errors="replace")
+            content = (await asyncio.to_thread(p.read_bytes)).decode(
+                "utf-8", errors="replace"
+            )
 
             stale = check_stale(p)
             if stale is not None:

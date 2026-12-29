@@ -2,6 +2,7 @@
 Write tool - write file contents.
 """
 
+import asyncio
 import codecs
 import difflib
 
@@ -95,8 +96,12 @@ async def write(content: str, filePath: str) -> ToolResult:
                 refusal = check_overwrite(p)
                 if refusal is not None:
                     return ToolResult(success=False, content=refusal)
-                had_bom = p.read_bytes().startswith(codecs.BOM_UTF8)
-                old_content = p.read_text(encoding="utf-8", errors="replace")
+                had_bom = (await asyncio.to_thread(p.read_bytes)).startswith(
+                    codecs.BOM_UTF8
+                )
+                old_content = await asyncio.to_thread(
+                    p.read_text, encoding="utf-8", errors="replace"
+                )
             else:
                 old_content = ""
 
