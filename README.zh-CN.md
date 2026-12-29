@@ -194,9 +194,24 @@ Nova 扫描目录、建立结构、移动文件。
 | Web | `nova web` | 由后端托管构建好的前端，并打开浏览器。 |
 | 桌面端 | `nova desktop [--dev]` | PyWebView 窗口托管构建好的前端。`python build.py --clean` 打包。 |
 | 手机端 | `cd mobile && bun run android`，或从 `mobile-v*` 发布装 Android APK | React Native（Expo）Android 客户端。通过同一个 HTTP/SSE API 连 `nova serve`；手机上不放 Agent 逻辑。 |
+| ACP Agent | `nova acp [--agent KEY] [--provider NAME] [--model NAME]` | 基于 JSON-RPC over stdio 的 Agent Client Protocol 服务，可由 T3 Code、Zed、JetBrains、Neovim 等 ACP 客户端驱动。 |
 
 手机端是 React Native 客户端，通过同一个 HTTP/SSE API 连到运行中的服务端；配对
 `nova serve` 的步骤见 [mobile/README.md](mobile/README.md)。
+
+### ACP Agent
+
+`nova acp` 把 Nova 作为 [Agent Client Protocol](https://agentclientprotocol.com/)
+Agent 通过 stdin/stdout 暴露（不需要 HTTP 服务），任何 ACP 客户端都能驱动 Nova
+会话。例如 T3 Code 中打开 **Settings → Providers → Add provider → Local ACP
+command**，命令填 `nova`、参数填 `acp`（需要覆盖默认 Nova 路由时追加
+`--provider` / `--model`）。`python -m nova.acp` 等价。
+
+当前已实现：initialize/能力协商、session new/load/resume/list/close、prompt 流式
+输出（消息、思考、工具调用与 edit diff）、ACP 权限请求桥接到 Nova 审批、
+`configOptions` 模型选择、取消，以及 Nova 权限模式（`ask` / `acceptEdits` / `dontAsk`）。暂未桥接：ACP 客户端的
+`fs/*` / `terminal/*` 回调、ACP 传入的 `mcpServers`、结构化 `ask_user` 表单；
+工具仍在 Nova 服务端工作区执行，`ask_user` 以文本形式返回。
 
 ## 内置工具
 

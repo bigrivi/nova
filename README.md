@@ -132,10 +132,28 @@ conversation is the same one wherever you open it.
 | Desktop | `nova desktop [--dev]` | PyWebView window hosting the built frontend, joined to the same backend. `python build.py --clean` to package. |
 | Mobile | `cd mobile && bun run android`, or install the Android APK from a `mobile-v*` release | React Native (Expo) client for Android. Connects to `nova serve` over the same HTTP/SSE API; no agent logic on the phone. |
 | Script | `nova run "…" [--json]` | One turn with no UI and no server. Exit code `2` means it stopped for a human. |
+| ACP Agent | `nova acp [--agent KEY] [--provider NAME] [--model NAME]` | JSON-RPC over stdio Agent Client Protocol server. Drive Nova from T3 Code, Zed, JetBrains, Neovim or any ACP client. |
 
 The mobile client is a React Native app that connects to a running server over the
 same HTTP/SSE API; [mobile/README.md](mobile/README.md) covers pairing it with
 `nova serve`.
+
+### ACP Agent
+
+`nova acp` exposes Nova as an [Agent Client Protocol](https://agentclientprotocol.com/)
+agent over stdin/stdout (no HTTP server needed), so ACP clients can drive Nova
+sessions. For example in T3 Code open **Settings → Providers → Add provider →
+Local ACP command** and set the command to `nova` with argument `acp` (add
+`--provider` / `--model` if the default Nova route should be overridden).
+`python -m nova.acp` is equivalent.
+
+Implemented today: initialize/capabilities, session new/load/resume/list/close,
+prompt streaming with message/thought/tool-call updates and edit diffs, ACP
+permission prompts bridged to Nova approvals, `configOptions` model selection,
+cancel, and Nova permission modes (`ask` / `acceptEdits` / `dontAsk`). Not yet bridged: ACP client `fs/*` and
+`terminal/*` callbacks, ACP-supplied `mcpServers`, and structured `ask_user`
+forms; tools run in Nova's server-side workspace and `ask_user` is delivered as
+text.
 
 ## Why Nova
 

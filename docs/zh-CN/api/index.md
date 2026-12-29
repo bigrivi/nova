@@ -706,3 +706,17 @@ builtin Agent 不能删除（`400`）；只存在于 project 作用域的 Agent 
 ```
 
 记忆不存在时返回 `404`。
+
+## ACP Agent（`nova acp`）
+
+Nova 也可以作为 **Agent Client Protocol** Agent 通过 JSON-RPC stdio 运行，而不只是 HTTP：
+
+```bash
+nova acp [--agent KEY] [--provider NAME] [--model NAME]
+# 等价：python -m nova.acp ...
+```
+
+- `initialize` 协商 ACP v1；`session/new` 创建绑定到客户端 `cwd` 的 Nova 会话；`session/prompt` 运行一轮 Nova 并向客户端流式发送 ACP `session/update`（消息块、思考块、工具调用及 edit diff）。
+- `session/request_permission` 桥接到 Nova 审批（allow once/always、reject）；`session/cancel` 中断当前轮次；Nova 权限模式映射为 ACP modes（`ask`、`acceptEdits`、`dontAsk`）；`configOptions` 通过 `session/set_config_option` 暴露并可切换 Nova 模型。
+- `session/load`、`resume`、`list`、`close` 复用已持久化的 Nova 会话。日志写入 Nova 日志文件，不污染 stdout。
+- 暂不支持：ACP 客户端 `fs/*` / `terminal/*` 回调、ACP 传入的 `mcpServers`、结构化 `ask_user` 表单；Nova 工具仍在服务端工作区执行，`ask_user` 以文本返回。
