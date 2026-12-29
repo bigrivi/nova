@@ -131,9 +131,12 @@ def register(ctx):
 - `AgentSpec(key, name, description, posture="full" | "read_only",`
   `tools=None | list, identity_md)`
 - `SkillSpec(name, source_dir=None, skill_md="")`
-- `PromptSection(slot="after_identity", markdown, order)`
+- `PromptSection(slot="after_identity", markdown, order)`：`slot` 目前保留未使用，
+  插件 section 统一追加到主 agent 的 `## Orchestration` 块，按 `order` 排序。
 - `ToolSpec(name, description, func, params_schema=None, read_only=False,`
-  `timeout=None, requires_approval=False, sub_agent_visible=False)`
+  `timeout=None, requires_approval=False, sub_agent_visible=False,`
+  `concurrent_safe=False)`：插件工具默认串行执行，显式设置
+  `concurrent_safe=True` 才允许并发。
 - `HookSpec(event="tool.before" | "tool.after", match, func,`
   `sub_agent_visible=False, description="")` —— 见[钩子](#hooks)。
 
@@ -203,8 +206,9 @@ def register(ctx):
 - 钩子抛异常时，本次调用跳过该钩子并告警；工具照常执行，结果不变。
 - 钩子默认只对主 agent 生效，`sub_agent_visible=True` 可放行给子 agent，
   与插件工具一致。
-- `HookContext(tool_name, args, session_id, plugin_name)`：v1 里
-  `session_id` 恒为空，因为参数规范化跑在 turn 绑定 session 之前。
+- `HookContext(tool_name, args, session_id, plugin_name, content="",`
+  `workspace_dir="")`：`session_id` 是调用方会话，`workspace_dir` 是其生效
+  工作目录；没有绑定会话时两者为空。
 
 ## 冲突与顺序 {#conflicts-and-order}
 
@@ -240,8 +244,10 @@ seed 结果会记在 sidecar 文件 `$NOVA_HOME/plugins/.seeded/<name>.json`
 ## 安全模型
 
 插件是 in-process 运行，没有沙箱、没有签名校验、也没有 marketplace。
-安装插件即表示信任它的代码，如同信任你自己的代码。整体的安全保证与边界
-请看[安全模型](advanced/security.md)。
+安装插件即表示信任它的代码，如同信任你自己的代码。`install` 与
+`validate` 的能力扫描会在请求 consent 之前就在 CLI 进程里导入 `plugin.py`
+并调用 `register()`，因此 `--consent` 是确认记录而非执行前的隔离。
+整体的安全保证与边界请看[安全模型](advanced/security.md)。
 
 ## CLI 用法
 
@@ -259,9 +265,11 @@ nova plugins validate [name|path]          # 校验 manifest、导入、register
 nova plugins new <name> [--force]          # 生成脚手架：plugin.toml / plugin.py / skills/<name>/SKILL.md / README.md
 ```
 
-`install` 把给定目录复制到 `$NOVA_HOME/plugins/<name>/`。复制前会打印插件声明的
-能力（agents、skills、tools、hooks 与权限标志）；若安装/更新会新增 tool 或 hook
-（或权限标志），必须带 `--consent`，否则拒绝安装并提示，已安装的副本保持不变。
+`install` 把给定目录复制到 `$NOVA_HOME/plugins/<name>/`，同时支持代码插件
+（`plugin.py`）和无代码的目录 bundle。复制前会打印插件声明的能力
+（agents、skills、tools、hooks、MCP server 名与权限标志）；若安装/更新会新增
+tool 或 hook、改变 tool 权限标志，或新增/变更 MCP server，必须带
+`--consent`，否则拒绝安装并提示，已安装的副本保持不变。
 `remove` 按
 sidecar 回滚该插件 seed 的 agent 定义与 `agents/<key>/` 目录，传入
 `--keep-agents`（别名 `--keep-db`）则保留。`reload` 只校验插件能否加载，不会热替换运行中的
@@ -277,7 +285,7 @@ user 级列表；否则用 user 级列表——因此 project 可以把 user 级
 重新启用，只要让 project 自己的 `disabled_plugins` 列表里不含它（例如空
 列表）。`validate`
 校验 manifest 字段、`plugin.py` 可导入、`register` 可调用、agent/tool/hook
-specs 合法，输出 PASS/FAIL。`new` 生成最小插件脚手架，`--force` 覆盖已
+specs 合法（bundle 则校验能否加载），输出 PASS/FAIL。`new` 生成最小插件脚手架，`--force` 覆盖已
 有目录。
 
 ## 卸载与 sidecar

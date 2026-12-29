@@ -329,3 +329,146 @@ async def test_reload_loads_installed_plugin(_plugin_env: Path) -> None:
     assert code == 0
     assert "demo" in out.getvalue()
     assert get_agent_definition("cli-helper") is not None
+
+
+def _write_bundle_source(base: Path, name: str, *, with_hooks: bool = True) -> Path:
+    src = base / f"{name}-bundle"
+    skill = src / "skills" / "hello"
+    skill.mkdir(parents=True, exist_ok=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: hello\ndescription: Hello skill.\n---\n\n# Hello\n",
+        encoding="utf-8",
+    )
+    (src / "plugin.toml").write_text(MANIFEST.replace("NAME", name), encoding="utf-8")
+    if with_hooks:
+        (src / "hooks.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "event": "tool.after",
+                        "match": "read",
+                        "content_replace": [["a", "b"]],
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+        (src / "mcp.json").write_text(
+            json.dumps({"bundle-mcp": {"command": "echo", "args": []}}),
+            encoding="utf-8",
+        )
+    return src
+
+
+@pytest.mark.asyncio
+async def test_install_bundle_needs_consent_and_skips_plugin_py(
+    _plugin_env: Path,
+) -> None:
+    settings = get_settings()
+    src = _write_bundle_source(_plugin_env, "bundled")
+    out, err = io.StringIO(), io.StringIO()
+    code = await plugins_cli.install_plugin(str(src), settings, False, out=out, err=err)
+    assert code != 0
+    assert not (settings.home / "plugins" / "bundled").exists()
+    assert "tool.after:read" in out.getvalue()
+    assert "bundle-mcp" in out.getvalue()
+    assert "--consent" in err.getvalue()
+
+    out, err = io.StringIO(), io.StringIO()
+    assert (
+        await plugins_cli.install_plugin(
+            str(src), settings, False, True, out=out, err=err
+        )
+        == 0
+    )
+    dest = settings.home / "plugins" / "bundled"
+    assert (dest / "plugin.toml").is_file()
+    assert not (dest / "plugin.py").exists()
+    assert (dest / "skills" / "hello" / "SKILL.md").is_file()
+
+    out, err = io.StringIO(), io.StringIO()
+    code = await plugins_cli.validate_plugins(str(dest), settings, out=out, err=err)
+    assert code == 0
+    assert "PASS bundled" in out.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_install_bundle_skills_only_needs_no_consent(
+    _plugin_env: Path,
+) -> None:
+    settings = get_settings()
+    src = _write_bundle_source(_plugin_env, "skillonly", with_hooks=False)
+    code = await plugins_cli.install_plugin(
+        str(src),
+        settings,
+        False,
+        out=io.StringIO(),
+        err=io.StringIO(),
+    )
+    assert code == 0
+    assert (
+        settings.home / "plugins" / "skillonly" / "skills" / "hello" / "SKILL.md"
+    ).is_file()
+
+
+@pytest.mark.asyncio
+async def test_bundle_mcp_change_requires_consent_on_update(
+    _plugin_env: Path,
+) -> None:
+    settings = get_settings()
+    src = _write_bundle_source(_plugin_env, "bundled")
+    assert (
+        await plugins_cli.install_plugin(
+            str(src), settings, False, True, out=io.StringIO(), err=io.StringIO()
+        )
+        == 0
+    )
+    (src / "mcp.json").write_text(
+        json.dumps({"bundle-mcp": {"command": "ls", "args": []}}),
+        encoding="utf-8",
+    )
+    out, err = io.StringIO(), io.StringIO()
+    code = await plugins_cli.install_plugin(
+        str(src), settings, True, False, out=out, err=err
+    )
+    assert code != 0
+    assert "变更 mcp: bundle-mcp" in out.getvalue()
+    assert "--consent" in err.getvalue()
+    assert (
+        await plugins_cli.install_plugin(
+            str(src), settings, True, True, out=io.StringIO(), err=io.StringIO()
+        )
+        == 0
+    )
+
+
+@pytest.mark.asyncio
+async def test_validate_rejects_directory_without_code_or_bundle(
+    _plugin_env: Path,
+) -> None:
+    path = _plugin_env / "empty-plugin"
+    path.mkdir()
+    (path / "plugin.toml").write_text(
+        MANIFEST.replace("NAME", "empty-plugin"), encoding="utf-8"
+    )
+    out, err = io.StringIO(), io.StringIO()
+    code = await plugins_cli.validate_plugins(
+        str(path), get_settings(), out=out, err=err
+    )
+    assert code != 0
+    assert "plugin.py is missing and no bundle files found" in out.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_validate_reports_malformed_bundle_hooks(_plugin_env: Path) -> None:
+    src = _write_bundle_source(_plugin_env, "brokenbundle")
+    (src / "hooks.json").write_text(
+        json.dumps([{"event": "tool.after", "match": "read"}]), encoding="utf-8"
+    )
+    out, err = io.StringIO(), io.StringIO()
+    code = await plugins_cli.validate_plugins(
+        str(src), get_settings(), out=out, err=err
+    )
+    assert code != 0
+    assert "FAIL brokenbundle" in out.getvalue()
+    assert "content_replace" in out.getvalue()

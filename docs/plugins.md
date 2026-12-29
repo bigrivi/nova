@@ -132,9 +132,13 @@ Spec shapes:
 - `AgentSpec(key, name, description, posture="full" | "read_only",`
   `tools=None | list, identity_md)`
 - `SkillSpec(name, source_dir=None, skill_md="")`
-- `PromptSection(slot="after_identity", markdown, order)`
+- `PromptSection(slot="after_identity", markdown, order)` -- `slot` is
+  reserved; plugin sections are currently appended to the main agent's
+  `## Orchestration` block, ordered by `order`.
 - `ToolSpec(name, description, func, params_schema=None, read_only=False,`
-  `timeout=None, requires_approval=False, sub_agent_visible=False)`
+  `timeout=None, requires_approval=False, sub_agent_visible=False,`
+  `concurrent_safe=False)` -- plugin tools are serial unless the plugin opts
+  into `concurrent_safe=True`.
 - `HookSpec(event="tool.before" | "tool.after", match, func,`
   `sub_agent_visible=False, description="")` -- see [Hooks](#hooks).
 
@@ -210,9 +214,10 @@ def register(ctx):
   runs normally and its result is unchanged.
 - Hooks default to main-agent-only; `sub_agent_visible=True` opts in,
   same as plugin tools.
-- `HookContext(tool_name, args, session_id, plugin_name)`: in v1
-  `session_id` is always empty, because argument normalization runs before
-  a turn binds its session.
+- `HookContext(tool_name, args, session_id, plugin_name, content="",`
+  `workspace_dir="")`: `session_id` is the calling session and
+  `workspace_dir` its effective workspace; either is empty when no session is
+  bound.
 
 ## Conflicts and order
 
@@ -256,7 +261,10 @@ Caching behavior to know about:
 
 Plugins run in-process with no sandbox, no signature check, and no
 marketplace. Installing a plugin means trusting its code the way you trust
-your own. See [Security Model](advanced/security.md) for the surrounding
+your own. The capability scan used by `install` and `validate` imports
+`plugin.py` and calls `register()` in the CLI process before consent is
+requested, so `--consent` records review rather than preventing execution.
+See [Security Model](advanced/security.md) for the surrounding
 guarantees and their limits.
 
 ## CLI usage
@@ -276,10 +284,13 @@ nova plugins new <name> [--force]          # scaffold plugin.toml / plugin.py / 
 ```
 
 `install` copies the given directory into `$NOVA_HOME/plugins/<name>/`.
-Before copying it prints the plugin's declared capabilities (agents, skills,
-tools, hooks, permission flags); when an install or update would add a tool or
-hook (or a permission flag), `--consent` is required -- without it the install
-is refused with a reminder and the installed copy is left untouched.
+It accepts both code plugins (`plugin.py`) and code-free bundles (bundle
+files without `plugin.py`). Before copying it prints the plugin's declared
+capabilities (agents, skills, tools, hooks, MCP server names and permission
+flags); when an install or update would add a tool or hook, change a tool
+permission flag, or add/change an MCP server, `--consent` is required --
+without it the install is refused with a reminder and the installed copy is
+left untouched.
 `remove` rolls back the agent definitions and `agents/<key>/` directories the
 plugin seeded, unless `--keep-agents` (alias `--keep-db`) is passed. `reload` checks that plugins
 load; it does not hot-swap a running server, so restart the server to pick
@@ -296,7 +307,7 @@ applies -- so a project can re-enable a user-disabled plugin by keeping its
 own `disabled_plugins` list without that plugin (for example an empty list).
 `validate` checks the manifest fields, that `plugin.py`
 imports, that `register` is callable, and that agent/tool/hook specs are
-legal, printing PASS/FAIL. `new` generates a minimal plugin scaffold;
+legal (or, for a bundle, that it loads), printing PASS/FAIL. `new` generates a minimal plugin scaffold;
 `--force` overwrites an existing directory.
 
 ## Uninstall and the sidecar

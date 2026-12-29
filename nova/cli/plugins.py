@@ -6,6 +6,7 @@ same way ``nova sessions`` works without one.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import inspect
 import json
@@ -173,6 +174,13 @@ class _ToolCap(TypedDict):
     sub_agent_visible: bool
 
 
+class _McpCap(TypedDict):
+    """One bundle MCP server: name plus a config fingerprint (no values shown)."""
+
+    name: str
+    fingerprint: str
+
+
 class _Capabilities(TypedDict):
     """Names and flags a plugin declares; no values, nothing sensitive."""
 
@@ -180,6 +188,7 @@ class _Capabilities(TypedDict):
     skills: list[str]
     tools: list[_ToolCap]
     hooks: list[str]
+    mcp: list[_McpCap]
 
 
 def _tool_flags(tool: _ToolCap) -> str:
@@ -188,16 +197,43 @@ def _tool_flags(tool: _ToolCap) -> str:
     return f" ({', '.join(marks)})" if marks else ""
 
 
+def _mcp_caps(servers: dict[str, dict]) -> list[_McpCap]:
+    """Summarize bundle MCP servers as names with a canonical digest."""
+    caps: list[_McpCap] = []
+    for name in sorted(servers):
+        canonical = json.dumps(
+            servers[name], sort_keys=True, ensure_ascii=False, default=str
+        )
+        fingerprint = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+        caps.append({"name": name, "fingerprint": fingerprint})
+    return caps
+
+
 def _collect_capabilities(path: Path) -> _Capabilities | None:
     """Summarise what the plugin in *path* declares, or None when unreadable.
 
     Loads ``plugin.py`` under a unique module name and calls ``register()``
-    on a throwaway ``PluginContext``. Only names and permission flags are
-    kept, never option values, so the report stays free of sensitive data.
+    on a throwaway ``PluginContext``, or parses a code-free bundle with the
+    runtime loader. Only names and permission flags are kept, never option
+    values, so the report stays free of sensitive data.
     """
     plugin_py = path / "plugin.py"
     if not plugin_py.is_file():
-        return None
+        from nova.plugins import bundle as bundle_loader
+
+        if not bundle_loader.is_bundle_dir(path):
+            return None
+        try:
+            ctx, mcp = bundle_loader.load_bundle(path, path.name)
+        except Exception:
+            return None
+        return {
+            "agents": [a.key for a in ctx.agents if isinstance(a.key, str)],
+            "skills": [s.name for s in ctx.skills if isinstance(s.name, str)],
+            "tools": [],
+            "hooks": [f"{h.event}:{h.match}" for h in ctx.hooks],
+            "mcp": _mcp_caps(mcp),
+        }
     module_name = (
         f"_nova_plugin_caps_{re.sub(r'\\W', '_', path.name)}_{uuid.uuid4().hex[:8]}"
     )
@@ -234,6 +270,7 @@ def _collect_capabilities(path: Path) -> _Capabilities | None:
                 if isinstance(t.name, str)
             ],
             "hooks": [f"{h.event}:{h.match}" for h in ctx.hooks],
+            "mcp": [],
         }
     finally:
         sys.modules.pop(module_name, None)
@@ -251,6 +288,8 @@ def _diff_capabilities(
     new_agents = set(new["agents"])
     old_skills = set(old["skills"] if old else [])
     new_skills = set(new["skills"])
+    old_mcp = {m["name"]: m["fingerprint"] for m in (old["mcp"] if old else [])}
+    new_mcp = {m["name"]: m["fingerprint"] for m in new["mcp"]}
     perm_changed = [
         f"{name}{_tool_flags(new_tools[name])}"
         for name in sorted(set(old_tools) & set(new_tools))
@@ -263,6 +302,7 @@ def _diff_capabilities(
             and not old_tools[name]["sub_agent_visible"]
         )
     ]
+    shared_mcp = sorted(set(old_mcp) & set(new_mcp))
     return {
         "added_agents": sorted(new_agents - old_agents),
         "removed_agents": sorted(old_agents - new_agents),
@@ -276,6 +316,9 @@ def _diff_capabilities(
         "added_hooks": sorted(new_hooks - old_hooks),
         "removed_hooks": sorted(old_hooks - new_hooks),
         "perm_changed": perm_changed,
+        "added_mcp": sorted(set(new_mcp) - set(old_mcp)),
+        "removed_mcp": sorted(set(old_mcp) - set(new_mcp)),
+        "changed_mcp": [name for name in shared_mcp if old_mcp[name] != new_mcp[name]],
     }
 
 
@@ -296,6 +339,7 @@ def _write_capability_report(
             f"{', '.join(t['name'] + _tool_flags(t) for t in new['tools']) or '-'}\n"
         )
         out.write(f"  hooks: {', '.join(new['hooks']) or '-'}\n")
+        out.write(f"  mcp: {', '.join(m['name'] for m in new['mcp']) or '-'}\n")
         return
     out.write(f"Plugin {name} update changes:\n")
     labels = (
@@ -308,6 +352,9 @@ def _write_capability_report(
         ("added_hooks", "新增 hooks"),
         ("removed_hooks", "移除 hooks"),
         ("perm_changed", "权限变化 tools"),
+        ("added_mcp", "新增 mcp"),
+        ("removed_mcp", "移除 mcp"),
+        ("changed_mcp", "变更 mcp"),
     )
     changed = False
     for key, label in labels:
@@ -340,8 +387,9 @@ async def install_plugin(
 
     Returns:
         ``0`` when installed, ``1`` when the source is unusable, the name is
-        taken, consent is missing for new tools/hooks, or the staged plugin
-        lacks ``plugin.toml`` / ``plugin.py``.
+        taken, consent is missing for new tools/hooks/MCP servers or
+        permission flags, or the staged plugin lacks ``plugin.toml`` and
+        neither ``plugin.py`` nor bundle files.
     """
     out = out or sys.stdout
     err = err or sys.stderr
@@ -371,7 +419,11 @@ async def install_plugin(
             diff = _diff_capabilities(old_caps, new_caps)
             _write_capability_report(out, name, updating, new_caps, diff)
             needs = bool(
-                diff["added_tools"] or diff["added_hooks"] or diff["perm_changed"]
+                diff["added_tools"]
+                or diff["added_hooks"]
+                or diff["perm_changed"]
+                or diff["added_mcp"]
+                or diff["changed_mcp"]
             )
             if needs and not consent:
                 err.write(
@@ -387,9 +439,16 @@ async def install_plugin(
             shutil.rmtree(dest, ignore_errors=True)
             err.write(f"install: cannot copy to {dest}: {error}\n")
             return EXIT_ERROR
-        if not (dest / "plugin.toml").is_file() or not (dest / "plugin.py").is_file():
+        from nova.plugins import bundle as bundle_loader
+
+        if not (dest / "plugin.toml").is_file() or not (
+            (dest / "plugin.py").is_file() or bundle_loader.is_bundle_dir(dest)
+        ):
             shutil.rmtree(dest, ignore_errors=True)
-            err.write(f"install: {name}: plugin.toml and plugin.py are both required\n")
+            err.write(
+                f"install: {name}: plugin.toml and either plugin.py or bundle "
+                "files are required\n"
+            )
             return EXIT_ERROR
     out.write(f"Installed {name} to {dest}\n")
     out.write("Restart Nova and open a new session to use it.\n")
@@ -646,7 +705,20 @@ def _validate_plugin_dir(path: Path) -> tuple[str, list[tuple[str, str]]]:
         issues.append(("error", "manifest: 'sensitive' must be a list of strings"))
     plugin_py = path / "plugin.py"
     if not plugin_py.is_file():
-        issues.append(("error", "plugin.py is missing"))
+        from nova.plugins import bundle as bundle_loader
+
+        if not bundle_loader.is_bundle_dir(path):
+            issues.append(("error", "plugin.py is missing and no bundle files found"))
+            return str(name), issues
+        try:
+            ctx, mcp = bundle_loader.load_bundle(path, path.name, issues)
+        except Exception as error:
+            issues.append(("error", f"bundle failed to load: {error}"))
+            return str(name), issues
+        if not (
+            ctx.agents or ctx.skills or ctx.sections or ctx.tools or ctx.hooks or mcp
+        ):
+            issues.append(("warning", "bundle declared nothing"))
         return str(name), issues
     module_name = (
         f"_nova_plugin_validate_{re.sub(r'\\W', '_', path.name)}_{uuid.uuid4().hex[:8]}"

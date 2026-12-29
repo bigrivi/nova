@@ -368,3 +368,37 @@ async def test_hook_context_carries_session_and_workspace(
     finally:
         manager.set_current_session(previous)
         set_active_workspace(None)
+
+
+@pytest.mark.asyncio
+async def test_hook_call_state_is_per_task() -> None:
+    import asyncio
+
+    from nova.agent.plugin_hooks import PluginHookBehavior
+    from nova.plugins.context import HookSpec
+
+    def guard(ctx: object) -> object:
+        args = getattr(ctx, "args", {})
+        if isinstance(args, dict) and args.get("value") == "bad":
+            return {"deny": "blocked"}
+        return None
+
+    behavior = PluginHookBehavior(
+        "echo",
+        [("p", HookSpec(event="tool.before", match="echo", func=guard))],
+        [],
+    )
+    bad_args = behavior.normalize_input({"value": "bad"})
+
+    async def denied_call() -> object:
+        await asyncio.sleep(0)
+        return await behavior.before_execute(bad_args, TurnContext(session_id="s"))
+
+    pending = asyncio.create_task(denied_call())
+    good_args = behavior.normalize_input({"value": "good"})
+    good = await behavior.before_execute(good_args, TurnContext(session_id="s"))
+    denied = await pending
+
+    assert good.allowed is True
+    assert denied.allowed is False
+    assert denied.reject_reason == "blocked"
