@@ -11,6 +11,7 @@ from novakit.tools.registry import tool
 from nova.tools.checkpoints import record_write
 from nova.tools.file_ledger import atomic_write_text, check_stale
 from nova.tools.file_ledger import record_write as ledger_record_write
+from nova.tools.file_limits import MAX_TEXT_READ_BYTES
 from nova.tools.file_locks import path_lock
 from nova.tools.workspace_context import resolve_path
 
@@ -207,6 +208,16 @@ async def edit(
             return ToolResult(success=False, content=f"File not found: {filePath}")
 
         try:
+            size = p.stat().st_size
+            if size > MAX_TEXT_READ_BYTES:
+                return ToolResult(
+                    success=False,
+                    content=(
+                        f"File too large to edit ({size} bytes; "
+                        f"limit {MAX_TEXT_READ_BYTES} bytes): {filePath}"
+                    ),
+                )
+
             # Decode bytes directly: read_text would translate CRLF to LF
             # (universal newlines) and the CRLF detection below could
             # never fire.

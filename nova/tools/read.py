@@ -9,10 +9,14 @@ their bytes. .odt/.ods/.odp/.epub/.rtf are not parsed in v1 and fall in
 the binary bucket.
 """
 
+import asyncio
+from pathlib import Path
+
 from novakit.llm import ToolResult
 from novakit.tools.registry import tool
 
 from nova.tools.file_ledger import record_read
+from nova.tools.file_limits import MAX_TEXT_READ_BYTES
 from nova.tools.read_extract import (
     BINARY_SUFFIXES,
     MAX_EXTRACT_CHARS,
@@ -23,6 +27,17 @@ from nova.tools.read_extract import (
     missing_dep_name,
 )
 from nova.tools.workspace_context import resolve_path
+
+
+def _file_size(path: Path) -> int:
+    """Return ``path``'s size in bytes (run off-loop via ``to_thread``)."""
+    return path.stat().st_size
+
+
+def _read_and_extract(path: Path) -> tuple[bytes, list[str]]:
+    """Read a structured document's bytes and extract its text lines."""
+    data = path.read_bytes()
+    return data, extract_lines(path, data)
 
 
 def _window(
@@ -95,12 +110,17 @@ async def read(
     suffix = p.suffix.lower()
     complete = (offset is None or offset == 1) and limit is None
 
+    # stat + reads run in a thread: pulling a whole file into memory is
+    # blocking I/O that must not stall the event loop.
+    try:
+        size = await asyncio.to_thread(_file_size, p)
+    except OSError as e:
+        return ToolResult(success=False, content=f"Error reading file: {e}")
+
     if suffix in BINARY_SUFFIXES:
-        size = p.stat().st_size
         return ToolResult(success=True, content=binary_line(suffix, size) + "\n")
 
     if suffix in STRUCTURED_SUFFIXES:
-        size = p.stat().st_size
         if size > MAX_FORMAT_BYTES:
             return ToolResult(
                 success=False,
@@ -110,8 +130,7 @@ async def read(
                 ),
             )
         try:
-            data = p.read_bytes()
-            lines = extract_lines(p, data)
+            data, lines = await asyncio.to_thread(_read_and_extract, p)
         except ImportError:
             return ToolResult(
                 success=True,
@@ -127,12 +146,21 @@ async def read(
         record_read(p, data, complete=complete)
         start, chunk = _window(lines, offset, limit, cap=True)
     else:
+        if size > MAX_TEXT_READ_BYTES:
+            return ToolResult(
+                success=False,
+                content=(
+                    f"File too large to read as text ({size} bytes; "
+                    f"limit {MAX_TEXT_READ_BYTES} bytes). "
+                    f"Use grep or shell to inspect parts of it: {filePath}"
+                ),
+            )
         try:
-            data = p.read_bytes()
-            record_read(p, data, complete=complete)
+            data = await asyncio.to_thread(p.read_bytes)
             lines = data.decode("utf-8", errors="replace").splitlines()
         except Exception as e:
             return ToolResult(success=False, content=f"Error reading file: {e}")
+        record_read(p, data, complete=complete)
         start, chunk = _window(lines, offset, limit, cap=False)
 
     if not chunk:

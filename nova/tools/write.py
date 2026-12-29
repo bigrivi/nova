@@ -11,6 +11,7 @@ from novakit.tools.registry import tool
 from nova.tools.checkpoints import record_write
 from nova.tools.file_ledger import atomic_write_text, check_overwrite
 from nova.tools.file_ledger import record_write as ledger_record_write
+from nova.tools.file_limits import MAX_TEXT_READ_BYTES
 from nova.tools.file_locks import path_lock
 from nova.tools.workspace_context import resolve_path
 
@@ -80,6 +81,17 @@ async def write(content: str, filePath: str) -> ToolResult:
 
             had_bom = False
             if not is_new:
+                size = p.stat().st_size
+                if size > MAX_TEXT_READ_BYTES:
+                    return ToolResult(
+                        success=False,
+                        content=(
+                            f"Existing file too large to overwrite "
+                            f"({size} bytes; limit {MAX_TEXT_READ_BYTES} bytes). "
+                            "Use shell to modify it, or write in sections: "
+                            f"{filePath}"
+                        ),
+                    )
                 refusal = check_overwrite(p)
                 if refusal is not None:
                     return ToolResult(success=False, content=refusal)

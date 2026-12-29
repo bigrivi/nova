@@ -113,7 +113,11 @@ def _register_mcp_tool(
     params_schema: dict,
     codemode: bool,
 ) -> None:
-    """Register one MCP tool, carrying its Code Mode flag."""
+    """Register one MCP tool, carrying its Code Mode flag.
+
+    A remote call must not hang unbounded: the executor's timeout bounds
+    each invocation even if the server never answers.
+    """
     registry.register_direct(
         name=name,
         description=description,
@@ -121,6 +125,7 @@ def _register_mcp_tool(
         params_schema=params_schema,
         from_mcp=True,
         codemode=codemode,
+        timeout=180.0,
     )
 
 

@@ -92,6 +92,48 @@ _SERIAL_TOOL_NAMES = frozenset(
 )
 
 
+# Tool execution timeouts, enforced by novakit's ToolCallExecutor via
+# ``asyncio.wait_for`` around the tool function (approval waiting happens
+# earlier, in ToolInvoker, and is not counted). Without a bound, a tool
+# stuck in unbounded traversal/IO hangs the turn -- and the event loop --
+# forever. Tools that wait for the user have no bound by definition;
+# long-running tools that already cap themselves internally (shell/code_run
+# deadlines, sleep durations, background-task waits) get headroom above
+# their own 600s ceiling, and network/image tools get room for slow
+# upstreams. Everything else runs under the default.
+_DEFAULT_TOOL_TIMEOUT_SECONDS = 120.0
+
+_TOOL_TIMEOUT_OVERRIDES: dict[str, float] = {
+    "background_task_output": 620.0,
+    "browser_use": 360.0,
+    "code_run": 620.0,
+    "describe_image": 180.0,
+    "shell": 620.0,
+    "sleep": 620.0,
+    "web_fetch": 180.0,
+}
+
+_NO_TIMEOUT_TOOL_NAMES = frozenset({"ask_user"})
+
+
+def apply_tool_timeouts(registry: ToolRegistry) -> None:
+    """Stamp a default execution timeout on every tool that lacks one.
+
+    Runs at the end of toolset assembly alongside
+    :func:`apply_concurrency_policy`, so registration paths that already
+    set their own timeout (MCP, plugin tools) keep theirs.
+
+    Args:
+        registry: Fully populated tool registry to stamp.
+    """
+    for tool in registry.list_tools():
+        if tool.timeout_seconds is not None or tool.name in _NO_TIMEOUT_TOOL_NAMES:
+            continue
+        tool.timeout_seconds = _TOOL_TIMEOUT_OVERRIDES.get(
+            tool.name, _DEFAULT_TOOL_TIMEOUT_SECONDS
+        )
+
+
 def apply_concurrency_policy(registry: ToolRegistry) -> None:
     """Force serial execution for Nova's serial tools and all MCP tools.
 
@@ -200,6 +242,7 @@ class ToolsetBuilder:
         self._register_code_mode()
         self._wrap_tool_funcs()
         apply_concurrency_policy(self._registry)
+        apply_tool_timeouts(self._registry)
 
     def _apply_tool_policy(self, name: str, tool: Tool, policy: ToolPolicy) -> None:
         """Bind the policy behaviour to one tool; deny unregisters it."""
