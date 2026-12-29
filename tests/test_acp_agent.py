@@ -260,3 +260,99 @@ async def test_set_session_mode(session_env) -> None:
     assert any(
         getattr(u, "current_mode_id", None) == "acceptEdits" for u in conn.updates
     )
+
+
+@pytest.mark.asyncio
+async def test_config_options_expose_and_switch_model(session_env, monkeypatch) -> None:
+    rows = [
+        SimpleNamespace(
+            provider="p1", model="m1", provider_name="Provider One", label="M1"
+        ),
+        SimpleNamespace(
+            provider="p2", model="m2", provider_name="Provider Two", label="M2"
+        ),
+    ]
+    monkeypatch.setattr(
+        "nova.registry.selection.selectable_models", lambda settings: rows
+    )
+    chat = FakeChatService([{"type": "finish"}])
+    agent = NovaAcpAgent(chat_service=chat, settings=SimpleNamespace())  # type: ignore[arg-type]
+    conn = FakeConnection()
+    agent.on_connect(conn)
+
+    created = await agent.new_session("/tmp")
+    assert created.config_options is not None
+    option = created.config_options[0]
+    assert option.id == "model"
+    assert option.current_value == "p1:m1"
+    assert [item.value for item in option.options] == ["p1:m1", "p2:m2"]
+
+    changed = await agent.set_config_option("model", "nova-session-1", "p2:m2")
+    assert changed.config_options is not None
+    assert changed.config_options[0].current_value == "p2:m2"
+    assert any(type(update).__name__ == "ConfigOptionUpdate" for update in conn.updates)
+
+    await agent.prompt("nova-session-1", [SimpleNamespace(text="hi")])
+    assert chat.requests[-1].provider == "p2"
+    assert chat.requests[-1].model == "m2"
+
+
+def test_plan_entries_maps_nova_statuses() -> None:
+    from nova.acp.agent import _plan_entries
+
+    entries = _plan_entries(
+        [
+            {"id": "1", "content": "a", "status": "pending"},
+            {"id": "2", "content": "b", "status": "in_progress"},
+            {"id": "3", "content": "c", "status": "done"},
+            {"id": "4", "content": "d", "status": "blocked"},
+        ]
+    )
+    assert [(e.content, e.status) for e in entries] == [
+        ("a", "pending"),
+        ("b", "in_progress"),
+        ("c", "completed"),
+        ("d", "pending"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_plan_tool_emits_plan_update(session_env, monkeypatch) -> None:
+    from acp.schema import AgentPlanUpdate
+
+    class FakeDataSource:
+        async def get_plan(self, session_id: str) -> dict:
+            del session_id
+            return {
+                "goal": "g",
+                "steps": [{"id": "1", "content": "first", "status": "in_progress"}],
+            }
+
+    async def fake_get_data_source() -> FakeDataSource:
+        return FakeDataSource()
+
+    monkeypatch.setattr("nova.db.get_default_data_source", fake_get_data_source)
+    chat = FakeChatService(
+        [
+            {"type": "tool-input-start", "toolCallId": "p1", "toolName": "plan_write"},
+            {
+                "type": "tool-input-available",
+                "toolCallId": "p1",
+                "toolName": "plan_write",
+                "input": {"goal": "g", "steps": []},
+            },
+            {"type": "tool-output-available", "toolCallId": "p1", "output": "ok"},
+            {"type": "finish"},
+        ]
+    )
+    agent = NovaAcpAgent(chat_service=chat)
+    conn = FakeConnection()
+    agent.on_connect(conn)
+    await agent.new_session("/tmp")
+    await agent.prompt("nova-session-1", [SimpleNamespace(text="go")])
+
+    plans = [u for u in conn.updates if isinstance(u, AgentPlanUpdate)]
+    assert len(plans) == 1
+    assert [(e.content, e.status) for e in plans[0].entries] == [
+        ("first", "in_progress")
+    ]

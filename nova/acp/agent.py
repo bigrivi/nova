@@ -21,15 +21,21 @@ from acp import (
 from acp.schema import (
     AgentCapabilities,
     AgentMessageChunk,
+    AgentPlanUpdate,
     AllowedOutcome,
     CloseSessionResponse,
+    ConfigOptionUpdate,
     Implementation,
     ListSessionsResponse,
     PermissionOption,
+    PlanEntry,
     ResumeSessionResponse,
+    SessionConfigOptionSelect,
+    SessionConfigSelectOption,
     SessionInfo,
     SessionMode,
     SessionModeState,
+    SetSessionConfigOptionResponse,
     TextContentBlock,
     ToolCallUpdate,
 )
@@ -59,6 +65,8 @@ class _AcpSession:
     cwd: str
     agent_key: str
     mode: str = "ask"
+    provider: str | None = None
+    model: str | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     pending_approvals: set[str] = field(default_factory=set)
@@ -168,7 +176,7 @@ class NovaAcpAgent:
         **kwargs: Any,
     ) -> NewSessionResponse:
         """Create a Nova session bound to the ACP workspace."""
-        del additional_directories, system_prompt, config_options, kwargs
+        del additional_directories, system_prompt, kwargs
         workspace = str(Path(cwd).expanduser().resolve())
         if mcp_servers:
             log.warning(
@@ -180,12 +188,19 @@ class NovaAcpAgent:
             workspace_dir=workspace,
             agent_key=self._agent_key,
         )
-        self._sessions[session.id] = _AcpSession(
-            cwd=workspace, agent_key=self._agent_key
+        state = _AcpSession(
+            cwd=workspace,
+            agent_key=self._agent_key,
+            provider=self._provider,
+            model=self._model,
         )
+        _apply_config_options(state, config_options)
+        self._ensure_model_selection(state)
+        self._sessions[session.id] = state
         return NewSessionResponse(
             session_id=session.id,
             modes=self._modes("ask"),
+            config_options=self._config_options(state),
         )
 
     async def load_session(
@@ -199,18 +214,27 @@ class NovaAcpAgent:
         **kwargs: Any,
     ) -> LoadSessionResponse:
         """Load an existing persisted Nova session into this ACP connection."""
-        del mcp_servers, additional_directories, system_prompt, config_options, kwargs
+        del mcp_servers, additional_directories, system_prompt, kwargs
         session = await get_session_manager().load_session(session_id)
         if session is None:
             raise RequestError.session_not_found(session_id)
         workspace = str(Path(cwd).expanduser().resolve())
         existing = self._sessions.get(session_id)
         if existing is None:
-            self._sessions[session_id] = _AcpSession(
+            existing = _AcpSession(
                 cwd=session.workspace_dir or workspace,
                 agent_key=session.agent_key or self._agent_key,
+                provider=self._provider,
+                model=self._model,
             )
-        return LoadSessionResponse(modes=self._modes(self._sessions[session_id].mode))
+            _apply_config_options(existing, config_options)
+            self._sessions[session_id] = existing
+        self._ensure_model_selection(existing)
+        await self._emit_plan(session_id)
+        return LoadSessionResponse(
+            modes=self._modes(existing.mode),
+            config_options=self._config_options(existing),
+        )
 
     async def resume_session(
         self,
@@ -288,6 +312,76 @@ class NovaAcpAgent:
             )
         return SetSessionModeResponse()
 
+    async def set_config_option(
+        self,
+        config_id: str,
+        session_id: str,
+        value: str | bool,
+        **kwargs: Any,
+    ) -> SetSessionConfigOptionResponse:
+        """Change a session configuration option such as the model."""
+        del kwargs
+        state = self._sessions.get(session_id)
+        if state is None:
+            raise RequestError.session_not_found(session_id)
+        if config_id != "model" or not isinstance(value, str):
+            raise RequestError.invalid_params({"configId": config_id})
+        self._apply_model_value(state, value)
+        options = self._config_options(state)
+        if self._conn is not None:
+            await self._conn.session_update(
+                session_id=session_id,
+                update=ConfigOptionUpdate(config_options=options),
+            )
+        return SetSessionConfigOptionResponse(config_options=options)
+
+    def _config_options(self, state: _AcpSession) -> list[Any]:
+        from nova.registry.selection import selectable_models
+
+        options = [
+            SessionConfigSelectOption(
+                value=f"{row.provider}:{row.model}",
+                name=f"{row.provider_name} / {row.label}",
+            )
+            for row in selectable_models(self._resolved_settings())
+        ]
+        if not options:
+            return []
+        current = (
+            f"{state.provider}:{state.model}"
+            if state.provider and state.model
+            else options[0].value
+        )
+        if not any(option.value == current for option in options):
+            current = options[0].value
+        return [
+            SessionConfigOptionSelect(
+                id="model",
+                name="Model",
+                description="Model used for Nova turns in this session",
+                category="model",
+                current_value=current,
+                options=options,
+            )
+        ]
+
+    def _ensure_model_selection(self, state: _AcpSession) -> None:
+        if state.provider and state.model:
+            return
+        from nova.registry.selection import selectable_models
+
+        rows = selectable_models(self._resolved_settings())
+        if rows:
+            state.provider = rows[0].provider
+            state.model = rows[0].model
+
+    def _apply_model_value(self, state: _AcpSession, value: str) -> None:
+        provider, sep, model = value.partition(":")
+        if not sep or not provider or not model:
+            raise RequestError.invalid_params({"value": value})
+        state.provider = provider
+        state.model = model
+
     async def cancel(self, session_id: str, **kwargs: Any) -> None:
         """Cancel the active prompt turn for a session."""
         del kwargs
@@ -323,8 +417,8 @@ class NovaAcpAgent:
                 message=text,
                 display_text=text,
                 agent_key=state.agent_key,
-                provider=self._provider,
-                model=self._model,
+                provider=state.provider,
+                model=state.model,
                 workspace_dir=state.cwd,
                 permission_mode=state.mode,
             )
@@ -351,6 +445,13 @@ class NovaAcpAgent:
                         continue
                     for update in translator.translate(part):
                         await self._send_update(session_id, update)
+                    if kind == "tool-output-available":
+                        tool_call_id = str(part.get("toolCallId") or "")
+                        if translator.tool_name(tool_call_id) in (
+                            "plan_write",
+                            "plan_update",
+                        ):
+                            await self._emit_plan(session_id)
                     if kind == "finish":
                         stop_reason = "end_turn"
                     elif kind == "abort":
@@ -368,6 +469,28 @@ class NovaAcpAgent:
         if self._conn is None:
             return
         await self._conn.session_update(session_id=session_id, update=update)
+
+    async def _emit_plan(self, session_id: str) -> None:
+        """Send the current Nova plan to the ACP client when one exists."""
+        if self._conn is None:
+            return
+        try:
+            from nova.db import get_default_data_source
+
+            data_source = await get_default_data_source()
+            plan = await data_source.get_plan(session_id)
+        except Exception:
+            log.debug(
+                "ACP plan lookup failed for session %s", session_id, exc_info=True
+            )
+            return
+        steps = plan.get("steps") if isinstance(plan, dict) else None
+        if not steps:
+            return
+        await self._send_update(
+            session_id,
+            AgentPlanUpdate(entries=_plan_entries(steps)),
+        )
 
     async def _handle_approval(
         self, state: _AcpSession, session_id: str, part: dict[str, Any]
@@ -443,6 +566,44 @@ class NovaAcpAgent:
                 permission_task.cancel()
             await asyncio.gather(cancel_task, permission_task, return_exceptions=True)
             state.pending_approvals.discard(request_id)
+
+
+def _plan_entries(steps: list[Any]) -> list[PlanEntry]:
+    entries: list[PlanEntry] = []
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        raw_status = str(step.get("status") or "pending")
+        status = (
+            "completed"
+            if raw_status in ("done", "cancelled")
+            else "in_progress"
+            if raw_status == "in_progress"
+            else "pending"
+        )
+        entries.append(
+            PlanEntry(
+                content=str(step.get("content") or step.get("id") or ""),
+                priority="medium",
+                status=status,  # type: ignore[arg-type]
+            )
+        )
+    return entries
+
+
+def _apply_config_options(state: _AcpSession, config_options: list[Any] | None) -> None:
+    for item in config_options or []:
+        config_id = getattr(item, "config_id", None)
+        if config_id is None and isinstance(item, dict):
+            config_id = item.get("configId") or item.get("config_id")
+        value = getattr(item, "value", None)
+        if value is None and isinstance(item, dict):
+            value = item.get("value")
+        if config_id == "model" and isinstance(value, str):
+            provider, sep, model = value.partition(":")
+            if sep and provider and model:
+                state.provider = provider
+                state.model = model
 
 
 def _prompt_text(prompt: list[Any]) -> str:

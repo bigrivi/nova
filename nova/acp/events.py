@@ -67,6 +67,10 @@ class AcpEventTranslator:
         self._tools.clear()
         self._failed_tools.clear()
 
+    def tool_name(self, tool_call_id: str) -> str:
+        """Return the tool name remembered for a tool call id."""
+        return str(self._tools.get(tool_call_id, {}).get("name") or "")
+
     def translate(self, part: dict[str, Any]) -> list[Any]:
         """Translate one Nova stream part into zero or more ACP updates.
 
