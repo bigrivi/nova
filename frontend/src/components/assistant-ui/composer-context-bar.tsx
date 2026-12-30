@@ -164,7 +164,11 @@ function DraftProjectSelect({
                     <span>{t("composer.selectProject")}</span>
                 </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="bottom" className="w-56">
+            <DropdownMenuContent
+                align="start"
+                side="bottom"
+                className="max-h-[min(50vh,var(--radix-dropdown-menu-content-available-height))] w-56 overflow-y-auto"
+            >
                 {projects?.length ? (
                     projects.map((project) => (
                         <DropdownMenuItem
