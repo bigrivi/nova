@@ -127,7 +127,7 @@ export function ComposerContextBar({
     if (isNewChat) {
         if (!draftProjectName) {
             return (
-                <div className="flex items-center py-2">
+                <div className="flex items-center">
                     <ComposerAgentSelect
                         agents={agents}
                         selectedAgentKey={selectedAgentKey}
@@ -137,7 +137,7 @@ export function ComposerContextBar({
             );
         }
         return (
-            <div className="flex items-center py-2">
+            <div className="flex items-center">
                 <ComposerAgentSelect
                     agents={agents}
                     selectedAgentKey={selectedAgentKey}
@@ -179,7 +179,7 @@ export function ComposerContextBar({
         : (sessionAgentKey ?? selectedAgentKey ?? "");
     const avatarKey = sessionAgent?.key ?? sessionAgentKey ?? "agent";
     return (
-        <div className="flex min-w-0 items-center py-2">
+        <div className="flex min-w-0 items-center">
             <span
                 title={t("composer.agentFixed")}
                 className="inline-flex shrink-0 cursor-default select-none items-center gap-1.5 rounded-md pr-[7px] py-[2px] text-[12.5px] font-medium text-muted-foreground opacity-80"

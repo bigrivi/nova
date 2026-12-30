@@ -8,6 +8,10 @@ import type { NovaAgent, NovaModelRecord } from "@/types/nova";
 import { AuiIf, ThreadPrimitive } from "@assistant-ui/react";
 import type { KeyboardEvent, RefObject } from "react";
 import { type FC, useCallback, useMemo } from "react";
+import { useTranslation } from "react-i18next";
+
+import { ComposerContextBar } from "./composer-context-bar";
+import { ComposerShell } from "./composer-shell";
 
 import { CompactionBanner } from "./thread-compaction-banner";
 import { EmptyState } from "./thread-empty-state";
@@ -58,6 +62,7 @@ export const Thread: FC<ThreadProps> = ({
     contextUsage = null,
     workspaceDir = null,
 }) => {
+    const { t } = useTranslation();
     const zoomTargetRef = useZoom();
     const activeCall = useAskUserStore((s) => s.active);
     const pendingApproval = useApprovalStore((s) => s.pending);
@@ -173,13 +178,51 @@ export const Thread: FC<ThreadProps> = ({
                                     </div>
                                 </div>
                             ) : activeCall ? (
-                                <div className="bg-background pb-3 pt-3">
+                                <div className="pb-2 pt-3">
                                     <div className="max-h-[70vh] overflow-y-auto">
-                                        <AskUserTool
-                                            {...(activeCall as React.ComponentProps<
-                                                typeof AskUserTool
-                                            >)}
-                                        />
+                                        <ComposerShell
+                                            stripLeft={
+                                                <ComposerContextBar
+                                                    isNewChat={
+                                                        contextBar.isNewChat
+                                                    }
+                                                    agents={
+                                                        agentSelection.agents
+                                                    }
+                                                    selectedAgentKey={
+                                                        agentSelection.selectedAgentKey
+                                                    }
+                                                    onSelectAgent={
+                                                        agentSelection.onSelect
+                                                    }
+                                                    sessionAgentKey={
+                                                        contextBar.sessionAgentKey
+                                                    }
+                                                    draftProjectName={
+                                                        contextBar.draftProjectName
+                                                    }
+                                                    sessionProjectName={
+                                                        contextBar.sessionProjectName
+                                                    }
+                                                    onRemoveProject={
+                                                        contextBar.onRemoveProject
+                                                    }
+                                                />
+                                            }
+                                            stripRight={
+                                                <span className="text-sm text-muted-foreground">
+                                                    {t(
+                                                        "tools.waitingForAnswer",
+                                                    )}
+                                                </span>
+                                            }
+                                        >
+                                            <AskUserTool
+                                                {...(activeCall as React.ComponentProps<
+                                                    typeof AskUserTool
+                                                >)}
+                                            />
+                                        </ComposerShell>
                                     </div>
                                 </div>
                             ) : (

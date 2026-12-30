@@ -33,9 +33,9 @@ const MODE_ICONS: Record<PermissionMode, LucideIcon> = {
 };
 
 /**
- * Per-turn permission mode control, in the composer bottom toolbar next to
- * the attach button — it governs the next turn's actions, like the model
- * picker opposite it, not the conversation context in the top row.
+ * Per-turn permission mode control, at the right end of the composer
+ * context strip — it governs the next turn's actions, not the conversation
+ * history.
  *
  * Seeded once from `GET /api/permissions` on mount; the store's hydrated
  * guard makes later seeds (remounts, a slow fetch racing a user pick) no-ops.
@@ -79,7 +79,9 @@ export function PermissionModeSelector() {
                         <span className="text-muted-foreground/60">
                             {permissionLabel} ·
                         </span>{" "}
-                        {label}
+                        <span className="font-semibold text-foreground">
+                            {label}
+                        </span>
                     </span>
                     <ChevronDown
                         aria-hidden
@@ -87,7 +89,7 @@ export function PermissionModeSelector() {
                     />
                 </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="top" className="w-72">
+            <DropdownMenuContent align="end" side="top" className="w-72">
                 {PERMISSION_MODES.map((item) => {
                     const ItemIcon = MODE_ICONS[item];
                     return (

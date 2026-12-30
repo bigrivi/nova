@@ -1,11 +1,7 @@
 "use client";
 
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
-import {
-    CheckIcon,
-    ChevronLeftIcon,
-    MessageSquareQuoteIcon,
-} from "lucide-react";
+import { CheckIcon, ChevronLeftIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -104,6 +100,9 @@ function normalizeAskUserQuestions(value: unknown): AskUserQuestion[] | null {
 }
 
 // ── Component ───────────────────────────────────────────────────────
+
+const CARD_CLASS =
+    "rounded-[calc(var(--composer-radius)-6px)] border border-brand/25 bg-card px-4 py-4 text-sm text-foreground shadow-(--composer-shadow)";
 
 export const AskUserTool: ToolCallMessagePartComponent = (props) => {
     const { args, argsText, result, resume } = props;
@@ -269,6 +268,11 @@ export const AskUserTool: ToolCallMessagePartComponent = (props) => {
 
     if (!questions || questions.length === 0) return null;
 
+    const progressLabel =
+        questions.length > 1
+            ? `${Math.min(activeStep + 1, questions.length)} / ${questions.length}`
+            : null;
+
     // ── Question input ──
 
     const renderInput = (q: AskUserQuestion, idx: number) => {
@@ -277,7 +281,7 @@ export const AskUserTool: ToolCallMessagePartComponent = (props) => {
 
         return (
             <div key={aid} className="space-y-2">
-                <div className="whitespace-pre-wrap text-sm font-medium leading-6 text-sky-950">
+                <div className="whitespace-pre-wrap text-base font-semibold leading-6 text-foreground">
                     {q.question}
                 </div>
 
@@ -288,8 +292,8 @@ export const AskUserTool: ToolCallMessagePartComponent = (props) => {
                             onClick={() => setAnswer(aid, "yes")}
                             className={`rounded-xl px-4 py-2 text-sm font-medium transition-colors ${
                                 answer === "yes"
-                                    ? "bg-sky-600 text-white"
-                                    : "border border-sky-200 bg-card/80 text-slate-700 hover:bg-sky-50"
+                                    ? "bg-primary text-primary-foreground"
+                                    : "border border-border bg-card text-foreground hover:bg-muted/60"
                             }`}
                         >
                             {t("tools.confirmYes")}
@@ -299,84 +303,106 @@ export const AskUserTool: ToolCallMessagePartComponent = (props) => {
                             onClick={() => setAnswer(aid, "no")}
                             className={`rounded-xl px-4 py-2 text-sm font-medium transition-colors ${
                                 answer === "no"
-                                    ? "bg-sky-600 text-white"
-                                    : "border border-sky-200 bg-card/80 text-slate-700 hover:bg-sky-50"
+                                    ? "bg-primary text-primary-foreground"
+                                    : "border border-border bg-card text-foreground hover:bg-muted/60"
                             }`}
                         >
                             {t("tools.confirmNo")}
                         </button>
                     </div>
                 ) : q.input_type === "select" ? (
-                    <div className="space-y-1">
-                        {q.options.map((opt) => {
-                            const isMulti = q.multiple;
-                            const selected = isMulti
-                                ? (answer ?? "").split(", ").includes(opt.label)
-                                : answer === opt.label;
-                            return (
-                                <button
-                                    key={opt.label}
-                                    type="button"
-                                    onClick={() => {
-                                        if (isMulti) {
-                                            toggleMultiSelect(aid, opt.label);
-                                        } else {
-                                            setAnswer(aid, opt.label);
-                                        }
-                                    }}
-                                    className={`w-full rounded-xl border px-3 py-2 text-left text-sm transition-colors ${
-                                        selected
-                                            ? "border-sky-400 bg-sky-100 text-sky-900"
-                                            : "border-sky-200 bg-card/80 text-foreground hover:bg-sky-50"
-                                    }`}
-                                >
-                                    <div className="flex items-center gap-2">
-                                        {isMulti ? (
-                                            <span className="size-4 shrink-0 text-sky-600">
-                                                {selected ? "☑" : "☐"}
-                                            </span>
-                                        ) : (
-                                            selected && (
-                                                <CheckIcon className="size-4 shrink-0 text-sky-600" />
-                                            )
-                                        )}
-                                        <div className="min-w-0 flex-1">
-                                            <div className="font-medium">
+                    <>
+                        <div className="space-y-1">
+                            {q.options.map((opt, optIdx) => {
+                                const selected = q.multiple
+                                    ? (answer ?? "")
+                                          .split(", ")
+                                          .includes(opt.label)
+                                    : answer === opt.label;
+                                return (
+                                    <button
+                                        key={opt.label}
+                                        type="button"
+                                        onClick={() => {
+                                            if (q.multiple) {
+                                                toggleMultiSelect(
+                                                    aid,
+                                                    opt.label,
+                                                );
+                                            } else {
+                                                setAnswer(aid, opt.label);
+                                            }
+                                        }}
+                                        aria-pressed={selected}
+                                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${
+                                            selected
+                                                ? "bg-brand-soft text-foreground"
+                                                : "text-foreground hover:bg-muted/60"
+                                        }`}
+                                    >
+                                        <span
+                                            aria-hidden
+                                            className={`flex size-7 shrink-0 items-center justify-center rounded-lg border text-xs font-medium ${
+                                                selected
+                                                    ? "border-brand bg-brand text-on-brand"
+                                                    : "border-border bg-card text-muted-foreground"
+                                            }`}
+                                        >
+                                            {optIdx + 1}
+                                        </span>
+                                        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
+                                            <span
+                                                className={
+                                                    selected
+                                                        ? "font-semibold"
+                                                        : "font-medium"
+                                                }
+                                            >
                                                 {opt.label}
-                                            </div>
+                                            </span>
                                             {opt.description ? (
-                                                <div className="mt-0.5 text-xs leading-5 text-slate-600">
+                                                <span className="text-muted-foreground">
                                                     {opt.description}
-                                                </div>
+                                                </span>
                                             ) : null}
-                                        </div>
-                                    </div>
-                                </button>
-                            );
-                        })}
-                    </div>
+                                        </span>
+                                        {selected ? (
+                                            <CheckIcon
+                                                aria-hidden
+                                                className="size-4 shrink-0 text-brand"
+                                            />
+                                        ) : null}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </>
                 ) : q.input_type === "textarea" ? (
-                    <textarea
-                        value={answer ?? ""}
-                        onChange={(e) => setAnswer(aid, e.target.value)}
-                        onKeyDown={handleKeyDown}
-                        placeholder={t("tools.answerPlaceholder")}
-                        rows={4}
-                        className="w-full min-h-[80px] rounded-xl border border-sky-200 bg-card/80 px-3 py-2 text-sm text-foreground placeholder-slate-400 outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 resize-y"
-                    />
+                    <div className="mt-4 border-t border-border pt-3">
+                        <textarea
+                            value={answer ?? ""}
+                            onChange={(e) => setAnswer(aid, e.target.value)}
+                            onKeyDown={handleKeyDown}
+                            placeholder={t("tools.answerPlaceholder")}
+                            rows={4}
+                            className="w-full min-h-[80px] resize-y bg-transparent px-1 py-1 text-sm text-foreground outline-none placeholder:text-weak-strong"
+                        />
+                    </div>
                 ) : (
-                    <input
-                        type="text"
-                        value={answer ?? ""}
-                        onChange={(e) => setAnswer(aid, e.target.value)}
-                        onKeyDown={handleKeyDown}
-                        placeholder={t("tools.answerPlaceholder")}
-                        className="w-full rounded-xl border border-sky-200 bg-card/80 px-3 py-2 text-sm text-foreground placeholder-slate-400 outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400"
-                    />
+                    <div className="mt-4 border-t border-border pt-3">
+                        <input
+                            type="text"
+                            value={answer ?? ""}
+                            onChange={(e) => setAnswer(aid, e.target.value)}
+                            onKeyDown={handleKeyDown}
+                            placeholder={t("tools.answerPlaceholder")}
+                            className="w-full bg-transparent px-1 py-1.5 text-sm text-foreground outline-none placeholder:text-weak-strong"
+                        />
+                    </div>
                 )}
 
                 {q.input_type === "select" && q.options.length > 0 && (
-                    <div className="text-xs text-sky-800">
+                    <div className="text-xs text-muted-foreground">
                         {q.multiple
                             ? t("tools.selectMultiple")
                             : t("tools.selectSingle")}
@@ -390,17 +416,17 @@ export const AskUserTool: ToolCallMessagePartComponent = (props) => {
 
     const renderReview = () => (
         <div className="space-y-3">
-            <div className="text-xs font-semibold uppercase tracking-wide text-sky-700">
+            <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 {t("tools.review")}
             </div>
             {questions.map((q, i) => {
                 const answer = answers[q.id || `q${i}`];
                 return (
                     <div key={q.id || i} className="space-y-0.5">
-                        <div className="text-sm font-medium text-sky-950">
+                        <div className="text-sm font-medium text-foreground">
                             {q.header || q.question}
                         </div>
-                        <div className="rounded-lg border border-sky-200 bg-card/80 px-3 py-2 text-sm text-slate-700">
+                        <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
                             {answer ||
                                 (q.required ? "(not answered)" : "(skipped)")}
                         </div>
@@ -414,9 +440,9 @@ export const AskUserTool: ToolCallMessagePartComponent = (props) => {
 
     if (submitted) {
         return (
-            <div className="rounded-2xl border border-sky-200 bg-sky-50/80 px-4 py-4 text-sm text-sky-950">
+            <div className={CARD_CLASS}>
                 <div className="flex items-start gap-3">
-                    <div className="mt-0.5 rounded-full bg-sky-100 p-2 text-sky-700">
+                    <div className="mt-0.5 rounded-full bg-brand-soft p-2 text-brand">
                         <CheckIcon className="size-4" />
                     </div>
                     <div className="min-w-0 flex-1 space-y-3">
@@ -425,14 +451,14 @@ export const AskUserTool: ToolCallMessagePartComponent = (props) => {
                             return (
                                 <div key={aid} className="space-y-1">
                                     {q.header ? (
-                                        <div className="text-xs font-semibold uppercase tracking-wide text-sky-700">
+                                        <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                                             {q.header}
                                         </div>
                                     ) : null}
-                                    <div className="whitespace-pre-wrap text-sm font-medium leading-6 text-sky-950">
+                                    <div className="whitespace-pre-wrap text-sm font-medium leading-6 text-foreground">
                                         {q.question}
                                     </div>
-                                    <div className="rounded-xl border border-sky-200 bg-card/80 px-3 py-2 text-sm text-slate-700">
+                                    <div className="rounded-xl border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
                                         {answers[aid] ||
                                             (q.required
                                                 ? "(not answered)"
@@ -449,129 +475,145 @@ export const AskUserTool: ToolCallMessagePartComponent = (props) => {
 
     // ── Main render ──
 
+    const headerRow = (
+        <div className="mb-3 flex items-center justify-end gap-2">
+            {progressLabel ? (
+                <span className="text-sm tabular-nums text-muted-foreground">
+                    {progressLabel}
+                </span>
+            ) : null}
+            <button
+                type="button"
+                onClick={handleCancel}
+                aria-label={t("common.cancel")}
+                title={t("common.cancel")}
+                className="flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+            >
+                <XIcon className="size-4" />
+            </button>
+        </div>
+    );
+
+    const navButtonClass =
+        "rounded-lg bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50";
+    const backButtonClass =
+        "flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground";
+
     return (
-        <div className="rounded-2xl border border-sky-200 bg-sky-50/80 px-4 py-4 text-sm text-sky-950">
-            <div className="flex items-start gap-3">
-                <div className="mt-0.5 rounded-full bg-sky-100 p-2 text-sky-700">
-                    <MessageSquareQuoteIcon className="size-4" />
-                </div>
+        <div className={CARD_CLASS}>
+            {headerRow}
+            {isWizard ? (
+                <Tabs value={tabValue} onValueChange={handleTabChange}>
+                    <TabsList className="w-full justify-start gap-1 rounded-none border-b border-border bg-transparent p-0">
+                        {questions.map((q, i) => (
+                            <TabsTrigger
+                                key={q.id || i}
+                                value={`step-${i}`}
+                                disabled={i > activeStep || submitted}
+                                className="relative rounded-none border-b-2 border-transparent px-2.5 py-1.5 text-xs font-medium data-[state=active]:border-brand data-[state=active]:bg-transparent data-[state=active]:text-brand"
+                            >
+                                {q.header || `Step ${i + 1}`}
+                                {answers[q.id || `q${i}`] && (
+                                    <CheckIcon className="ml-1 size-3 text-brand" />
+                                )}
+                            </TabsTrigger>
+                        ))}
+                        <TabsTrigger
+                            value="review"
+                            disabled={
+                                submitted ||
+                                (activeStep < questions.length - 1 && !isReview)
+                            }
+                            className="relative rounded-none border-b-2 border-transparent px-2.5 py-1.5 text-xs font-medium data-[state=active]:border-brand data-[state=active]:bg-transparent data-[state=active]:text-brand"
+                        >
+                            {t("tools.review")}
+                        </TabsTrigger>
+                    </TabsList>
 
-                <div className="min-w-0 flex-1 space-y-4">
-                    {isWizard ? (
-                        <Tabs value={tabValue} onValueChange={handleTabChange}>
-                            <TabsList className="w-full justify-start gap-1 rounded-none border-b border-sky-200 bg-transparent p-0">
-                                {questions.map((q, i) => (
-                                    <TabsTrigger
-                                        key={q.id || i}
-                                        value={`step-${i}`}
-                                        disabled={i > activeStep || submitted}
-                                        className="relative rounded-none border-b-2 border-transparent px-2.5 py-1.5 text-xs font-medium data-[state=active]:border-sky-600 data-[state=active]:bg-transparent data-[state=active]:text-sky-700"
-                                    >
-                                        {q.header || `Step ${i + 1}`}
-                                        {answers[q.id || `q${i}`] && (
-                                            <CheckIcon className="ml-1 size-3 text-sky-500" />
-                                        )}
-                                    </TabsTrigger>
-                                ))}
-                                <TabsTrigger
-                                    value="review"
-                                    disabled={
-                                        submitted ||
-                                        (activeStep < questions.length - 1 &&
-                                            !isReview)
-                                    }
-                                    className="relative rounded-none border-b-2 border-transparent px-2.5 py-1.5 text-xs font-medium data-[state=active]:border-sky-600 data-[state=active]:bg-transparent data-[state=active]:text-sky-700"
-                                >
-                                    {t("tools.review")}
-                                </TabsTrigger>
-                            </TabsList>
-
-                            {questions.map((q, i) => (
-                                <TabsContent
-                                    key={q.id || i}
-                                    value={`step-${i}`}
-                                    className="pt-2"
-                                >
-                                    {renderInput(q, i)}
-                                    <div className="mt-4 flex items-center gap-2">
-                                        {activeStep > 0 && (
-                                            <button
-                                                type="button"
-                                                onClick={goBack}
-                                                className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm font-medium text-sky-700 transition-colors hover:bg-sky-100"
-                                            >
-                                                <ChevronLeftIcon className="size-4" />
-                                                {t("common.back")}
-                                            </button>
-                                        )}
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                if (canAdvance) goNext();
-                                            }}
-                                            disabled={!canAdvance}
-                                            className="ml-auto rounded-lg bg-sky-600 px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
-                                        >
-                                            {t("common.next")}
-                                        </button>
-                                    </div>
-                                </TabsContent>
-                            ))}
-
-                            <TabsContent value="review" className="pt-2">
-                                {renderReview()}
-                                <div className="mt-4 flex items-center gap-2">
+                    {questions.map((q, i) => (
+                        <TabsContent
+                            key={q.id || i}
+                            value={`step-${i}`}
+                            className="pt-3"
+                        >
+                            {renderInput(q, i)}
+                            <div className="mt-4 flex items-center gap-2">
+                                {activeStep > 0 && (
                                     <button
                                         type="button"
                                         onClick={goBack}
-                                        className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm font-medium text-sky-700 transition-colors hover:bg-sky-100"
+                                        className={backButtonClass}
                                     >
                                         <ChevronLeftIcon className="size-4" />
                                         {t("common.back")}
                                     </button>
-                                    <button
-                                        type="button"
-                                        onClick={handleSubmit}
-                                        disabled={!allRequiredFilled}
-                                        className="ml-auto rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
-                                    >
-                                        {t("tools.submit")}
-                                    </button>
-                                    {!allRequiredFilled && (
-                                        <span className="text-xs text-sky-800">
-                                            {t("tools.requiredHint")}
-                                        </span>
-                                    )}
-                                </div>
-                            </TabsContent>
-                        </Tabs>
-                    ) : (
-                        <>
-                            {currentQuestion &&
-                                renderInput(currentQuestion, activeStep)}
-                            <div className="flex items-center gap-3">
+                                )}
                                 <button
                                     type="button"
-                                    onClick={handleSubmit}
-                                    disabled={
-                                        !!currentQuestion?.required &&
-                                        !answers[currentQuestion.id]
-                                    }
-                                    className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                    onClick={() => {
+                                        if (canAdvance) goNext();
+                                    }}
+                                    disabled={!canAdvance}
+                                    className={`ml-auto ${navButtonClass}`}
                                 >
-                                    {t("tools.submit")}
+                                    {t("common.next")}
                                 </button>
-                                {currentQuestion?.required &&
-                                    !answers[currentQuestion.id] && (
-                                        <span className="text-xs text-sky-800">
-                                            {t("tools.requiredHint")}
-                                        </span>
-                                    )}
                             </div>
-                        </>
-                    )}
-                </div>
-            </div>
+                        </TabsContent>
+                    ))}
+
+                    <TabsContent value="review" className="pt-3">
+                        {renderReview()}
+                        <div className="mt-4 flex items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={goBack}
+                                className={backButtonClass}
+                            >
+                                <ChevronLeftIcon className="size-4" />
+                                {t("common.back")}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => handleSubmit()}
+                                disabled={!allRequiredFilled}
+                                className={`ml-auto rounded-xl px-4 py-2 ${navButtonClass}`}
+                            >
+                                {t("tools.submit")}
+                            </button>
+                            {!allRequiredFilled && (
+                                <span className="text-xs text-muted-foreground">
+                                    {t("tools.requiredHint")}
+                                </span>
+                            )}
+                        </div>
+                    </TabsContent>
+                </Tabs>
+            ) : (
+                <>
+                    {currentQuestion &&
+                        renderInput(currentQuestion, activeStep)}
+                    <div className="mt-3 flex items-center gap-3">
+                        <button
+                            type="button"
+                            onClick={() => handleSubmit()}
+                            disabled={
+                                !!currentQuestion?.required &&
+                                !answers[currentQuestion.id]
+                            }
+                            className={`rounded-xl px-4 py-2 ${navButtonClass}`}
+                        >
+                            {t("tools.submit")}
+                        </button>
+                        {currentQuestion?.required &&
+                            !answers[currentQuestion.id] && (
+                                <span className="text-xs text-muted-foreground">
+                                    {t("tools.requiredHint")}
+                                </span>
+                            )}
+                    </div>
+                </>
+            )}
         </div>
     );
 };

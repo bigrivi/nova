@@ -276,6 +276,7 @@
     "tools.confirmNo": "否",
     "tools.answerPlaceholder": "输入你的回答...",
     "tools.requiredHint": "请回答所有必填问题",
+    "tools.waitingForAnswer": "等待你的回答",
     "reasoning.thinking": "思考中…",
     "reasoning.thinkingTag": "思考",
     "reasoning.thought": "思考: {{time}}",

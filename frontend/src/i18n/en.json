@@ -277,6 +277,7 @@
     "tools.confirmNo": "No",
     "tools.answerPlaceholder": "Type your answer...",
     "tools.requiredHint": "Please answer all required questions",
+    "tools.waitingForAnswer": "Waiting for your answer",
     "reasoning.thinking": "Thinking…",
     "reasoning.thinkingTag": "Thinking",
     "reasoning.thought": "Thought for {{time}}",

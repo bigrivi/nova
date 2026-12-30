@@ -44,6 +44,7 @@ import {
     ComposerContextBar,
     type ComposerContextBarProps,
 } from "./composer-context-bar";
+import { ComposerShell } from "./composer-shell";
 import { ModelSelector } from "./model-selector";
 import { SlashCommandPicker } from "./slash-command-picker";
 import { SubagentMentionPicker } from "./subagent-mention-picker";
@@ -300,17 +301,22 @@ export function ThreadStickyComposer({
             <div className="pointer-events-none absolute inset-0 z-0 bg-gradient-to-t from-background via-background to-transparent" />
             <div className="relative z-10 w-full">
                 <TodoProgressPanel />
-                <div className="pointer-events-auto relative rounded-(--composer-radius) border border-border bg-card p-3 shadow-(--composer-shadow) transition-[box-shadow,border-color] focus-within:border-brand/40">
-                    <ComposerContextBar
-                        isNewChat={contextBar.isNewChat}
-                        agents={agentSelection.agents}
-                        selectedAgentKey={agentSelection.selectedAgentKey}
-                        onSelectAgent={agentSelection.onSelect}
-                        sessionAgentKey={contextBar.sessionAgentKey}
-                        draftProjectName={contextBar.draftProjectName}
-                        sessionProjectName={contextBar.sessionProjectName}
-                        onRemoveProject={contextBar.onRemoveProject}
-                    />
+                <ComposerShell
+                    stripLeft={
+                        <ComposerContextBar
+                            isNewChat={contextBar.isNewChat}
+                            agents={agentSelection.agents}
+                            selectedAgentKey={agentSelection.selectedAgentKey}
+                            onSelectAgent={agentSelection.onSelect}
+                            sessionAgentKey={contextBar.sessionAgentKey}
+                            draftProjectName={contextBar.draftProjectName}
+                            sessionProjectName={contextBar.sessionProjectName}
+                            onRemoveProject={contextBar.onRemoveProject}
+                        />
+                    }
+                    stripRight={<PermissionModeSelector />}
+                >
+                <div className="pointer-events-auto relative rounded-[calc(var(--composer-radius)-6px)] border border-brand/25 bg-card p-3 transition-[box-shadow,border-color] focus-within:border-brand/40">
                     {slashPickerOpen ? (
                         <SlashCommandPicker
                             entries={slashMatches}
@@ -348,7 +354,6 @@ export function ThreadStickyComposer({
                     <div className="mt-3 flex items-center justify-between gap-3">
                         <div className="flex min-w-0 items-center gap-2">
                             <ComposerAddAttachment />
-                            <PermissionModeSelector />
                             <VoiceErrorHint />
                         </div>
                         <div className="flex min-w-0 items-center gap-2">
@@ -390,6 +395,7 @@ export function ThreadStickyComposer({
                         </div>
                     </div>
                 </div>
+                </ComposerShell>
                 {showDisclaimer ? (
                     <p className="mt-2 text-center text-(--composer-disclaimer-size) leading-normal text-weak-strong">
                         {t("composer.aiDisclaimer")}
