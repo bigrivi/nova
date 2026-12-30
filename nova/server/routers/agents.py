@@ -95,7 +95,11 @@ async def list_agents(
     settings: Settings = Depends(get_settings),
 ) -> dict[str, object]:
     catalog = get_catalog(workspace_dir)
-    items = [_record(settings, catalog[key]) for key in sorted(catalog)]
+    # The main agent (Nova) always leads the picker; the rest stay alphabetical.
+    items = [
+        _record(settings, catalog[key])
+        for key in sorted(catalog, key=lambda key: (key != "main", key))
+    ]
     return {"items": items}
 
 

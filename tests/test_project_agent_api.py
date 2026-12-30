@@ -109,6 +109,26 @@ def test_create_project_agent_via_api(tmp_path) -> None:
     assert duplicate.status_code == 409
 
 
+def test_main_agent_lists_first(tmp_path) -> None:
+    """Nova (key "main") leads the picker even when another key sorts earlier."""
+    repo = _repo(tmp_path)
+    nested = repo / "sub"
+    nested.mkdir()
+    client = _client()
+    created = client.post(
+        "/api/agents",
+        params={"scope": "project", "workspace_dir": str(nested)},
+        json={"key": "aaa-bot", "name": "Aaa", "model": "m1", "provider": "p1"},
+    )
+    assert created.status_code == 200, created.text
+
+    listed = client.get("/api/agents", params={"workspace_dir": str(nested)})
+    keys = [item["key"] for item in listed.json()["items"]]
+
+    assert keys[0] == "main"
+    assert keys[1] == "aaa-bot"
+
+
 def test_create_project_requires_workspace_and_valid_scope(tmp_path) -> None:
     client = _client()
     payload = {"key": "proj-bot", "name": "Proj", "model": "m1", "provider": "p1"}
