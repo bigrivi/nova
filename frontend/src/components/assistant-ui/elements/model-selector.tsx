@@ -363,15 +363,11 @@ function ModelSelectorValue({
             {selectedModel.icon && <ModelIcon>{selectedModel.icon}</ModelIcon>}
             <span className="truncate font-medium">{selectedModel.name}</span>
             {effortName && (
-                // A badge rather than a second line: the trigger is a fixed
-                // height pill, so anything but an inline chip wraps out of it.
-                // Warm-tinted so the level reads as its own attribute and not
-                // as more model name, which is what a grey chip looked like.
                 <span
                     data-slot="model-selector-value-effort"
-                    className="bg-brand-soft text-brand shrink-0 rounded px-1 py-px text-[10px] leading-tight font-medium"
+                    className="shrink-0 text-weak-strong"
                 >
-                    {effortName}
+                    {effortName.charAt(0).toUpperCase() + effortName.slice(1)}
                 </span>
             )}
         </span>

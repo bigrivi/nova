@@ -67,12 +67,33 @@ export function ModelSelector({
     const selectId = "nova-model-select";
     const groupedModels = useMemo(() => groupModels(models), [models]);
     const selectedModel = models.find((model) => model.id === selectedModelId);
+    // The trigger shows the bare model name; the provider moves to the
+    // dropdown item detail so the information stays one click away.
+    const displayOptions = useMemo<ModelOption[]>(
+        () =>
+            options.map((option) => {
+                const record = models.find((model) => model.id === option.id);
+                if (!record) {
+                    return option;
+                }
+                const suffix = ` · ${record.provider_name}`;
+                return {
+                    ...option,
+                    name: option.name.endsWith(suffix)
+                        ? option.name.slice(0, -suffix.length)
+                        : option.name,
+                    description: option.description ?? record.provider_name,
+                };
+            }),
+        [models, options],
+    );
 
     function toModelOption(model: NovaModelRecord): ModelOption {
         return (
-            options.find((option) => option.id === model.id) ?? {
+            displayOptions.find((option) => option.id === model.id) ?? {
                 id: model.id,
                 name: model.label,
+                description: model.provider_name,
             }
         );
     }
@@ -83,7 +104,7 @@ export function ModelSelector({
                 {t("modelSelector.activeModel")}
             </label>
             <ModelSelectorRoot
-                models={options}
+                models={displayOptions}
                 value={selectedModelId ?? undefined}
                 onValueChange={onSelect}
                 effort={effort ?? undefined}
@@ -97,7 +118,7 @@ export function ModelSelector({
                         t("modelSelector.noModelsAvailable")
                     }
                     size="sm"
-                    className="h-8 w-auto min-w-0 rounded-full border-0 bg-transparent px-2.5 text-[11px] font-medium text-foreground shadow-none hover:bg-muted/60 hover:text-primary focus:bg-accent/60 focus:text-primary"
+                    className="h-8 w-auto min-w-0 gap-1.5 rounded-full border-0 bg-transparent px-2.5 text-[11px] font-medium text-foreground shadow-none hover:bg-muted/60 hover:text-primary focus:bg-accent/60 focus:text-primary"
                 >
                     <ModelSelectorValue
                         placeholder={t("modelSelector.noModelsAvailable")}
