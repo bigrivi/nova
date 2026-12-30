@@ -218,6 +218,53 @@ async def test_an_absolute_path_outside_the_workspace_still_asks() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_nonrecursive_delete_of_an_absolute_path_outside_asks() -> None:
+    """Without -r the recursive rules never fired and the line ran unattended."""
+    verdict = await decide("rm /tmp/outside.txt", "/tmp/ws")
+
+    assert verdict.needs_approval
+    assert verdict.rule == "delete of absolute path"
+
+
+@pytest.mark.asyncio
+async def test_a_nonrecursive_delete_through_a_traversal_asks() -> None:
+    verdict = await decide("rm ../outside.txt", "/tmp/ws")
+
+    assert verdict.needs_approval
+    assert verdict.rule == "delete through a relative path"
+
+
+@pytest.mark.asyncio
+async def test_a_nonrecursive_delete_through_a_dot_traversal_asks() -> None:
+    """A leading ./ does not disguise the traversal out of the workspace."""
+    verdict = await decide("rm ./../outside.txt", "/tmp/ws")
+
+    assert verdict.needs_approval
+    assert verdict.rule == "delete through a relative path"
+
+
+@pytest.mark.asyncio
+async def test_rmdir_and_unlink_outside_the_workspace_ask() -> None:
+    verdict = await decide("rmdir /tmp/outside-dir", "/tmp/ws")
+    assert verdict.needs_approval
+    assert verdict.rule == "delete of absolute path"
+
+    verdict = await decide("unlink ../outside.txt", "/tmp/ws")
+    assert verdict.needs_approval
+    assert verdict.rule == "delete through a relative path"
+
+
+@pytest.mark.asyncio
+async def test_a_nonrecursive_delete_inside_the_workspace_runs() -> None:
+    """The exemption answers first: an inside path never reaches the ask rules."""
+    verdict = await decide("rm build/output.txt", "/tmp/ws")
+    assert verdict.runs
+
+    verdict = await decide("rm /tmp/ws/build/output.txt", "/tmp/ws")
+    assert verdict.runs
+
+
+@pytest.mark.asyncio
 async def test_no_workspace_means_no_exemption() -> None:
     """Unknown is treated as no boundary at all, not as a permissive default."""
     verdict = await decide("rm -rf build/output", None)
