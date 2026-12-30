@@ -1,15 +1,14 @@
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
-import { useEffect } from "react";
-import { BtwDialog } from "../components/assistant-ui/btw-dialog";
-import { CommandPalette } from "../components/command-palette";
-import { PrCommentsDialog } from "../components/assistant-ui/pr-comments-dialog";
-import { ChangesDialog } from "../components/assistant-ui/changes-dialog";
-import { LoginDialog } from "../components/auth/login-dialog";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { NoticeBanner } from "../components/notice-banner";
 import { resolveModelEffort } from "../components/assistant-ui/elements/model-selector";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { agentDisplayName } from "../lib/agent-display";
+import { isPaletteShortcut } from "../lib/command-palette";
 import { cycleThemeMode } from "../lib/theme";
+import { useBtwStore } from "../stores/btw-store";
+import { useChangesStore } from "../stores/changes-store";
+import { usePrCommentsStore } from "../stores/pr-comments-store";
 import { useReasoningEffortStore } from "../stores/reasoning-effort-store";
 import { useSettingsStore } from "../stores/settings-store";
 import { NovaMainPanel } from "./components/NovaMainPanel";
@@ -24,6 +23,32 @@ import { useStartupStatus } from "./hooks/useStartupStatus";
 import { useAgentRouteSync } from "./hooks/useRouteSync";
 import { useViewport } from "./hooks/useViewport";
 
+const BtwDialog = lazy(() =>
+    import("../components/assistant-ui/btw-dialog").then((module) => ({
+        default: module.BtwDialog,
+    })),
+);
+const PrCommentsDialog = lazy(() =>
+    import("../components/assistant-ui/pr-comments-dialog").then((module) => ({
+        default: module.PrCommentsDialog,
+    })),
+);
+const ChangesDialog = lazy(() =>
+    import("../components/assistant-ui/changes-dialog").then((module) => ({
+        default: module.ChangesDialog,
+    })),
+);
+const CommandPalette = lazy(() =>
+    import("../components/command-palette").then((module) => ({
+        default: module.CommandPalette,
+    })),
+);
+const LoginDialog = lazy(() =>
+    import("../components/auth/login-dialog").then((module) => ({
+        default: module.LoginDialog,
+    })),
+);
+
 export function NovaAppShell() {
     const viewport = useViewport();
     const modelConfig = useModelConfig();
@@ -31,6 +56,14 @@ export function NovaAppShell() {
     // Backend version for the WorkBuddy-style sidebar badge, and the voice state
     // the microphone control follows -- including a take that outlived a reload.
     const { appVersion } = useStartupStatus();
+    const btwOpen = useBtwStore(
+        (state) => state.sessionId !== null && state.question !== null,
+    );
+    const prCommentsOpen = usePrCommentsStore(
+        (state) => state.sessionId !== null,
+    );
+    const changesOpen = useChangesStore((state) => state.sessionId !== null);
+    const [paletteLoaded, setPaletteLoaded] = useState(false);
     const reasoningEffort = useReasoningEffortStore((state) => state.effort);
     const setReasoningEffort = useReasoningEffortStore(
         (state) => state.setEffort,
@@ -114,6 +147,18 @@ export function NovaAppShell() {
         handleRenameThread: conversations.handleRenameThread,
         handleDeleteThread: conversations.handleDeleteThread,
     });
+
+    useEffect(() => {
+        if (paletteLoaded) return;
+        const onKey = (event: globalThis.KeyboardEvent) => {
+            if (!isPaletteShortcut(event)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setPaletteLoaded(true);
+        };
+        window.addEventListener("keydown", onKey, true);
+        return () => window.removeEventListener("keydown", onKey, true);
+    }, [paletteLoaded]);
 
     useEffect(() => {
         agentSelection.reloadAgents(activeWorkspace);
@@ -218,42 +263,63 @@ export function NovaAppShell() {
 
                 <NoticeBanner />
 
-                <BtwDialog />
+                {btwOpen ? (
+                    <Suspense fallback={null}>
+                        <BtwDialog />
+                    </Suspense>
+                ) : null}
 
-                <PrCommentsDialog />
+                {prCommentsOpen ? (
+                    <Suspense fallback={null}>
+                        <PrCommentsDialog />
+                    </Suspense>
+                ) : null}
 
-                <ChangesDialog />
+                {changesOpen ? (
+                    <Suspense fallback={null}>
+                        <ChangesDialog />
+                    </Suspense>
+                ) : null}
 
-                <CommandPalette
-                    threads={conversations.threads}
-                    onSelectThread={(threadId) => {
-                        conversations.selectThread(threadId);
-                        viewport.collapseSidebarOnNarrowViewport();
-                    }}
-                    onNewThread={() => {
-                        conversations.switchToDraftThread();
-                        viewport.collapseSidebarOnNarrowViewport();
-                    }}
-                    onOpenSettings={(section) =>
-                        useSettingsStore.getState().requestOpen(section)
-                    }
-                    onToggleTheme={() => cycleThemeMode()}
-                    onFocusComposer={() => {
-                        requestAnimationFrame(() =>
-                            conversations.composerRef.current?.focus({
-                                preventScroll: true,
-                            }),
-                        );
-                    }}
-                />
+                {paletteLoaded ? (
+                    <Suspense fallback={null}>
+                        <CommandPalette
+                            initialOpen
+                            threads={conversations.threads}
+                            onSelectThread={(threadId) => {
+                                conversations.selectThread(threadId);
+                                viewport.collapseSidebarOnNarrowViewport();
+                            }}
+                            onNewThread={() => {
+                                conversations.switchToDraftThread();
+                                viewport.collapseSidebarOnNarrowViewport();
+                            }}
+                            onOpenSettings={(section) =>
+                                useSettingsStore.getState().requestOpen(section)
+                            }
+                            onToggleTheme={() => cycleThemeMode()}
+                            onFocusComposer={() => {
+                                requestAnimationFrame(() =>
+                                    conversations.composerRef.current?.focus({
+                                        preventScroll: true,
+                                    }),
+                                );
+                            }}
+                        />
+                    </Suspense>
+                ) : null}
 
-                <LoginDialog
-                    open={bootstrap.authRequired}
-                    onAuthenticated={() => {
-                        bootstrap.setAuthRequired(false);
-                        bootstrap.reload();
-                    }}
-                />
+                {bootstrap.authRequired ? (
+                    <Suspense fallback={null}>
+                        <LoginDialog
+                            open
+                            onAuthenticated={() => {
+                                bootstrap.setAuthRequired(false);
+                                bootstrap.reload();
+                            }}
+                        />
+                    </Suspense>
+                ) : null}
             </TooltipProvider>
         </AssistantRuntimeProvider>
     );

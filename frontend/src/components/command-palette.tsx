@@ -26,6 +26,8 @@ export interface CommandPaletteProps {
     onToggleTheme: () => void;
     /** Focus the composer; also used to return focus after Esc-close. */
     onFocusComposer: () => void;
+    /** Mount with the dialog open so the shell can lazy-load it on first shortcut. */
+    initialOpen?: boolean;
 }
 
 type PaletteEntry = PaletteItem & { run: () => void };
@@ -43,9 +45,9 @@ interface PaletteActionDef {
  * session-search overlay (bubble listener on the same key) does not also
  * open -- this palette's session rows supersede it.
  */
-export function CommandPalette(props: CommandPaletteProps) {
+export function CommandPalette({ initialOpen = false, ...props }: CommandPaletteProps) {
     const { t } = useTranslation();
-    const [open, setOpen] = useState(false);
+    const [open, setOpen] = useState(initialOpen);
     const [query, setQuery] = useState("");
     const [activeIndex, setActiveIndex] = useState(0);
     const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);

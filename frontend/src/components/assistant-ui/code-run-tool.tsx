@@ -4,10 +4,10 @@ import { cn } from "@/lib/utils";
 import { readToolErrorMessage } from "@/lib/tool-outcome";
 import { errorTextFromResult } from "@/lib/tool-result";
 import { readBackgroundTaskReference } from "@/lib/background-task";
+import { usePrismLanguage } from "@/lib/prism-languages";
 import { useBackgroundTaskStore } from "@/stores/background-task-store";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
 import Prism from "prismjs";
-import "prismjs/components/prism-python";
 import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -31,12 +31,11 @@ const CodeRunToolImpl: ToolCallMessagePartComponent = (props) => {
         if (!(error instanceof SyntaxError)) throw error;
     }
 
+    const { grammar } = usePrismLanguage("python");
     const highlightedHtml = useMemo(() => {
-        if (!code) return null;
-        const grammar = Prism.languages.python;
-        if (!grammar) return null;
+        if (!code || !grammar) return null;
         return Prism.highlight(code, grammar, "python");
-    }, [code]);
+    }, [code, grammar]);
 
     const isCancelled =
         status?.type === "incomplete" && status.reason === "cancelled";

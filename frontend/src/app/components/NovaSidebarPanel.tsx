@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
 
-import { SettingsDialog } from "../../components/settings-dialog";
 import {
     ThreadSidebar,
     type SidebarDispatch,
@@ -18,6 +17,12 @@ import type {
     NovaProject,
     NovaProviderRecord,
 } from "../../types/nova";
+
+const SettingsDialog = lazy(() =>
+    import("../../components/settings-dialog").then((module) => ({
+        default: module.SettingsDialog,
+    })),
+);
 
 export interface NovaSidebarPanelProps {
     collapsed: boolean;
@@ -127,20 +132,23 @@ export function NovaSidebarPanel(props: NovaSidebarPanelProps) {
         [],
     );
     const settingsDialog = useMemo(
-        () => (
-            <SettingsDialog
-                open={isSettingsDialogOpen}
-                initialSection={settingsSection ?? undefined}
-                onOpenChange={(next) => {
-                    if (!next) closeSettings();
-                }}
-                agents={agents}
-                workspaceDir={props.workspaceDir ?? null}
-                models={models}
-                providers={providers}
-                {...settingsHandlers}
-            />
-        ),
+        () =>
+            isSettingsDialogOpen ? (
+                <Suspense fallback={null}>
+                    <SettingsDialog
+                        open
+                        initialSection={settingsSection ?? undefined}
+                        onOpenChange={(next) => {
+                            if (!next) closeSettings();
+                        }}
+                        agents={agents}
+                        workspaceDir={props.workspaceDir ?? null}
+                        models={models}
+                        providers={providers}
+                        {...settingsHandlers}
+                    />
+                </Suspense>
+            ) : null,
         [
             isSettingsDialogOpen,
             settingsSection,

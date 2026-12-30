@@ -58,11 +58,13 @@ export function useBootstrap(setters: BootstrapSetters): BootstrapControls {
                     providersResult,
                     sessionsResult,
                     projectsResult,
+                    agentResult,
                 ] = await Promise.allSettled([
                     listModels(),
                     listProviders(),
                     listSessions(),
                     listProjects(),
+                    getAgent("main"),
                 ]);
 
                 if (cancelled) {
@@ -96,20 +98,20 @@ export function useBootstrap(setters: BootstrapSetters): BootstrapControls {
 
                 const setters = settersRef.current;
 
-                try {
-                    const agent = await getAgent("main");
-                    if (agent?.provider && agent?.model) {
-                        const modelId = `${agent.provider}:${agent.model}`;
-                        if (availableModels.some((m) => m.id === modelId)) {
-                            setters.setSelectedModelId(modelId);
-                        }
+                // Best-effort model preselect; an unavailable /api/agents/main
+                // is ignored so the shell still boots.
+                const agent =
+                    agentResult.status === "fulfilled"
+                        ? agentResult.value
+                        : null;
+                if (agent?.provider && agent?.model) {
+                    const modelId = `${agent.provider}:${agent.model}`;
+                    if (availableModels.some((m) => m.id === modelId)) {
+                        setters.setSelectedModelId(modelId);
                     }
-                    if (agent?.reasoning_effort !== undefined) {
-                        setters.setReasoningEffort(agent.reasoning_effort ?? null);
-                    }
-                } catch {
-                    // Best-effort model preselect; ignore when /api/agents/main
-                    // is unavailable so the shell still boots.
+                }
+                if (agent?.reasoning_effort !== undefined) {
+                    setters.setReasoningEffort(agent.reasoning_effort ?? null);
                 }
 
                 startTransition(() => {

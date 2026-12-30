@@ -1,10 +1,5 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 
-import { AgentsManagerContent } from "@/components/assistant-ui/agents-manager-dialog";
-import { McpManagerContent } from "@/components/assistant-ui/mcp-manager-dialog";
-import { MemoryManagerContent } from "@/components/assistant-ui/memory-manager-dialog";
-import { ModelsManagerContent } from "@/components/assistant-ui/models-manager-dialog";
-import { SchedulesManagerContent } from "@/components/assistant-ui/schedules-manager-dialog";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import type {
@@ -36,6 +31,34 @@ import {
     useSendShortcut,
     type SendShortcut,
 } from "@/lib/ui-prefs";
+
+const AgentsManagerContent = lazy(() =>
+    import("@/components/assistant-ui/agents-manager-dialog").then((module) => ({
+        default: module.AgentsManagerContent,
+    })),
+);
+const McpManagerContent = lazy(() =>
+    import("@/components/assistant-ui/mcp-manager-dialog").then((module) => ({
+        default: module.McpManagerContent,
+    })),
+);
+const MemoryManagerContent = lazy(() =>
+    import("@/components/assistant-ui/memory-manager-dialog").then((module) => ({
+        default: module.MemoryManagerContent,
+    })),
+);
+const ModelsManagerContent = lazy(() =>
+    import("@/components/assistant-ui/models-manager-dialog").then((module) => ({
+        default: module.ModelsManagerContent,
+    })),
+);
+const SchedulesManagerContent = lazy(() =>
+    import("@/components/assistant-ui/schedules-manager-dialog").then(
+        (module) => ({
+            default: module.SchedulesManagerContent,
+        }),
+    ),
+);
 
 const ACTIVE_NAV_CLASS = "bg-brand-soft text-brand";
 const IDLE_NAV_CLASS = "text-foreground hover:bg-muted/60";
@@ -194,6 +217,7 @@ export function SettingsDialog({
                             </p>
                         </header>
                         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+                            <Suspense fallback={null}>
                             {section === "general" ? (
                                 <>
                                 <section className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6 border-b border-border pb-5">
@@ -450,6 +474,7 @@ export function SettingsDialog({
                             {section === "schedules" ? (
                                 <SchedulesManagerContent agents={agents} />
                             ) : null}
+                            </Suspense>
                         </div>
                     </div>
                 </div>

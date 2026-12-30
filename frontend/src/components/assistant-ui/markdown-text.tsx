@@ -10,98 +10,30 @@ import {
 } from "@assistant-ui/react-markdown";
 import { CheckIcon, CopyIcon, TriangleAlertIcon } from "lucide-react";
 import Prism from "prismjs";
-import "prismjs/components/prism-bash";
-import "prismjs/components/prism-csharp";
-import "prismjs/components/prism-diff";
-import "prismjs/components/prism-docker";
-import "prismjs/components/prism-go";
-import "prismjs/components/prism-java";
-import "prismjs/components/prism-json";
-import "prismjs/components/prism-jsx";
-import "prismjs/components/prism-markdown";
-import "prismjs/components/prism-python";
-import "prismjs/components/prism-ruby";
-import "prismjs/components/prism-rust";
-import "prismjs/components/prism-sql";
-import "prismjs/components/prism-tsx";
-import "prismjs/components/prism-typescript";
-import "prismjs/components/prism-yaml";
 import { type FC, memo, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import remarkGfm from "remark-gfm";
 
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
+import { usePrismLanguage } from "@/lib/prism-languages";
 import { cn } from "@/lib/utils";
-
-const PRISM_LANGUAGE_ALIASES: Record<string, string> = {
-    csharp: "csharp",
-    docker: "docker",
-    dockerfile: "docker",
-    js: "javascript",
-    jsx: "jsx",
-    md: "markdown",
-    py: "python",
-    rb: "ruby",
-    rs: "rust",
-    sh: "bash",
-    shell: "bash",
-    ts: "typescript",
-    tsx: "tsx",
-    yml: "yaml",
-    zsh: "bash",
-};
-
-function normalizePrismLanguage(language: string | undefined) {
-    if (!language) {
-        return null;
-    }
-
-    const normalized = language
-        .replace(/^language-/, "")
-        .trim()
-        .toLowerCase()
-        .split(/[\s{]/)[0];
-
-    if (!normalized) {
-        return null;
-    }
-
-    return PRISM_LANGUAGE_ALIASES[normalized] ?? normalized;
-}
-
-function ensurePrismLanguage(language: string | undefined) {
-    const normalized = normalizePrismLanguage(language);
-    if (!normalized) {
-        return null;
-    }
-
-    return Prism.languages[normalized] ? normalized : null;
-}
 
 const MarkdownSyntaxHighlighter: FC<SyntaxHighlighterProps> = ({
     components: { Pre, Code },
     language,
     code,
 }) => {
-    const resolvedLanguage = useMemo(
-        () => ensurePrismLanguage(language),
-        [language],
-    );
+    const { language: resolvedLanguage, grammar } = usePrismLanguage(language);
     const className = resolvedLanguage
         ? `language-${resolvedLanguage}`
         : undefined;
     const highlightedHtml = useMemo(() => {
-        if (!resolvedLanguage) {
-            return null;
-        }
-
-        const grammar = Prism.languages[resolvedLanguage];
-        if (!grammar) {
+        if (!resolvedLanguage || !grammar) {
             return null;
         }
 
         return Prism.highlight(code, grammar, resolvedLanguage);
-    }, [code, resolvedLanguage]);
+    }, [code, resolvedLanguage, grammar]);
 
     if (!highlightedHtml) {
         return (

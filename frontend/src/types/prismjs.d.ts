@@ -13,3 +13,6 @@ declare module "prismjs" {
     const Prism: PrismStatic;
     export default Prism;
 }
+
+declare module "prismjs/components/*";
+
