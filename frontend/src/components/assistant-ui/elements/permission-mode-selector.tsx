@@ -1,6 +1,13 @@
 "use client";
 
-import { Check, Shield } from "lucide-react";
+import {
+    Ban,
+    Check,
+    ChevronDown,
+    Hand,
+    PencilLine,
+    type LucideIcon,
+} from "lucide-react";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -15,10 +22,20 @@ import { getPermissions } from "@/lib/nova-api";
 import {
     PERMISSION_MODES,
     usePermissionStore,
+    type PermissionMode,
 } from "@/stores/permission-store";
 
+/** One verb per mode: stop-and-ask, let edits through, refuse outright. */
+const MODE_ICONS: Record<PermissionMode, LucideIcon> = {
+    ask: Hand,
+    acceptEdits: PencilLine,
+    dontAsk: Ban,
+};
+
 /**
- * Composer pill for the per-turn permission mode.
+ * Per-turn permission mode control, in the composer bottom toolbar next to
+ * the attach button — it governs the next turn's actions, like the model
+ * picker opposite it, not the conversation context in the top row.
  *
  * Seeded once from `GET /api/permissions` on mount; the store's hydrated
  * guard makes later seeds (remounts, a slow fetch racing a user pick) no-ops.
@@ -46,6 +63,8 @@ export function PermissionModeSelector() {
     }, []);
 
     const label = t(`permission.mode.${mode}`);
+    const description = t(`permission.mode.${mode}.description`);
+    const CurrentIcon = MODE_ICONS[mode];
 
     return (
         <DropdownMenu>
@@ -53,39 +72,50 @@ export function PermissionModeSelector() {
                 <button
                     type="button"
                     aria-label={label}
-                    title={label}
-                    className="inline-flex h-auto items-center gap-1.5 rounded-md border-0 bg-transparent px-[7px] py-[2px] text-[12.5px] font-medium text-muted-foreground shadow-none transition-colors hover:bg-muted/60 hover:text-primary focus:bg-accent/60 focus:text-primary focus-visible:outline-none [&_svg]:size-3"
+                    title={`${label} — ${description}`}
+                    className="inline-flex h-8 min-w-0 shrink items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted-foreground/15 hover:text-foreground focus:bg-accent/60 focus:text-primary focus-visible:outline-none"
                 >
-                    <Shield
+                    <CurrentIcon
                         aria-hidden
-                        className="block size-3 shrink-0 opacity-60"
+                        className="block size-4 shrink-0"
                     />
                     <span className="truncate">{label}</span>
+                    <ChevronDown
+                        aria-hidden
+                        className="block size-3.5 shrink-0 opacity-50"
+                    />
                 </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-72">
-                {PERMISSION_MODES.map((item) => (
-                    <DropdownMenuItem
-                        key={item}
-                        onSelect={() => setMode(item)}
-                        className="items-start"
-                    >
-                        <span className="flex min-w-0 flex-col">
-                            <span className="font-medium">
-                                {t(`permission.mode.${item}`)}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                                {t(`permission.mode.${item}.description`)}
-                            </span>
-                        </span>
-                        {mode === item ? (
-                            <Check
+            <DropdownMenuContent align="start" side="top" className="w-72">
+                {PERMISSION_MODES.map((item) => {
+                    const ItemIcon = MODE_ICONS[item];
+                    return (
+                        <DropdownMenuItem
+                            key={item}
+                            onSelect={() => setMode(item)}
+                            className="items-start"
+                        >
+                            <ItemIcon
                                 aria-hidden
-                                className="ml-auto mt-[3px] size-4 shrink-0"
+                                className="mt-[3px] size-4 shrink-0 text-muted-foreground"
                             />
-                        ) : null}
-                    </DropdownMenuItem>
-                ))}
+                            <span className="flex min-w-0 flex-col">
+                                <span className="font-medium">
+                                    {t(`permission.mode.${item}`)}
+                                </span>
+                                <span className="text-xs text-muted-foreground">
+                                    {t(`permission.mode.${item}.description`)}
+                                </span>
+                            </span>
+                            {mode === item ? (
+                                <Check
+                                    aria-hidden
+                                    className="ml-auto mt-[3px] size-4 shrink-0"
+                                />
+                            ) : null}
+                        </DropdownMenuItem>
+                    );
+                })}
                 <DropdownMenuSeparator />
                 <div className="px-2.5 py-1.5 text-xs text-muted-foreground">
                     {t("permission.mode.effectiveNext")}

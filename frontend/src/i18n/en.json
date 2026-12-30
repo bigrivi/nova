@@ -162,7 +162,7 @@
     "agentSelector.noMatchingAgents": "No matching agents.",
     "permission.mode.ask": "Ask",
     "permission.mode.ask.description": "Confirm before edits and commands",
-    "permission.mode.acceptEdits": "Accept edits",
+    "permission.mode.acceptEdits": "Auto-edit",
     "permission.mode.acceptEdits.description": "Edits inside the workspace go through; commands still ask",
     "permission.mode.dontAsk": "Don't ask",
     "permission.mode.dontAsk.description": "Flagged commands are refused instead of asked",

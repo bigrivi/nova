@@ -37,6 +37,7 @@ import type { NovaSlashCommands } from "../../types/nova";
 import { ContextRing } from "./context-ring";
 import type { NovaAgent, NovaModelRecord } from "../../types/nova";
 import type { ModelOption } from "./elements/model-selector";
+import { PermissionModeSelector } from "./elements/permission-mode-selector";
 import { Button } from "../ui/button";
 import { ComposerAddAttachment, ComposerAttachments } from "./attachment";
 import {
@@ -347,6 +348,7 @@ export function ThreadStickyComposer({
                     <div className="mt-3 flex items-center justify-between gap-3">
                         <div className="flex min-w-0 items-center gap-2">
                             <ComposerAddAttachment />
+                            <PermissionModeSelector />
                             <VoiceErrorHint />
                         </div>
                         <div className="flex min-w-0 items-center gap-2">
