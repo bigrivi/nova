@@ -23,11 +23,13 @@ from acp.schema import (
     AgentMessageChunk,
     AgentPlanUpdate,
     AllowedOutcome,
+    AuthStatusResponse,
     AvailableCommand,
     AvailableCommandsUpdate,
     CloseSessionResponse,
     ConfigOptionUpdate,
     DeleteSessionResponse,
+    ForkSessionResponse,
     Implementation,
     ListSessionsResponse,
     PermissionOption,
@@ -39,13 +41,16 @@ from acp.schema import (
     SessionConfigOptionSelect,
     SessionConfigSelectOption,
     SessionDeleteCapabilities,
+    SessionForkCapabilities,
     SessionInfo,
     SessionListCapabilities,
     SessionMode,
     SessionModeState,
     SessionOptionsCapabilities,
     SessionOptionsResponse,
+    SessionTitleCapabilities,
     SetSessionConfigOptionResponse,
+    SetSessionTitleResponse,
     TextContentBlock,
     ToolCallUpdate,
 )
@@ -181,6 +186,8 @@ class NovaAcpAgent:
                     delete=SessionDeleteCapabilities(),
                     options=SessionOptionsCapabilities(),
                     close=SessionCloseCapabilities(),
+                    fork=SessionForkCapabilities(),
+                    title=SessionTitleCapabilities(),
                 ),
             ),
             agent_info=Implementation(name="nova", title="Nova", version=__version__),
@@ -340,6 +347,67 @@ class NovaAcpAgent:
             session_id
         )
         return DeleteSessionResponse()
+
+    async def set_session_title(
+        self, session_id: str, title: str, **kwargs: Any
+    ) -> SetSessionTitleResponse:
+        """Rename a persisted Nova session."""
+        del kwargs
+        if not title.strip():
+            raise RequestError.invalid_params({"title": "empty title"})
+        renamed = await SessionService(
+            settings=self._resolved_settings()
+        ).rename_session(session_id, title.strip())
+        if not renamed:
+            raise RequestError.session_not_found(session_id)
+        return SetSessionTitleResponse(title=title.strip())
+
+    async def fork_session(
+        self,
+        session_id: str,
+        cwd: str,
+        cursor_id: str | None = None,
+        additional_directories: list[str] | None = None,
+        mcp_servers: list[Any] | None = None,
+        system_prompt: Any = None,
+        config_options: list[Any] | None = None,
+        **kwargs: Any,
+    ) -> ForkSessionResponse:
+        """Fork a Nova session and register the copy with this connection."""
+        del additional_directories, mcp_servers, system_prompt, kwargs
+        try:
+            result = await SessionService(
+                settings=self._resolved_settings()
+            ).fork_session(session_id, message_id=cursor_id)
+        except FileNotFoundError:
+            raise RequestError.session_not_found(session_id) from None
+        except Exception as error:
+            raise RequestError.invalid_params({"message": str(error)}) from error
+        new_id = str(result["session_id"])
+        source = self._sessions.get(session_id)
+        workspace = str(Path(cwd).expanduser().resolve())
+        state = _AcpSession(
+            cwd=workspace,
+            agent_key=source.agent_key if source else self._agent_key,
+            mode=source.mode if source else "ask",
+            provider=source.provider if source else self._provider,
+            model=source.model if source else self._model,
+        )
+        _apply_config_options(state, config_options)
+        self._ensure_model_selection(state)
+        self._sessions[new_id] = state
+        await self._emit_plan(new_id)
+        await self._emit_commands(new_id, workspace)
+        return ForkSessionResponse(
+            session_id=new_id,
+            modes=self._modes(state.mode),
+            config_options=self._config_options(state),
+        )
+
+    async def auth_status(self, **kwargs: Any) -> AuthStatusResponse:
+        """Nova authenticates through its own provider config."""
+        del kwargs
+        return AuthStatusResponse(state="not_required")
 
     async def close_session(
         self, session_id: str, **kwargs: Any
@@ -617,6 +685,15 @@ class NovaAcpAgent:
         )
         approval_manager = self._approvals()
         state.pending_approvals.add(request_id)
+        settled = False
+
+        def settle(approved: bool, remember: bool) -> None:
+            nonlocal settled
+            if settled:
+                return
+            settled = True
+            approval_manager.resolve(request_id, approved, remember)
+
         permission_task = asyncio.create_task(
             self._conn.request_permission(
                 session_id=session_id, tool_call=tool_call, options=options
@@ -631,9 +708,13 @@ class NovaAcpAgent:
             if cancel_task in done and permission_task not in done:
                 permission_task.cancel()
                 await asyncio.gather(permission_task, return_exceptions=True)
-                approval_manager.resolve(request_id, False, False)
+                settle(False, False)
                 return
-            response = permission_task.result()
+            try:
+                response = permission_task.result()
+            except Exception:
+                settle(False, False)
+                raise
             outcome = response.outcome
             option_id = getattr(outcome, "option_id", "") or ""
             if getattr(outcome, "outcome", None) == "selected" or isinstance(
@@ -644,7 +725,10 @@ class NovaAcpAgent:
             else:
                 approved = False
                 remember = False
-            approval_manager.resolve(request_id, approved, remember)
+            settle(approved, remember)
+        except asyncio.CancelledError:
+            settle(False, False)
+            raise
         finally:
             cancel_task.cancel()
             if not permission_task.done():

@@ -447,3 +447,83 @@ async def test_prompt_maps_image_and_embedded_resource_blocks(session_env) -> No
     assert attachment.type == "image"
     assert attachment.content[0]["image"] == "data:image/png;base64,AAAA"
     assert "hello" in request.message
+
+
+@pytest.mark.asyncio
+async def test_permission_denied_and_failure_resolve_rejected(session_env) -> None:
+    from acp.schema import DeniedOutcome
+
+    class FailingConnection(FakeConnection):
+        async def request_permission(self, session_id, tool_call, options):
+            del session_id, tool_call, options
+            raise ConnectionError("client disconnected")
+
+    approval_part = {
+        "type": "data-nova-approval-required",
+        "data": {"requestId": "req-fail", "toolName": "shell", "command": "x"},
+    }
+    approvals = FakeApprovalManager()
+    agent = NovaAcpAgent(
+        chat_service=FakeChatService([approval_part, {"type": "finish"}]),
+        approval_manager=approvals,  # type: ignore[arg-type]
+    )
+    agent.on_connect(FailingConnection())
+    await agent.new_session("/tmp")
+
+    with pytest.raises(ConnectionError):
+        await agent.prompt("nova-session-1", [SimpleNamespace(text="go")])
+    assert approvals.resolved == [("req-fail", False, False)]
+
+    approvals2 = FakeApprovalManager()
+    deny_part = {
+        "type": "data-nova-approval-required",
+        "data": {"requestId": "req-deny", "toolName": "shell", "command": "x"},
+    }
+    agent2 = NovaAcpAgent(
+        chat_service=FakeChatService([deny_part, {"type": "finish"}]),
+        approval_manager=approvals2,  # type: ignore[arg-type]
+    )
+    agent2.on_connect(
+        FakeConnection(RequestPermissionResponse(outcome=DeniedOutcome()))
+    )
+    await agent2.new_session("/tmp")
+
+    result = await agent2.prompt("nova-session-1", [SimpleNamespace(text="go")])
+    assert result.stop_reason == "end_turn"
+    assert approvals2.resolved == [("req-deny", False, False)]
+
+
+@pytest.mark.asyncio
+async def test_title_auth_and_fork(session_env, monkeypatch) -> None:
+    calls: list[tuple] = []
+
+    class FakeService:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        async def rename_session(self, session_id: str, title: str) -> bool:
+            calls.append(("rename", session_id, title))
+            return True
+
+        async def fork_session(self, session_id: str, message_id: str | None = None):
+            calls.append(("fork", session_id, message_id))
+            return {"session_id": "forked-1"}
+
+    monkeypatch.setattr("nova.acp.agent.SessionService", FakeService)
+    agent = NovaAcpAgent(chat_service=FakeChatService([]))
+    conn = FakeConnection()
+    agent.on_connect(conn)
+    await agent.new_session("/tmp")
+
+    titled = await agent.set_session_title("nova-session-1", "Renamed")
+    assert titled.title == "Renamed"
+    auth = await agent.auth_status()
+    assert auth.state == "not_required"
+
+    forked = await agent.fork_session("nova-session-1", "/tmp", cursor_id="m1")
+    assert forked.session_id == "forked-1"
+    assert "forked-1" in agent._sessions
+    assert calls == [
+        ("rename", "nova-session-1", "Renamed"),
+        ("fork", "nova-session-1", "m1"),
+    ]
