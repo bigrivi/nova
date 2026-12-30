@@ -356,3 +356,62 @@ async def test_plan_tool_emits_plan_update(session_env, monkeypatch) -> None:
     assert [(e.content, e.status) for e in plans[0].entries] == [
         ("first", "in_progress")
     ]
+
+
+@pytest.mark.asyncio
+async def test_session_options_and_delete(session_env, monkeypatch) -> None:
+    rows = [
+        SimpleNamespace(
+            provider="p1", model="m1", provider_name="Provider One", label="M1"
+        )
+    ]
+    monkeypatch.setattr(
+        "nova.registry.selection.selectable_models", lambda settings: rows
+    )
+
+    deleted: list[str] = []
+
+    class FakeService:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        async def delete_session(self, session_id: str) -> bool:
+            deleted.append(session_id)
+            return True
+
+    monkeypatch.setattr("nova.acp.agent.SessionService", FakeService)
+    agent = NovaAcpAgent(chat_service=FakeChatService([]), settings=SimpleNamespace())  # type: ignore[arg-type]
+
+    options = await agent.session_options("/tmp")
+    assert options.modes is not None
+    assert options.modes.current_mode_id == "ask"
+    assert options.config_options is not None
+    assert options.config_options[0].current_value == "p1:m1"
+
+    await agent.delete_session("nova-session-1")
+    assert deleted == ["nova-session-1"]
+
+
+@pytest.mark.asyncio
+async def test_new_session_advertises_workspace_slash_commands(
+    session_env, tmp_path
+) -> None:
+    from acp.schema import AvailableCommandsUpdate
+
+    commands = tmp_path / ".nova" / "commands"
+    commands.mkdir(parents=True)
+    (commands / "review.md").write_text(
+        "---\ndescription: Review the change\n---\nReview this diff\n",
+        encoding="utf-8",
+    )
+    agent = NovaAcpAgent(chat_service=FakeChatService([]))
+    conn = FakeConnection()
+    agent.on_connect(conn)
+
+    await agent.new_session(str(tmp_path))
+
+    updates = [u for u in conn.updates if isinstance(u, AvailableCommandsUpdate)]
+    assert len(updates) == 1
+    assert [(c.name, c.description) for c in updates[0].available_commands] == [
+        ("review", "Review this diff")
+    ]

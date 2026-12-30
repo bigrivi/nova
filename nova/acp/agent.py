@@ -23,18 +23,27 @@ from acp.schema import (
     AgentMessageChunk,
     AgentPlanUpdate,
     AllowedOutcome,
+    AvailableCommand,
+    AvailableCommandsUpdate,
     CloseSessionResponse,
     ConfigOptionUpdate,
+    DeleteSessionResponse,
     Implementation,
     ListSessionsResponse,
     PermissionOption,
     PlanEntry,
     ResumeSessionResponse,
+    SessionCapabilities,
+    SessionCloseCapabilities,
     SessionConfigOptionSelect,
     SessionConfigSelectOption,
+    SessionDeleteCapabilities,
     SessionInfo,
+    SessionListCapabilities,
     SessionMode,
     SessionModeState,
+    SessionOptionsCapabilities,
+    SessionOptionsResponse,
     SetSessionConfigOptionResponse,
     TextContentBlock,
     ToolCallUpdate,
@@ -161,7 +170,15 @@ class NovaAcpAgent:
         del protocol_version, client_capabilities, client_info, kwargs
         return InitializeResponse(
             protocol_version=PROTOCOL_VERSION,
-            agent_capabilities=AgentCapabilities(load_session=True),
+            agent_capabilities=AgentCapabilities(
+                load_session=True,
+                session_capabilities=SessionCapabilities(
+                    list=SessionListCapabilities(),
+                    delete=SessionDeleteCapabilities(),
+                    options=SessionOptionsCapabilities(),
+                    close=SessionCloseCapabilities(),
+                ),
+            ),
             agent_info=Implementation(name="nova", title="Nova", version=__version__),
             auth_methods=[],
         )
@@ -197,6 +214,7 @@ class NovaAcpAgent:
         _apply_config_options(state, config_options)
         self._ensure_model_selection(state)
         self._sessions[session.id] = state
+        await self._emit_commands(session.id, workspace)
         return NewSessionResponse(
             session_id=session.id,
             modes=self._modes("ask"),
@@ -231,6 +249,7 @@ class NovaAcpAgent:
             self._sessions[session_id] = existing
         self._ensure_model_selection(existing)
         await self._emit_plan(session_id)
+        await self._emit_commands(session_id, existing.cwd)
         return LoadSessionResponse(
             modes=self._modes(existing.mode),
             config_options=self._config_options(existing),
@@ -283,6 +302,40 @@ class NovaAcpAgent:
                 for item in response.items
             ]
         )
+
+    async def session_options(
+        self,
+        cwd: str,
+        additional_directories: list[str] | None = None,
+        session_id: str | None = None,
+        **kwargs: Any,
+    ) -> SessionOptionsResponse:
+        """Describe modes and model options before a session is created."""
+        del additional_directories, kwargs
+        existing = self._sessions.get(session_id) if session_id else None
+        workspace = str(Path(cwd).expanduser().resolve())
+        state = existing or _AcpSession(
+            cwd=workspace,
+            agent_key=self._agent_key,
+            provider=self._provider,
+            model=self._model,
+        )
+        self._ensure_model_selection(state)
+        return SessionOptionsResponse(
+            modes=self._modes(state.mode),
+            config_options=self._config_options(state),
+        )
+
+    async def delete_session(
+        self, session_id: str, **kwargs: Any
+    ) -> DeleteSessionResponse:
+        """Delete a persisted Nova session and forget adapter state."""
+        del kwargs
+        self._sessions.pop(session_id, None)
+        await SessionService(settings=self._resolved_settings()).delete_session(
+            session_id
+        )
+        return DeleteSessionResponse()
 
     async def close_session(
         self, session_id: str, **kwargs: Any
@@ -490,6 +543,33 @@ class NovaAcpAgent:
         await self._send_update(
             session_id,
             AgentPlanUpdate(entries=_plan_entries(steps)),
+        )
+
+    async def _emit_commands(self, session_id: str, workspace: str) -> None:
+        """Advertise Nova custom slash commands to the ACP client."""
+        if self._conn is None:
+            return
+        try:
+            from nova.server.routers.slash_commands import discover_commands
+            from nova.settings import nova_home
+
+            commands = discover_commands(Path(workspace), nova_home())
+        except Exception:
+            log.debug("ACP slash command discovery failed", exc_info=True)
+            return
+        available = [
+            AvailableCommand(
+                name=str(item.get("name") or ""),
+                description=str(item.get("description") or ""),
+            )
+            for item in commands
+            if str(item.get("name") or "").strip()
+        ]
+        if not available:
+            return
+        await self._send_update(
+            session_id,
+            AvailableCommandsUpdate(available_commands=available),
         )
 
     async def _handle_approval(
