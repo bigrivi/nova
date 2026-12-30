@@ -17,7 +17,7 @@ export function ComposerShell({
     children: ReactNode;
 }) {
     return (
-        <div className="pointer-events-auto rounded-[calc(var(--composer-radius)+4px)] border border-border bg-muted/50 p-1.5 shadow-(--composer-shadow)">
+        <div className="pointer-events-auto rounded-[calc(var(--composer-radius)+4px)] border border-border bg-muted/50 px-1.5 pt-1.5 pb-1 shadow-(--composer-shadow)">
             <div className="flex items-center gap-2 px-2 pb-1 pt-1.5">
                 <div className="flex min-w-0 flex-1 items-center">
                     {stripLeft}
