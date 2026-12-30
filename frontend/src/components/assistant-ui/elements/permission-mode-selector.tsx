@@ -62,6 +62,7 @@ export function PermissionModeSelector() {
         };
     }, []);
 
+    const permissionLabel = t("permission.label");
     const label = t(`permission.mode.${mode}`);
     const description = t(`permission.mode.${mode}.description`);
     const CurrentIcon = MODE_ICONS[mode];
@@ -71,15 +72,20 @@ export function PermissionModeSelector() {
             <DropdownMenuTrigger asChild>
                 <button
                     type="button"
-                    aria-label={label}
-                    title={`${label} — ${description}`}
+                    aria-label={`${permissionLabel} · ${label}`}
+                    title={`${permissionLabel} · ${label} — ${description}`}
                     className="inline-flex h-8 min-w-0 shrink items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted-foreground/15 hover:text-foreground focus:bg-accent/60 focus:text-primary focus-visible:outline-none"
                 >
                     <CurrentIcon
                         aria-hidden
                         className="block size-4 shrink-0"
                     />
-                    <span className="truncate">{label}</span>
+                    <span className="truncate">
+                        <span className="text-muted-foreground/60">
+                            {permissionLabel} ·
+                        </span>{" "}
+                        {label}
+                    </span>
                     <ChevronDown
                         aria-hidden
                         className="block size-3.5 shrink-0 opacity-50"

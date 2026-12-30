@@ -159,6 +159,7 @@
     "agentSelector.noAgentsAvailable": "暂无可用的智能体",
     "agentSelector.searchAgents": "搜索智能体...",
     "agentSelector.noMatchingAgents": "没有匹配的智能体。",
+    "permission.label": "权限",
     "permission.mode.ask": "先询问",
     "permission.mode.ask.description": "编辑与命令前先确认",
     "permission.mode.acceptEdits": "自动编辑",

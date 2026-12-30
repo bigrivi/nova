@@ -160,6 +160,7 @@
     "agentSelector.noAgentsAvailable": "No agents available",
     "agentSelector.searchAgents": "Search agents...",
     "agentSelector.noMatchingAgents": "No matching agents.",
+    "permission.label": "Permission",
     "permission.mode.ask": "Ask",
     "permission.mode.ask.description": "Confirm before edits and commands",
     "permission.mode.acceptEdits": "Auto-edit",
