@@ -42,12 +42,18 @@ class FakeChatService:
 
 
 class FakeConnection:
-    def __init__(self, response: RequestPermissionResponse | None = None) -> None:
+    def __init__(
+        self,
+        response: RequestPermissionResponse | None = None,
+        elicitation_response: object | None = None,
+    ) -> None:
         self.updates: list[object] = []
         self.permission_requests: list[dict] = []
+        self.elicitation_requests: list[dict] = []
         self._response = response or RequestPermissionResponse(
             outcome=AllowedOutcome(option_id="allow_once")
         )
+        self._elicitation_response = elicitation_response
 
     async def session_update(self, session_id: str, update: object) -> None:
         self.updates.append(update)
@@ -59,6 +65,14 @@ class FakeConnection:
             {"session_id": session_id, "tool_call": tool_call, "options": options}
         )
         return self._response
+
+    async def create_elicitation(
+        self, message: str, mode: object, **kwargs: object
+    ) -> object:
+        self.elicitation_requests.append({"message": message, "mode": mode, **kwargs})
+        if self._elicitation_response is None:
+            raise ConnectionError("elicitation not configured")
+        return self._elicitation_response
 
 
 class FakeApprovalManager:
@@ -545,3 +559,171 @@ async def test_title_auth_and_fork(session_env, monkeypatch) -> None:
         ("rename", "nova-session-1", "Renamed"),
         ("fork", "nova-session-1", "m1"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_prompt_expands_workspace_slash_command(session_env, tmp_path) -> None:
+    from nova.acp.commands import expand_custom_command
+
+    commands = tmp_path / ".nova" / "commands"
+    commands.mkdir(parents=True)
+    (commands / "review.md").write_text(
+        'Review $1 carefully and respect "$2". Args: $ARGUMENTS',
+        encoding="utf-8",
+    )
+    assert (
+        expand_custom_command("[$1] [$2] [${3:-fallback}]", '"a b" c')
+        == "[a b] [c] [fallback]"
+    )
+    assert expand_custom_command("[${@:2:2}]", "one two three four") == "[two three]"
+
+    chat = FakeChatService([{"type": "finish"}])
+    agent = NovaAcpAgent(chat_service=chat)
+    conn = FakeConnection()
+    agent.on_connect(conn)
+    await agent.new_session(str(tmp_path))
+
+    await agent.prompt(
+        "nova-session-1",
+        [SimpleNamespace(text='/review "a b" c')],
+    )
+
+    request = chat.requests[-1]
+    assert request.message == ('Review a b carefully and respect "c". Args: "a b" c')
+    assert request.display_text == request.message
+
+
+@pytest.mark.asyncio
+async def test_prompt_uses_form_elicitation_for_ask_user(session_env) -> None:
+    from acp.schema import (
+        AcceptElicitationResponse,
+        ClientCapabilities,
+        ElicitationCapabilities,
+        ElicitationFormCapabilities,
+    )
+
+    from nova.acp.elicitation import build_elicitation_schema, parse_questions
+
+    questions = [
+        {
+            "id": "q1",
+            "header": "Mode",
+            "question": "Pick a mode",
+            "input_type": "select",
+            "options": [
+                {"label": "fast", "description": "quick"},
+                {"label": "safe", "description": "careful"},
+            ],
+            "multiple": False,
+            "required": True,
+            "default": "",
+        },
+        {
+            "id": "q2",
+            "header": "Name",
+            "question": "Your name?",
+            "input_type": "text",
+            "options": [],
+            "multiple": False,
+            "required": False,
+            "default": "Nova",
+        },
+    ]
+    schema = build_elicitation_schema(questions)
+    assert schema.required == ["q1"]
+    assert schema.properties is not None
+    assert schema.properties["q1"].enum == ["fast", "safe"]
+    assert parse_questions("not json") is None
+
+    input_part = {
+        "type": "data-nova-input-required",
+        "data": {"message": json.dumps({"questions": questions})},
+    }
+
+    class SequenceChatService(FakeChatService):
+        def __init__(self, turns: list[list[dict]]) -> None:
+            super().__init__([])
+            self.turns = turns
+
+        async def chat_stream_ai_sdk(self, request: object, **kwargs: object):
+            del kwargs
+            self.requests.append(request)
+            turn = self.turns[len(self.requests) - 1]
+            for part in turn:
+                yield _sse(part)
+
+    chat = SequenceChatService(
+        [
+            [input_part, {"type": "finish"}],
+            [{"type": "text-delta", "delta": "done"}, {"type": "finish"}],
+        ]
+    )
+    agent = NovaAcpAgent(chat_service=chat)
+    conn = FakeConnection(
+        elicitation_response=AcceptElicitationResponse(
+            action="accept", content={"q1": "fast", "q2": "Andy"}
+        )
+    )
+    agent.on_connect(conn)
+    await agent.initialize(
+        1,
+        client_capabilities=ClientCapabilities(
+            elicitation=ElicitationCapabilities(form=ElicitationFormCapabilities())
+        ),
+    )
+    await agent.new_session("/tmp")
+
+    result = await agent.prompt("nova-session-1", [SimpleNamespace(text="Please help")])
+
+    assert result.stop_reason == "end_turn"
+    assert len(chat.requests) == 2
+    assert chat.requests[1].message == (
+        "Q (q1): Pick a mode\nA: fast\n\nQ (q2): Your name?\nA: Andy"
+    )
+    assert len(conn.elicitation_requests) == 1
+    assert (
+        conn.elicitation_requests[0]["message"]
+        == "Nova needs your answers to continue."
+    )
+    chunks = [
+        update.content.text
+        for update in conn.updates
+        if isinstance(update, AgentMessageChunk)
+    ]
+    assert chunks == ["done"]
+
+
+@pytest.mark.asyncio
+async def test_ask_user_falls_back_to_text_without_elicitation(session_env) -> None:
+    from nova.acp.elicitation import format_questions_prompt
+
+    questions = [
+        {
+            "id": "q1",
+            "header": "Target",
+            "question": "Which branch?",
+            "input_type": "select",
+            "options": [{"label": "main", "description": "trunk"}],
+        }
+    ]
+    part = {
+        "type": "data-nova-input-required",
+        "data": {"message": json.dumps({"questions": questions})},
+    }
+    chat = FakeChatService([part, {"type": "finish"}])
+    agent = NovaAcpAgent(chat_service=chat)
+    conn = FakeConnection()
+    agent.on_connect(conn)
+    await agent.new_session("/tmp")
+
+    result = await agent.prompt("nova-session-1", [SimpleNamespace(text="Please help")])
+
+    assert result.stop_reason == "end_turn"
+    chunks = [
+        update.content.text
+        for update in conn.updates
+        if isinstance(update, AgentMessageChunk)
+    ]
+    assert chunks == [format_questions_prompt(questions)]
+    assert "Which branch?" in chunks[0]
+    assert "- main - trunk" in chunks[0]

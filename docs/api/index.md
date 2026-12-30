@@ -687,5 +687,6 @@ nova acp [--agent KEY] [--provider NAME] [--model NAME]
 
 - `initialize` negotiates ACP v1; `session/new` creates a Nova session bound to the client's `cwd`; `session/prompt` runs a Nova turn and streams ACP `session/update` notifications (message chunks, thought chunks, tool calls with edit diffs). Text, image and embedded text-resource prompt blocks are supported.
 - `session/request_permission` is bridged to Nova approvals (allow once/always, reject); `session/cancel` interrupts the turn; Nova permission modes map to ACP modes (`ask`, `acceptEdits`, `dontAsk`); `configOptions` exposes Nova's selectable models via `session/set_config_option`.
+- `ask_user` uses ACP form elicitation when the client advertises it and feeds the answers into a follow-up Nova turn; clients without elicitation get the questions as text.
 - `session/load`, `resume`, `list`, `close` reuse persisted Nova sessions. Logs go to the Nova log file, not stdout.
-- Not yet supported: ACP client `fs/*` / `terminal/*` callbacks, ACP-supplied `mcpServers`, and structured `ask_user` forms. Nova tools run in the server-side workspace; `ask_user` is returned as text.
+- Not yet supported: ACP client `fs/*` / `terminal/*` callbacks and ACP-supplied `mcpServers`. Nova tools run in the server-side workspace.

@@ -29,6 +29,7 @@ from acp.schema import (
     CloseSessionResponse,
     ConfigOptionUpdate,
     DeleteSessionResponse,
+    ElicitationFormSessionMode,
     ForkSessionResponse,
     Implementation,
     ListSessionsResponse,
@@ -55,13 +56,21 @@ from acp.schema import (
     ToolCallUpdate,
 )
 
+from nova.acp.commands import expand_slash_command
+from nova.acp.elicitation import (
+    build_elicitation_schema,
+    format_question_answers,
+    format_questions_prompt,
+    parse_questions,
+    supports_form_elicitation,
+)
 from nova.acp.events import AcpEventTranslator, tool_kind
 from nova.server.ai_sdk_frames import iter_parts
 from nova.server.chat_service import ChatService
 from nova.server.schemas import AttachmentData, ChatRequest
 from nova.server.session_service import SessionService
 from nova.session.manager import get_session_manager
-from nova.settings import Settings, get_settings
+from nova.settings import Settings, get_settings, nova_home
 from nova.tools.approval import ApprovalManager, get_approval_manager
 from nova.version import __version__
 
@@ -127,6 +136,7 @@ class NovaAcpAgent:
         self._reasoning_effort = reasoning_effort
         self._approval_manager = approval_manager
         self._conn: Client | None = None
+        self._elicitation_form = False
         self._sessions: dict[str, _AcpSession] = {}
 
     def _resolved_settings(self) -> Settings:
@@ -177,7 +187,8 @@ class NovaAcpAgent:
         Returns protocol v1; remote/HTTP extras and client fs/terminal
         bridging are not advertised yet.
         """
-        del protocol_version, client_capabilities, client_info, kwargs
+        del protocol_version, client_info, kwargs
+        self._elicitation_form = supports_form_elicitation(client_capabilities)
         return InitializeResponse(
             protocol_version=PROTOCOL_VERSION,
             agent_capabilities=AgentCapabilities(
@@ -576,63 +587,151 @@ class NovaAcpAgent:
         text, attachments = _prompt_parts(prompt)
         if not text.strip() and not attachments:
             raise RequestError.invalid_params({"prompt": "empty prompt"})
+        text = expand_slash_command(text, Path(state.cwd), nova_home())
         async with state.lock:
             state.cancel.clear()
-            translator = AcpEventTranslator(state.cwd)
-            request = ChatRequest(
-                session_id=session_id,
-                message=text,
-                display_text=text,
-                agent_key=state.agent_key,
-                provider=state.provider,
-                model=state.model,
-                reasoning_effort=state.reasoning_effort,
-                workspace_dir=state.cwd,
-                permission_mode=state.mode,
-                attachments=attachments,
+            turn_text = text
+            turn_attachments = attachments
+            while True:
+                translator = AcpEventTranslator(state.cwd)
+                request = ChatRequest(
+                    session_id=session_id,
+                    message=turn_text,
+                    display_text=turn_text,
+                    agent_key=state.agent_key,
+                    provider=state.provider,
+                    model=state.model,
+                    reasoning_effort=state.reasoning_effort,
+                    workspace_dir=state.cwd,
+                    permission_mode=state.mode,
+                    attachments=turn_attachments,
+                )
+                stream = self._service().chat_stream_ai_sdk(request, origin="user")
+                stop_reason: Literal[
+                    "end_turn",
+                    "max_tokens",
+                    "max_turn_requests",
+                    "refusal",
+                    "cancelled",
+                ] = "end_turn"
+                pending_input: dict[str, Any] | None = None
+                try:
+                    async for part in iter_parts(stream):
+                        kind = str(part.get("type") or "")
+                        if kind == "data-nova-approval-required":
+                            await self._handle_approval(state, session_id, part)
+                            continue
+                        if kind == "data-nova-input-required":
+                            pending_input = part
+                            if not self._elicitation_form:
+                                await self._send_input_fallback(session_id, part)
+                            continue
+                        for update in translator.translate(part):
+                            await self._send_update(session_id, update)
+                        if kind == "tool-output-available":
+                            tool_call_id = str(part.get("toolCallId") or "")
+                            if translator.tool_name(tool_call_id) in (
+                                "plan_write",
+                                "plan_update",
+                            ):
+                                await self._emit_plan(session_id)
+                        if kind == "finish":
+                            stop_reason = "end_turn"
+                        elif kind == "abort":
+                            stop_reason = "cancelled"
+                        elif kind == "error":
+                            message = str(part.get("errorText") or "Agent error")
+                            raise RequestError(-32603, message)
+                finally:
+                    await stream.aclose()
+                if state.cancel.is_set():
+                    return PromptResponse(stop_reason="cancelled")
+                if pending_input is not None and self._elicitation_form:
+                    follow_up = await self._resolve_input_questions(
+                        state, session_id, pending_input
+                    )
+                    if state.cancel.is_set():
+                        return PromptResponse(stop_reason="cancelled")
+                    if follow_up is not None:
+                        turn_text = follow_up
+                        turn_attachments = []
+                        continue
+                return PromptResponse(stop_reason=stop_reason)
+
+    async def _send_input_fallback(self, session_id: str, part: dict[str, Any]) -> None:
+        """Send ask_user questions as text when elicitation is unavailable."""
+        data = part.get("data")
+        message = data.get("message") if isinstance(data, dict) else ""
+        if not message or self._conn is None:
+            return
+        questions = parse_questions(str(message))
+        rendered = format_questions_prompt(questions) if questions else str(message)
+        await self._send_update(
+            session_id,
+            AgentMessageChunk(content=TextContentBlock(text=rendered)),
+        )
+
+    async def _resolve_input_questions(
+        self,
+        state: _AcpSession,
+        session_id: str,
+        part: dict[str, Any],
+    ) -> str | None:
+        """Ask structured questions through ACP elicitation and format answers."""
+        if self._conn is None:
+            await self._send_input_fallback(session_id, part)
+            return None
+        data = part.get("data")
+        raw_message = data.get("message") if isinstance(data, dict) else ""
+        questions = parse_questions(str(raw_message or ""))
+        if not questions:
+            await self._send_input_fallback(session_id, part)
+            return None
+        schema = build_elicitation_schema(questions)
+        first_question = str(questions[0].get("question") or "").strip()
+        prompt_message = (
+            first_question
+            if len(questions) == 1 and first_question
+            else "Nova needs your answers to continue."
+        )
+        mode = ElicitationFormSessionMode(
+            session_id=session_id,
+            requested_schema=schema,
+        )
+        elicit_task = asyncio.create_task(
+            self._conn.create_elicitation(message=prompt_message, mode=mode)
+        )
+        cancel_task = asyncio.create_task(state.cancel.wait())
+        try:
+            done, _ = await asyncio.wait(
+                {elicit_task, cancel_task},
+                return_when=asyncio.FIRST_COMPLETED,
             )
-            stream = self._service().chat_stream_ai_sdk(request, origin="user")
-            stop_reason: Literal[
-                "end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"
-            ] = "end_turn"
+            if cancel_task in done and elicit_task not in done:
+                elicit_task.cancel()
+                await asyncio.gather(elicit_task, return_exceptions=True)
+                return None
             try:
-                async for part in iter_parts(stream):
-                    kind = str(part.get("type") or "")
-                    if kind == "data-nova-approval-required":
-                        await self._handle_approval(state, session_id, part)
-                        continue
-                    if kind == "data-nova-input-required":
-                        data = part.get("data")
-                        message = data.get("message") if isinstance(data, dict) else ""
-                        if message:
-                            await self._send_update(
-                                session_id,
-                                AgentMessageChunk(
-                                    content=TextContentBlock(text=str(message))
-                                ),
-                            )
-                        continue
-                    for update in translator.translate(part):
-                        await self._send_update(session_id, update)
-                    if kind == "tool-output-available":
-                        tool_call_id = str(part.get("toolCallId") or "")
-                        if translator.tool_name(tool_call_id) in (
-                            "plan_write",
-                            "plan_update",
-                        ):
-                            await self._emit_plan(session_id)
-                    if kind == "finish":
-                        stop_reason = "end_turn"
-                    elif kind == "abort":
-                        stop_reason = "cancelled"
-                    elif kind == "error":
-                        message = str(part.get("errorText") or "Agent error")
-                        raise RequestError(-32603, message)
-            finally:
-                await stream.aclose()
-            if state.cancel.is_set():
-                stop_reason = "cancelled"
-            return PromptResponse(stop_reason=stop_reason)
+                response = elicit_task.result()
+            except Exception:
+                log.warning(
+                    "ACP elicitation failed for session %s; falling back to text",
+                    session_id,
+                    exc_info=True,
+                )
+                await self._send_input_fallback(session_id, part)
+                return None
+        except asyncio.CancelledError:
+            raise
+        finally:
+            cancel_task.cancel()
+            if not elicit_task.done():
+                elicit_task.cancel()
+            await asyncio.gather(cancel_task, elicit_task, return_exceptions=True)
+        cancelled = getattr(response, "action", None) != "accept"
+        content = getattr(response, "content", None)
+        answers = content if isinstance(content, dict) else {}
+        return format_question_answers(questions, answers, cancelled=cancelled)
 
     async def _send_update(self, session_id: str, update: Any) -> None:
         if self._conn is None:

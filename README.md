@@ -150,11 +150,11 @@ Local ACP command** and set the command to `nova` with argument `acp` (add
 Implemented today: initialize/capabilities, session new/load/resume/list/close,
 prompt streaming with message/thought/tool-call updates and edit diffs, image and
 embedded-resource prompt blocks, ACP permission prompts bridged to Nova approvals,
-`configOptions` model selection, cancel, and Nova permission modes (`ask` /
-`acceptEdits` / `dontAsk`). Not yet bridged: ACP client `fs/*` and
-`terminal/*` callbacks, ACP-supplied `mcpServers`, and structured `ask_user`
-forms; tools run in Nova's server-side workspace and `ask_user` is delivered as
-text.
+`configOptions` model selection, cancel, Nova permission modes (`ask` /
+`acceptEdits` / `dontAsk`), and structured `ask_user` through ACP form
+elicitation when the client advertises it (text fallback otherwise). Not yet
+bridged: ACP client `fs/*` and `terminal/*` callbacks, and ACP-supplied
+`mcpServers`; tools run in Nova's server-side workspace.
 
 ## Why Nova
 
