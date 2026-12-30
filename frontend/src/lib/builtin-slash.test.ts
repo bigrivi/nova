@@ -210,6 +210,19 @@ describe("parseLoopSetArgs (TUI parity)", () => {
         ).toMatchObject({ until_command: "test -f /tmp/ok" });
     });
 
+    it("strips outer quotes and keeps flag-like text inside quotes", () => {
+        const parsed = parseLoopSetArgs(
+            '30s "check status --until now" --until-cmd "grep -q READY status.txt" --times 20',
+        );
+        expect(parsed).toMatchObject({
+            prompt: "check status --until now",
+            interval_seconds: 30,
+            until_command: "grep -q READY status.txt",
+            times_limit: 20,
+        });
+        expect(parsed.until_condition).toBeUndefined();
+    });
+
     it("throws the usage line on malformed flags", () => {
         expect(() => parseLoopSetArgs("poll CI --times")).toThrow(LOOP_USAGE);
         expect(() => parseLoopSetArgs("poll CI --times 0")).toThrow(LOOP_USAGE);

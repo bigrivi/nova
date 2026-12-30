@@ -198,6 +198,19 @@ describe("parseLoopSetArgs", () => {
         expect(parsed.prompt).toBe("poll CI");
     });
 
+    test("quoted prompt and flag values strip outer quotes", () => {
+        const parsed = parseLoopSetArgs(
+            '30s "check status --until now" --until-cmd "grep -q READY status.txt" --times 20',
+        );
+        expect(parsed).toMatchObject({
+            prompt: "check status --until now",
+            interval_seconds: 30,
+            until_command: "grep -q READY status.txt",
+            times_limit: 20,
+        });
+        expect("until_condition" in parsed).toBe(false);
+    });
+
     test("--until stops at the next recognized flag", () => {
         const parsed = parseLoopSetArgs(
             "5m poll CI --until CI is green --times 99",

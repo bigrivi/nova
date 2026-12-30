@@ -147,6 +147,53 @@ const LOOP_FLAG_TOKENS = new Set([
     "--until-cmd",
 ]);
 
+/** Split `/loop` arguments shell-style: quotes group text and hide flags. */
+function tokenizeLoopArgs(raw: string): string[] {
+    const tokens: string[] = [];
+    let current = "";
+    let quote: '"' | "'" | null = null;
+    let active = false;
+    for (let i = 0; i < raw.length; i++) {
+        const ch = raw[i]!;
+        if (quote !== null) {
+            if (ch === "\\" && quote === '"' && i + 1 < raw.length) {
+                current += raw[++i];
+                active = true;
+                continue;
+            }
+            if (ch === quote) {
+                quote = null;
+                continue;
+            }
+            current += ch;
+            active = true;
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            quote = ch;
+            active = true;
+            continue;
+        }
+        if (/\s/.test(ch)) {
+            if (active) {
+                tokens.push(current);
+                current = "";
+                active = false;
+            }
+            continue;
+        }
+        if (ch === "\\" && i + 1 < raw.length) {
+            current += raw[++i];
+            active = true;
+            continue;
+        }
+        current += ch;
+        active = true;
+    }
+    if (active) tokens.push(current);
+    return tokens;
+}
+
 function isKnownLoopFlag(token: string): boolean {
     const lowered = token.toLowerCase();
     return LOOP_FLAG_TOKENS.has(lowered) || lowered.startsWith("--times=");
@@ -160,7 +207,7 @@ export function parseLoopSetArgs(rawArgs: string): NovaLoopSetPayload {
     let untilCondition = "";
     let untilCommand = "";
     const rest: string[] = [];
-    const tokens = rawArgs.split(/\s+/).filter(Boolean);
+    const tokens = tokenizeLoopArgs(rawArgs);
     for (let i = 0; i < tokens.length; i++) {
         const token = tokens[i]!;
         const lowered = token.toLowerCase();
