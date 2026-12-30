@@ -50,6 +50,7 @@ function makeHarness(options: HarnessOptions = {}) {
         model: "gpt",
         agentKey: "main",
         reasoningEffort: null,
+        permissionMode: "ask",
         ...options.route,
     };
 
@@ -157,7 +158,11 @@ describe("stream-controller regenerate", () => {
     const complete = { type: "complete", reason: "stop" } as const;
 
     it("replaces the last answer and streams the regenerate turn", async () => {
-        const h = makeHarness({ currentThreadId: "s1", sessionId: "s1" });
+        const h = makeHarness({
+            currentThreadId: "s1",
+            sessionId: "s1",
+            route: { permissionMode: "dontAsk" },
+        });
         h.messages.s1 = [
             fromThreadMessageLike(
                 { role: "user", content: [{ type: "text", text: "hi" }] },
@@ -179,6 +184,7 @@ describe("stream-controller regenerate", () => {
         expect(args.regenerate).toBe(true);
         expect(args.sessionId).toBe("s1");
         expect(args.message).toBe("");
+        expect(args.permissionMode).toBe("dontAsk");
 
         const messages = h.messages.s1 ?? [];
         expect(messages.map((message) => message.role)).toEqual([
@@ -239,6 +245,7 @@ describe("stream-controller submit", () => {
                 model: "claude",
                 agentKey: "main",
                 reasoningEffort: "high",
+                permissionMode: "acceptEdits",
             },
         });
         void h.controller.submit("hello");
@@ -264,6 +271,7 @@ describe("stream-controller submit", () => {
         expect(args?.model).toBe("claude");
         expect(args?.agentKey).toBe("main");
         expect(args?.reasoningEffort).toBe("high");
+        expect(args?.permissionMode).toBe("acceptEdits");
         expect(args?.resumeFromSequence).toBeNull();
 
         h.finish();
@@ -338,6 +346,8 @@ describe("stream-controller resume", () => {
         const args = h.lastArgs();
         expect(args?.sessionId).toBe("s2");
         expect(args?.resumeFromSequence).toBe(7);
+        // A resumed tail keeps the turn's original snapshot, not a new mode.
+        expect(args?.permissionMode).toBeNull();
         h.finish();
     });
 

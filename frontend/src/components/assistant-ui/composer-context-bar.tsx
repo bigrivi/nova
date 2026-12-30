@@ -14,6 +14,7 @@ import {
     ModelSelectorTrigger,
     type ModelOption,
 } from "./elements/model-selector";
+import { PermissionModeSelector } from "./elements/permission-mode-selector";
 
 function chattable(agents: NovaAgent[]): NovaAgent[] {
     return agents.filter((agent) =>
@@ -133,6 +134,11 @@ export function ComposerContextBar({
                         selectedAgentKey={selectedAgentKey}
                         onSelect={onSelectAgent}
                     />
+                    <span
+                        aria-hidden
+                        className="mx-[7px] ml-[5px] h-3.5 w-px shrink-0 bg-border"
+                    />
+                    <PermissionModeSelector />
                 </div>
             );
         }
@@ -168,6 +174,11 @@ export function ComposerContextBar({
                         <X className="size-2.5" />
                     </button>
                 </span>
+                <span
+                    aria-hidden
+                    className="mx-[7px] ml-[5px] h-3.5 w-px shrink-0 bg-border"
+                />
+                <PermissionModeSelector />
             </div>
         );
     }
@@ -207,6 +218,11 @@ export function ComposerContextBar({
                     </span>
                 </>
             ) : null}
+            <span
+                aria-hidden
+                className="mx-[7px] ml-[5px] h-3.5 w-px shrink-0 bg-border"
+            />
+            <PermissionModeSelector />
         </div>
     );
 }

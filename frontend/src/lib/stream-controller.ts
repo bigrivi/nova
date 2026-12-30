@@ -5,6 +5,7 @@ import type { ThreadMessageLike } from "@assistant-ui/react";
 import type { ApprovalPending } from "../stores/approval-store";
 import type { ActiveAskUser } from "../stores/ask-user-store";
 import type { ContextUsage } from "../stores/context-usage-store";
+import type { PermissionMode } from "../stores/permission-store";
 import type { RetryState } from "../stores/reasoning-store";
 import type { NovaAttachmentData, NovaThreadSummary } from "../types/nova";
 import i18n from "../i18n";
@@ -40,6 +41,7 @@ export interface StreamRoute {
     model: string | null;
     agentKey: string;
     reasoningEffort: string | null;
+    permissionMode: PermissionMode;
 }
 
 /**
@@ -184,6 +186,7 @@ export function createStreamController(
         model: string | null;
         agentKey: string | null;
         reasoningEffort?: string | null;
+        permissionMode?: PermissionMode | null;
         attachments?: NovaAttachmentData[];
         resumeFromSequence: number | null;
         regenerate?: boolean;
@@ -214,6 +217,7 @@ export function createStreamController(
                 model: args.model,
                 agentKey: args.agentKey,
                 reasoningEffort: args.reasoningEffort ?? null,
+                permissionMode: args.permissionMode ?? null,
                 projectId: args.projectId,
                 attachments: args.attachments,
                 signal: controller.signal,
@@ -363,6 +367,7 @@ export function createStreamController(
             provider: null,
             model: null,
             agentKey: null,
+            permissionMode: deps.getRoute().permissionMode,
             resumeFromSequence: null,
             regenerate: true,
         });
@@ -447,6 +452,7 @@ export function createStreamController(
             model: route.model,
             agentKey: route.agentKey,
             reasoningEffort: route.reasoningEffort,
+            permissionMode: route.permissionMode,
             attachments,
             resumeFromSequence: null,
         });

@@ -34,6 +34,10 @@ import type {
     NovaSlashCommands,
     NovaStreamEvent,
 } from "../types/nova";
+import {
+    normalizeMode,
+    type PermissionMode,
+} from "../stores/permission-store";
 import { getAuthHeader, notifyUnauthorized } from "./auth";
 import { extractSessionId, parseSseFrame } from "./thread-stream";
 
@@ -45,6 +49,8 @@ type StreamChatOptions = {
     message: string;
     /** Reasoning level for this turn; validated server-side. */
     reasoningEffort?: string | null;
+    /** Permission mode for this turn; one of the three valid literals. */
+    permissionMode?: PermissionMode | null;
     sessionId?: string | null;
     provider?: string | null;
     model?: string | null;
@@ -211,6 +217,23 @@ export type HealthStatus = {
     mode: string;
     version?: string | null;
 };
+
+/**
+ * The permission mode configured on the server (`GET /api/permissions`).
+ *
+ * Never throws: an unreachable server or an unrecognized mode normalizes to
+ * "ask", the safest default and the store's initial value.
+ */
+export async function getPermissions(): Promise<PermissionMode> {
+    try {
+        const payload = await parseJson<{ mode?: string | null }>(
+            await apiFetch("/api/permissions"),
+        );
+        return normalizeMode(payload.mode ?? null);
+    } catch {
+        return "ask";
+    }
+}
 
 /** Backend version for the sidebar badge; null when unreachable. */
 export async function fetchAppVersion(): Promise<string | null> {
@@ -1168,6 +1191,7 @@ async function runStreamOnce(
                       provider: options.provider || undefined,
                       model: options.model || undefined,
                       reasoning_effort: options.reasoningEffort || undefined,
+                      permission_mode: options.permissionMode || undefined,
                   }
                 : {
                       message: options.message,
@@ -1176,6 +1200,7 @@ async function runStreamOnce(
                       model: options.model || undefined,
                       agent_key: options.agentKey || undefined,
                       reasoning_effort: options.reasoningEffort || undefined,
+                      permission_mode: options.permissionMode || undefined,
                       workspace_dir: options.workspaceDir || undefined,
                       project_id: options.projectId || undefined,
                       attachments: options.attachments || [],

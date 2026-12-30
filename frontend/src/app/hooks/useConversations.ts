@@ -24,6 +24,7 @@ import {
     HISTORY_PAGE_LIMIT,
     useConversationStore,
 } from "../../stores/conversation-store";
+import { usePermissionStore } from "../../stores/permission-store";
 import { useTodoStore } from "../../stores/todo-store";
 import type {
     NovaAttachmentData,
@@ -145,6 +146,7 @@ export function useConversations(deps: ConversationDeps): Conversations {
             model: selectedModel?.model || null,
             agentKey: current.selectedAgentKey,
             reasoningEffort: current.getReasoningEffort?.() ?? null,
+            permissionMode: usePermissionStore.getState().mode,
         };
     }, []);
 
