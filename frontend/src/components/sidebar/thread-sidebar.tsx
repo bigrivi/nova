@@ -771,7 +771,7 @@ export const ThreadSidebar = memo(function ThreadSidebar(
                 <button type="button" onClick={dispatch.newThread} disabled={false} className="flex w-full items-center gap-2 rounded-[9px] border border-border bg-card px-3 py-2 text-[13.5px] font-medium hover:border-brand hover:text-brand disabled:opacity-50"><PlusIcon className="size-[15px]" />{t("threadList.newChat")}</button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-(--sidebar-gutter) pb-3">
-                <Section title={t("sidebar.pinned")} collapsed={collapsedSections.has("pinned")} onToggle={() => toggleSection("pinned")} empty={groups.pinned.length === 0 ? t("sidebar.noPinned") : null}>{allRows(groups.pinned)}</Section>
+                <Section title={t("sidebar.pinned")} collapsed={collapsedSections.has("pinned")} onToggle={() => toggleSection("pinned")} empty={groups.pinned.length === 0 ? t("sidebar.noPinned") : null}>{pagedRows("pinned", groups.pinned)}</Section>
                 <Section
                     title={t("sidebar.projects")}
                     collapsed={collapsedSections.has("projects")}
@@ -804,7 +804,7 @@ export const ThreadSidebar = memo(function ThreadSidebar(
                             dispatch={dispatch}
                             onToggle={toggleProject}
                         >
-                            {allRows(project.threads)}
+                            {pagedRows(`project:${project.id}`, project.threads)}
                         </ProjectRow>
                     ))}
                 </Section>

@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "../../i18n";
-import type { NovaThreadSummary } from "../../types/nova";
+import type { NovaProject, NovaThreadSummary } from "../../types/nova";
 import { ThreadSidebar, type SidebarDispatch } from "./thread-sidebar";
 
 const downloadSessionExport = vi.hoisted(() => vi.fn(async () => "my-chat.md"));
@@ -117,5 +117,62 @@ describe("ThreadSidebar export action", () => {
             "ses_123456789",
             "jsonl",
         );
+    });
+});
+
+function manyThreads(prefix: string, overrides: Partial<NovaThreadSummary>) {
+    return Array.from({ length: 21 }, (_, index) => ({
+        ...thread,
+        id: `${prefix}_${index + 1}`,
+        title: `${prefix} ${index + 1}`,
+        ...overrides,
+    }));
+}
+
+function renderSidebar(
+    threads: NovaThreadSummary[],
+    projects: NovaProject[],
+) {
+    return render(
+        <ThreadSidebar
+            threads={threads}
+            projects={projects}
+            appVersion={null}
+            dispatch={dispatch()}
+        />,
+    );
+}
+
+describe("ThreadSidebar paging", () => {
+    it("shows PAGE_SIZE pinned rows, then reveals more on click", () => {
+        renderSidebar(manyThreads("Pinned", { pinned: true }), []);
+
+        expect(screen.getByText("Pinned 20")).toBeTruthy();
+        expect(screen.queryByText("Pinned 21")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Show 1 more" }));
+
+        expect(screen.getByText("Pinned 21")).toBeTruthy();
+        expect(screen.queryByText("Show 1 more")).toBeNull();
+    });
+
+    it("shows PAGE_SIZE project rows, then reveals more on click", () => {
+        const project: NovaProject = {
+            id: "proj_1",
+            name: "Alpha",
+            path: "/code/alpha",
+            created_at: Date.now(),
+            updated_at: Date.now(),
+        };
+        renderSidebar(
+            manyThreads("Project", { project_id: "proj_1" }),
+            [project],
+        );
+
+        expect(screen.getByText("Project 20")).toBeTruthy();
+        expect(screen.queryByText("Project 21")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Show 1 more" }));
+
+        expect(screen.getByText("Project 21")).toBeTruthy();
+        expect(screen.queryByText("Show 1 more")).toBeNull();
     });
 });
