@@ -73,7 +73,7 @@ export function PermissionModeSelector() {
                     type="button"
                     aria-label={`${permissionLabel} · ${label}`}
                     title={`${permissionLabel} · ${label} — ${description}`}
-                    className="inline-flex h-8 min-w-0 shrink items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-weak-strong transition-colors hover:bg-muted-foreground/15 hover:text-foreground focus:bg-accent/60 focus:text-primary focus-visible:outline-none"
+                    className="inline-flex h-auto min-w-0 shrink items-center gap-1.5 rounded-full px-[7px] py-[2px] text-[12.5px] font-medium text-weak-strong transition-colors hover:bg-muted-foreground/15 hover:text-foreground focus:bg-accent/60 focus:text-primary focus-visible:outline-none"
                 >
                     <span className="truncate">
                         <span className="text-weak-strong">
