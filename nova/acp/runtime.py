@@ -21,6 +21,7 @@ async def run_acp(
     agent_key: str = "main",
     provider: str | None = None,
     model: str | None = None,
+    reasoning_effort: str | None = None,
 ) -> None:
     """Run Nova as an ACP Agent over stdin/stdout.
 
@@ -32,6 +33,7 @@ async def run_acp(
         agent_key: Default Nova agent key for new ACP sessions.
         provider: Optional provider override for ACP turns.
         model: Optional model override for ACP turns.
+        reasoning_effort: Optional reasoning effort override for ACP turns.
     """
     resolved = settings or get_settings()
     configure_logging(resolved, console=False)
@@ -40,6 +42,7 @@ async def run_acp(
         agent_key=agent_key,
         provider=provider,
         model=model,
+        reasoning_effort=reasoning_effort,
     )
     try:
         await run_agent(cast(Agent, agent))

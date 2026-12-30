@@ -686,6 +686,7 @@ def main() -> None:
                     agent_key=args.agent,
                     provider=args.provider,
                     model=args.model,
+                    reasoning_effort=args.effort,
                 )
             )
             return

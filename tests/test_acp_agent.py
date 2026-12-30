@@ -266,10 +266,18 @@ async def test_set_session_mode(session_env) -> None:
 async def test_config_options_expose_and_switch_model(session_env, monkeypatch) -> None:
     rows = [
         SimpleNamespace(
-            provider="p1", model="m1", provider_name="Provider One", label="M1"
+            provider="p1",
+            model="m1",
+            provider_name="Provider One",
+            label="M1",
+            efforts=["low", "high"],
         ),
         SimpleNamespace(
-            provider="p2", model="m2", provider_name="Provider Two", label="M2"
+            provider="p2",
+            model="m2",
+            provider_name="Provider Two",
+            label="M2",
+            efforts=["high"],
         ),
     ]
     monkeypatch.setattr(
@@ -286,15 +294,25 @@ async def test_config_options_expose_and_switch_model(session_env, monkeypatch) 
     assert option.id == "model"
     assert option.current_value == "p1:m1"
     assert [item.value for item in option.options] == ["p1:m1", "p2:m2"]
+    assert created.config_options[1].id == "reasoning_effort"
+    assert [item.value for item in created.config_options[1].options] == [
+        "default",
+        "low",
+        "high",
+    ]
 
     changed = await agent.set_config_option("model", "nova-session-1", "p2:m2")
     assert changed.config_options is not None
     assert changed.config_options[0].current_value == "p2:m2"
     assert any(type(update).__name__ == "ConfigOptionUpdate" for update in conn.updates)
 
+    effort = await agent.set_config_option("reasoning_effort", "nova-session-1", "high")
+    assert effort.config_options[1].current_value == "high"
+
     await agent.prompt("nova-session-1", [SimpleNamespace(text="hi")])
     assert chat.requests[-1].provider == "p2"
     assert chat.requests[-1].model == "m2"
+    assert chat.requests[-1].reasoning_effort == "high"
 
 
 def test_plan_entries_maps_nova_statuses() -> None:

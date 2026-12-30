@@ -82,6 +82,7 @@ class _AcpSession:
     mode: str = "ask"
     provider: str | None = None
     model: str | None = None
+    reasoning_effort: str | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     pending_approvals: set[str] = field(default_factory=set)
@@ -104,6 +105,7 @@ class NovaAcpAgent:
         agent_key: str = "main",
         provider: str | None = None,
         model: str | None = None,
+        reasoning_effort: str | None = None,
         approval_manager: ApprovalManager | None = None,
     ) -> None:
         """Create the ACP agent adapter.
@@ -114,6 +116,7 @@ class NovaAcpAgent:
             agent_key: Nova agent key used for sessions created over ACP.
             provider: Optional provider override for turns.
             model: Optional model override for turns.
+            reasoning_effort: Optional reasoning effort override for turns.
             approval_manager: Optional approval manager (tests inject a fake).
         """
         self._settings = settings
@@ -121,6 +124,7 @@ class NovaAcpAgent:
         self._agent_key = agent_key
         self._provider = provider
         self._model = model
+        self._reasoning_effort = reasoning_effort
         self._approval_manager = approval_manager
         self._conn: Client | None = None
         self._sessions: dict[str, _AcpSession] = {}
@@ -221,6 +225,7 @@ class NovaAcpAgent:
             agent_key=self._agent_key,
             provider=self._provider,
             model=self._model,
+            reasoning_effort=self._reasoning_effort,
         )
         _apply_config_options(state, config_options)
         self._ensure_model_selection(state)
@@ -255,6 +260,7 @@ class NovaAcpAgent:
                 agent_key=session.agent_key or self._agent_key,
                 provider=self._provider,
                 model=self._model,
+                reasoning_effort=self._reasoning_effort,
             )
             _apply_config_options(existing, config_options)
             self._sessions[session_id] = existing
@@ -330,6 +336,7 @@ class NovaAcpAgent:
             agent_key=self._agent_key,
             provider=self._provider,
             model=self._model,
+            reasoning_effort=self._reasoning_effort,
         )
         self._ensure_model_selection(state)
         return SessionOptionsResponse(
@@ -392,6 +399,9 @@ class NovaAcpAgent:
             mode=source.mode if source else "ask",
             provider=source.provider if source else self._provider,
             model=source.model if source else self._model,
+            reasoning_effort=source.reasoning_effort
+            if source
+            else self._reasoning_effort,
         )
         _apply_config_options(state, config_options)
         self._ensure_model_selection(state)
@@ -449,9 +459,14 @@ class NovaAcpAgent:
         state = self._sessions.get(session_id)
         if state is None:
             raise RequestError.session_not_found(session_id)
-        if config_id != "model" or not isinstance(value, str):
+        if not isinstance(value, str):
             raise RequestError.invalid_params({"configId": config_id})
-        self._apply_model_value(state, value)
+        if config_id == "model":
+            self._apply_model_value(state, value)
+        elif config_id == "reasoning_effort":
+            state.reasoning_effort = None if value == "default" else value
+        else:
+            raise RequestError.invalid_params({"configId": config_id})
         options = self._config_options(state)
         if self._conn is not None:
             await self._conn.session_update(
@@ -463,12 +478,13 @@ class NovaAcpAgent:
     def _config_options(self, state: _AcpSession) -> list[Any]:
         from nova.registry.selection import selectable_models
 
+        rows = selectable_models(self._resolved_settings())
         options = [
             SessionConfigSelectOption(
                 value=f"{row.provider}:{row.model}",
                 name=f"{row.provider_name} / {row.label}",
             )
-            for row in selectable_models(self._resolved_settings())
+            for row in rows
         ]
         if not options:
             return []
@@ -479,7 +495,7 @@ class NovaAcpAgent:
         )
         if not any(option.value == current for option in options):
             current = options[0].value
-        return [
+        result: list[Any] = [
             SessionConfigOptionSelect(
                 id="model",
                 name="Model",
@@ -489,6 +505,32 @@ class NovaAcpAgent:
                 options=options,
             )
         ]
+        selected = next(
+            (row for row in rows if f"{row.provider}:{row.model}" == current),
+            None,
+        )
+        efforts = list(getattr(selected, "efforts", []) or []) if selected else []
+        if efforts:
+            effort_options = [
+                SessionConfigSelectOption(value="default", name="Default")
+            ] + [
+                SessionConfigSelectOption(value=effort, name=effort)
+                for effort in efforts
+            ]
+            effort_current = state.reasoning_effort or "default"
+            if not any(item.value == effort_current for item in effort_options):
+                effort_current = "default"
+            result.append(
+                SessionConfigOptionSelect(
+                    id="reasoning_effort",
+                    name="Reasoning effort",
+                    description="Reasoning effort for Nova turns in this session",
+                    category="thought_level",
+                    current_value=effort_current,
+                    options=effort_options,
+                )
+            )
+        return result
 
     def _ensure_model_selection(self, state: _AcpSession) -> None:
         if state.provider and state.model:
@@ -544,6 +586,7 @@ class NovaAcpAgent:
                 agent_key=state.agent_key,
                 provider=state.provider,
                 model=state.model,
+                reasoning_effort=state.reasoning_effort,
                 workspace_dir=state.cwd,
                 permission_mode=state.mode,
                 attachments=attachments,
@@ -768,11 +811,14 @@ def _apply_config_options(state: _AcpSession, config_options: list[Any] | None) 
         value = getattr(item, "value", None)
         if value is None and isinstance(item, dict):
             value = item.get("value")
-        if config_id == "model" and isinstance(value, str):
-            provider, sep, model = value.partition(":")
-            if sep and provider and model:
-                state.provider = provider
-                state.model = model
+        if isinstance(value, str):
+            if config_id == "model":
+                provider, sep, model = value.partition(":")
+                if sep and provider and model:
+                    state.provider = provider
+                    state.model = model
+            elif config_id == "reasoning_effort":
+                state.reasoning_effort = None if value == "default" else value
 
 
 def _prompt_parts(prompt: list[Any]) -> tuple[str, list[AttachmentData]]:

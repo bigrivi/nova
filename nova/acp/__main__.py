@@ -13,12 +13,14 @@ def main() -> None:
     parser.add_argument("--agent", default="main", help="Nova agent key")
     parser.add_argument("--provider", default=None, help="Provider override")
     parser.add_argument("--model", default=None, help="Model override")
+    parser.add_argument("--effort", default=None, help="Reasoning effort override")
     args = parser.parse_args()
     asyncio.run(
         run_acp(
             agent_key=args.agent,
             provider=args.provider,
             model=args.model,
+            reasoning_effort=args.effort,
         )
     )
 
