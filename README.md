@@ -148,9 +148,10 @@ Local ACP command** and set the command to `nova` with argument `acp` (add
 `python -m nova.acp` is equivalent.
 
 Implemented today: initialize/capabilities, session new/load/resume/list/close,
-prompt streaming with message/thought/tool-call updates and edit diffs, ACP
-permission prompts bridged to Nova approvals, `configOptions` model selection,
-cancel, and Nova permission modes (`ask` / `acceptEdits` / `dontAsk`). Not yet bridged: ACP client `fs/*` and
+prompt streaming with message/thought/tool-call updates and edit diffs, image and
+embedded-resource prompt blocks, ACP permission prompts bridged to Nova approvals,
+`configOptions` model selection, cancel, and Nova permission modes (`ask` /
+`acceptEdits` / `dontAsk`). Not yet bridged: ACP client `fs/*` and
 `terminal/*` callbacks, ACP-supplied `mcpServers`, and structured `ask_user`
 forms; tools run in Nova's server-side workspace and `ask_user` is delivered as
 text.

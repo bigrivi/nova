@@ -32,6 +32,7 @@ from acp.schema import (
     ListSessionsResponse,
     PermissionOption,
     PlanEntry,
+    PromptCapabilities,
     ResumeSessionResponse,
     SessionCapabilities,
     SessionCloseCapabilities,
@@ -52,7 +53,7 @@ from acp.schema import (
 from nova.acp.events import AcpEventTranslator, tool_kind
 from nova.server.ai_sdk_frames import iter_parts
 from nova.server.chat_service import ChatService
-from nova.server.schemas import ChatRequest
+from nova.server.schemas import AttachmentData, ChatRequest
 from nova.server.session_service import SessionService
 from nova.session.manager import get_session_manager
 from nova.settings import Settings, get_settings
@@ -172,6 +173,9 @@ class NovaAcpAgent:
             protocol_version=PROTOCOL_VERSION,
             agent_capabilities=AgentCapabilities(
                 load_session=True,
+                prompt_capabilities=PromptCapabilities(
+                    image=True, audio=False, embedded_context=True
+                ),
                 session_capabilities=SessionCapabilities(
                     list=SessionListCapabilities(),
                     delete=SessionDeleteCapabilities(),
@@ -459,8 +463,8 @@ class NovaAcpAgent:
             raise RequestError.internal_error(
                 {"message": "ACP connection not initialized"}
             )
-        text = _prompt_text(prompt)
-        if not text.strip():
+        text, attachments = _prompt_parts(prompt)
+        if not text.strip() and not attachments:
             raise RequestError.invalid_params({"prompt": "empty prompt"})
         async with state.lock:
             state.cancel.clear()
@@ -474,6 +478,7 @@ class NovaAcpAgent:
                 model=state.model,
                 workspace_dir=state.cwd,
                 permission_mode=state.mode,
+                attachments=attachments,
             )
             stream = self._service().chat_stream_ai_sdk(request, origin="user")
             stop_reason: Literal[
@@ -686,16 +691,46 @@ def _apply_config_options(state: _AcpSession, config_options: list[Any] | None) 
                 state.model = model
 
 
-def _prompt_text(prompt: list[Any]) -> str:
-    """Flatten ACP prompt content blocks into Nova's message text."""
+def _prompt_parts(prompt: list[Any]) -> tuple[str, list[AttachmentData]]:
+    """Convert ACP prompt blocks into Nova text plus attachments."""
     parts: list[str] = []
-    for block in prompt:
+    attachments: list[AttachmentData] = []
+    for index, block in enumerate(prompt):
         text = getattr(block, "text", None)
         if isinstance(text, str):
             parts.append(text)
+            continue
+        mime_type = getattr(block, "mime_type", None)
+        data = getattr(block, "data", None)
+        if (
+            getattr(block, "type", None) == "image"
+            and isinstance(mime_type, str)
+            and isinstance(data, str)
+            and data
+        ):
+            attachments.append(
+                AttachmentData(
+                    id=f"acp-image-{index}",
+                    type="image",
+                    name=f"image-{index}",
+                    content_type=mime_type,
+                    content=[
+                        {
+                            "type": "image",
+                            "image": f"data:{mime_type};base64,{data}",
+                        }
+                    ],
+                )
+            )
+            continue
+        resource = getattr(block, "resource", None)
+        resource_text = getattr(resource, "text", None)
+        if isinstance(resource_text, str):
+            uri = getattr(resource, "uri", "")
+            parts.append(f"[{uri}]\n{resource_text}" if uri else resource_text)
             continue
         uri = getattr(block, "uri", None)
         name = getattr(block, "name", None)
         if isinstance(uri, str):
             parts.append(f"[{name or 'resource'}]({uri})")
-    return "\n\n".join(parts)
+    return "\n\n".join(parts), attachments

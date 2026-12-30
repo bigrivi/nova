@@ -415,3 +415,35 @@ async def test_new_session_advertises_workspace_slash_commands(
     assert [(c.name, c.description) for c in updates[0].available_commands] == [
         ("review", "Review this diff")
     ]
+
+
+@pytest.mark.asyncio
+async def test_prompt_maps_image_and_embedded_resource_blocks(session_env) -> None:
+    from acp.schema import (
+        EmbeddedResourceContentBlock,
+        ImageContentBlock,
+        TextResourceContents,
+    )
+
+    chat = FakeChatService([{"type": "finish"}])
+    agent = NovaAcpAgent(chat_service=chat)
+    conn = FakeConnection()
+    agent.on_connect(conn)
+    await agent.new_session("/tmp")
+
+    await agent.prompt(
+        "nova-session-1",
+        [
+            ImageContentBlock(data="AAAA", mime_type="image/png"),
+            EmbeddedResourceContentBlock(
+                resource=TextResourceContents(uri="file:///a.txt", text="hello")
+            ),
+        ],
+    )
+
+    request = chat.requests[-1]
+    assert len(request.attachments) == 1
+    attachment = request.attachments[0]
+    assert attachment.type == "image"
+    assert attachment.content[0]["image"] == "data:image/png;base64,AAAA"
+    assert "hello" in request.message
