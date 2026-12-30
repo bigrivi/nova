@@ -110,6 +110,51 @@ class InMemoryMessageMixin(MessageStore):
         messages.sort(key=lambda message: message.time_created)
         return messages[-min(limit, MAX_RECENT_MESSAGES) :]
 
+    async def get_messages_page(
+        self,
+        session_id: str,
+        *,
+        before_id: str | None = None,
+        limit: int = 50,
+        msg_filter: MessageFilter | None = None,
+    ) -> tuple[list[Message], bool]:
+        """Turn-aligned page of a session's messages; see the protocol."""
+        filter_value = msg_filter or MessageFilter()
+        # (time_created, insertion seq): the dict keeps insertion order and
+        # the sort is stable, so enumerate index breaks timestamp ties.
+        messages = sorted(
+            (
+                m
+                for m in self._messages.values()
+                if m.session_id == session_id
+                and (filter_value.include_compacted or m.compacted == 0)
+                and (not filter_value.exclude_tool_role or m.role != "tool")
+                and (not filter_value.only_non_summary or m.summary == 0)
+            ),
+            key=lambda message: message.time_created,
+        )
+        if before_id is not None:
+            index = next((i for i, m in enumerate(messages) if m.id == before_id), None)
+            if index is None:
+                raise ValueError(
+                    f"Message {before_id} not found in session {session_id}"
+                )
+            messages = messages[:index]
+        if limit <= 0:
+            return [], False
+        if len(messages) < limit:
+            return messages, False
+        # messages[-limit] decides the alignment, as the limit-th newest
+        # candidate does in the sqlite implementation.
+        start = len(messages) - limit
+        if messages[start].role != "user":
+            user_index = next(
+                (i for i in range(start, -1, -1) if messages[i].role == "user"),
+                None,
+            )
+            start = user_index if user_index is not None else 0
+        return messages[start:], start > 0
+
     async def get_latest_messages_by_session(
         self, session_ids: Sequence[str], *, role: str = "user"
     ) -> dict[str, Message]:

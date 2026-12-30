@@ -6,6 +6,7 @@ import {
     interruptChat,
     listAgents,
     listCheckpoints,
+    listMessagesPage,
     listModels,
     listProviders,
     listSessions,
@@ -229,6 +230,44 @@ describe("nova-api", () => {
         // on it, which is what makes Shift+Tab take effect without a restart.
         expect(body.permission_mode).toBe("acceptEdits");
         expect(body.message).toBe("hi");
+    });
+});
+
+describe("listMessagesPage", () => {
+    test("carries the limit and returns the cursor", async () => {
+        mockFetch(() =>
+            jsonResponse({
+                items: [{ id: "m9" }],
+                cursor: { previous: "m9", next: null },
+            }),
+        );
+        const page = await listMessagesPage("s1", { limit: 50 });
+        expect(calls[0]?.url).toEndWith("/api/sessions/s1/messages?limit=50");
+        expect(page.items).toEqual([{ id: "m9" }] as never);
+        expect(page.cursor).toEqual({ previous: "m9", next: null });
+    });
+
+    test("encodes before as the older-page cursor", async () => {
+        mockFetch(() =>
+            jsonResponse({
+                items: [{ id: "m1" }],
+                cursor: { previous: null, next: null },
+            }),
+        );
+        const page = await listMessagesPage("s 1", {
+            limit: 50,
+            before: "m 9/x",
+        });
+        expect(calls[0]?.url).toEndWith(
+            "/api/sessions/s%201/messages?limit=50&before=m%209%2Fx",
+        );
+        expect(page.cursor?.previous).toBeNull();
+    });
+
+    test("a payload without a cursor reads as no older page", async () => {
+        mockFetch(() => jsonResponse({ items: [] }));
+        const page = await listMessagesPage("s1", { limit: 50 });
+        expect(page).toEqual({ items: [], cursor: null });
     });
 });
 

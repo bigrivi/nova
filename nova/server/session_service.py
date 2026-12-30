@@ -8,7 +8,7 @@ import logging
 import shutil
 import time
 
-from novakit.session.models import decode_display_text
+from novakit.session.models import Message, decode_display_text
 
 from nova.app import build_agent
 from nova.constants import DEFAULT_AGENT_KEY
@@ -16,13 +16,17 @@ from nova.db import DataSourceProtocol, get_default_data_source
 from nova.project.service import ProjectService
 from nova.server.request_registry import _RESERVED, ACTIVE, DETACHED, RequestRegistry
 from nova.server.schemas import (
+    MessageCursor,
     MessageListResponse,
     MessageRecord,
     SessionListResponse,
     SessionSummary,
 )
 from nova.server.stream_buffer import StreamBuffer
-from nova.session.history_projection import get_user_visible_history
+from nova.session.history_projection import (
+    build_user_visible_history_filter,
+    get_user_visible_history,
+)
 from nova.settings import Settings
 
 log = logging.getLogger(__name__)
@@ -103,6 +107,28 @@ def _content_with_attachments(original: str, text: str) -> str:
         line for line in original.splitlines() if line.startswith("Attached ")
     ]
     return "\n".join([text, *references]) if references else text
+
+
+def _message_record(message: Message) -> MessageRecord:
+    """Project a stored message onto its wire record."""
+    return MessageRecord(
+        id=message.id,
+        session_id=message.session_id,
+        role=message.role,
+        content=message.content,
+        tool_call_id=message.tool_call_id,
+        tool_calls=message.tool_calls or [],
+        time_created=message.time_created,
+        images=message.images,
+        reasoning_content=message.reasoning_content,
+        reasoning_elapsed_ms=message.reasoning_elapsed_ms,
+        tokens_input=message.tokens_input,
+        cache_read_tokens=message.cache_read_tokens,
+        group_id=message.group_id,
+        error=message.error,
+        variant=message.variant,
+        display_text=decode_display_text(message.data),
+    )
 
 
 class SessionService:
@@ -611,31 +637,53 @@ class SessionService:
         )
         return result
 
-    async def list_messages(self, session_id: str) -> MessageListResponse:
+    async def list_messages(
+        self, session_id: str, *, limit: int | None = None, before: str | None = None
+    ) -> MessageListResponse:
+        """The visible history of a session, ascending.
+
+        Without *limit*/*before* this is the legacy full history with a
+        null cursor -- the form internal callers (export, btw, rewind,
+        edit) rely on. With either set, *limit* records are taken from
+        the end of the visible history (or from just before *before*),
+        extended backwards to a user record so a turn is never split;
+        the response cursor's ``previous`` names the first record of the
+        page when an older page exists.
+
+        Args:
+            session_id: Session to read.
+            limit: Page size; ``None`` with *before* set pages at the
+                store default.
+            before: Message id the page ends just before.
+
+        Returns:
+            Full history, or one turn-aligned page with its cursor.
+
+        Raises:
+            ValueError: *before* is not in the session's visible history
+                (unknown id, another session, or filtered out); routers
+                answer it with HTTP 400.
+        """
         data_source = await self._get_data_source()
-        messages = await get_user_visible_history(data_source, session_id)
-        items = [
-            MessageRecord(
-                id=message.id,
-                session_id=message.session_id,
-                role=message.role,
-                content=message.content,
-                tool_call_id=message.tool_call_id,
-                tool_calls=message.tool_calls or [],
-                time_created=message.time_created,
-                images=message.images,
-                reasoning_content=message.reasoning_content,
-                reasoning_elapsed_ms=message.reasoning_elapsed_ms,
-                tokens_input=message.tokens_input,
-                cache_read_tokens=message.cache_read_tokens,
-                group_id=message.group_id,
-                error=message.error,
-                variant=message.variant,
-                display_text=decode_display_text(message.data),
+        if limit is None and before is None:
+            messages = await get_user_visible_history(data_source, session_id)
+            return MessageListResponse(
+                items=[_message_record(message) for message in messages]
             )
-            for message in messages
-        ]
-        return MessageListResponse(items=items)
+        messages, has_more = await data_source.get_messages_page(
+            session_id,
+            before_id=before,
+            limit=50 if limit is None else limit,
+            msg_filter=build_user_visible_history_filter(),
+        )
+        cursor = MessageCursor(
+            previous=messages[0].id if has_more and messages else None,
+            next=None,
+        )
+        return MessageListResponse(
+            items=[_message_record(message) for message in messages],
+            cursor=cursor,
+        )
 
     async def get_session_route(self, session_id: str) -> dict | None:
         """The route a session runs with, for restoring it when reopened.

@@ -6,6 +6,7 @@ const { App } = await import("./App.tsx");
 const { AppProvider } = await import("../context/app.tsx");
 const { useChatStore } = await import("../stores/chat-store.ts");
 const { useScreenStore } = await import("../stores/screen-store.ts");
+const { useTabStore } = await import("../stores/tab-store.ts");
 
 const LONG = Array.from({ length: 30 }, (_, index) => ({
     id: `m${index}`,
@@ -16,7 +17,14 @@ const LONG = Array.from({ length: 30 }, (_, index) => ({
 
 afterEach(() => {
     useScreenStore.setState({ current: null });
-    useChatStore.setState({ messages: [], sessionId: null, isStreaming: false });
+    useChatStore.setState({
+        messages: [],
+        sessionId: null,
+        isStreaming: false,
+        historyCursor: null,
+        hasMoreHistory: false,
+        loadingOlderHistory: false,
+    });
 });
 
 async function transcript(width = 70, height = 20) {
@@ -147,4 +155,84 @@ test("a wheel opens the hint and further streaming leaves it open", async () => 
     act(() => useChatStore.getState().appendTextDelta(id, "more output\n"));
     await settle(setup);
     expect(setup.captureCharFrame()).toContain("Jump to latest");
+});
+
+function olderRecord(id: string, content: string) {
+    return {
+        id,
+        session_id: "s1",
+        role: "user",
+        content,
+        tool_call_id: null,
+        tool_calls: [],
+        time_created: 1,
+    };
+}
+
+test("scrolling to the top loads the older page before the loaded messages", async () => {
+    const originalFetch = globalThis.fetch;
+    const urls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        urls.push(url);
+        if (url.includes("/messages?") && url.includes("before=m0")) {
+            return new Response(
+                JSON.stringify({
+                    items: [
+                        olderRecord("m-2", "older -2"),
+                        olderRecord("m-1", "older -1"),
+                    ],
+                    cursor: { previous: null, next: null },
+                }),
+                { status: 200, headers: { "content-type": "application/json" } },
+            );
+        }
+        return new Response(JSON.stringify({ detail: "not found" }), {
+            status: 404,
+            headers: { "content-type": "application/json" },
+        });
+    }) as typeof fetch;
+
+    try {
+        // Store-level select (not tab-actions) so ensureLoaded never
+        // overwrites the seeded transcript; activeKey must be s1 for
+        // prependHistory to mirror into the top-level slice MessageList reads.
+        const tab = useTabStore.getState().create({ sessionId: "s1", title: "Chat" });
+        useTabStore.getState().select(tab.id);
+        useChatStore.getState().loadHistory("s1", LONG, tab.id, "s1", {
+            cursor: "m0",
+            hasMore: true,
+        });
+        const setup = await testRender(
+            <AppProvider>
+                <App onExit={() => {}} />
+            </AppProvider>,
+            { width: 70, height: 20 },
+        );
+        await settle(setup);
+
+        // Each mock wheel only moves ~1 row and the seeded transcript is
+        // ~120 rows, so scroll until the older page is actually requested.
+        for (
+            let index = 0;
+            index < 250 && !urls.some((url) => url.includes("before=m0"));
+            index += 1
+        ) {
+            await act(async () => {
+                await setup.mockMouse.scroll(20, 10, "up");
+            });
+            await setup.flush();
+        }
+        await settle(setup);
+
+        expect(urls.some((url) => url.includes("before=m0"))).toBe(true);
+        expect(
+            useChatStore.getState().messages.slice(0, 2).map((msg) => msg.id),
+        ).toEqual(["m-2", "m-1"]);
+        // Correction keeps the pre-scroll position: the older rows sit above
+        // the viewport, the previously first message stays in view.
+        expect(setup.captureCharFrame()).toContain("message 0");
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
 });

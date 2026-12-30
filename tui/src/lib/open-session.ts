@@ -13,7 +13,7 @@ import {
     getChatStreamStatus,
     getSessionPending,
     getSessionRoute,
-    listMessages,
+    listMessagesPage,
 } from "../api/nova-api.ts";
 import { sliceForSession, useChatStore, type TuiMessage } from "../stores/chat-store.ts";
 import { useApprovalStore } from "../stores/approval-store.ts";
@@ -24,6 +24,56 @@ import { truncateEnd } from "./display-width.ts";
 import { ensureSessionTab, markTabLoaded, selectTab } from "./tab-actions.ts";
 import { hasTabStream, resumeChatStream } from "../stream/chat-stream.ts";
 import { recordsToMessages } from "../utils/history.ts";
+
+/** Records per history page; older pages load on scroll-to-top. */
+export const HISTORY_PAGE_LIMIT = 50;
+
+/** Load the page before the oldest loaded message. Returns true when a page
+ *  was fetched and prepended; on failure the loaded messages stay and no
+ *  further page is offered. */
+export async function loadOlderMessages(
+    sessionId: string,
+    tabId?: string | null,
+): Promise<boolean> {
+    const slice = sliceForSession(sessionId);
+    // The active slice may live only at the top level (e.g. seeded by a test
+    // or a path that has not mirrored into byId yet); prefer it when it is
+    // the same session and carries pagination state.
+    const top = useChatStore.getState();
+    const source =
+        slice.messages.length > 0 || slice.hasMoreHistory || slice.historyCursor
+            ? slice
+            : top.sessionId === sessionId
+              ? top
+              : slice;
+    if (!source.hasMoreHistory || source.loadingOlderHistory || !source.historyCursor) {
+        return false;
+    }
+    const before = source.historyCursor;
+    useChatStore.getState().setLoadingOlderHistory(true, tabId ?? null, sessionId);
+    try {
+        const page = await listMessagesPage(sessionId, {
+            limit: HISTORY_PAGE_LIMIT,
+            before,
+        });
+        const previous = page.cursor?.previous ?? null;
+        useChatStore.getState().prependHistory(
+            recordsToMessages(page.items),
+            { cursor: previous, hasMore: previous != null },
+            tabId ?? null,
+            sessionId,
+        );
+        return true;
+    } catch {
+        useChatStore.getState().prependHistory(
+            [],
+            { cursor: null, hasMore: false },
+            tabId ?? null,
+            sessionId,
+        );
+        return false;
+    }
+}
 
 /** First user line, flattened, as the tab title until the server names it. */
 function titleFromMessages(messages: TuiMessage[]): string | null {
@@ -102,7 +152,9 @@ export async function openSession(
     // A history fetch that overlaps a turn must not replace the live
     // transcript; the stream's messages are authoritative.
     const baseline = sliceForSession(sessionId).messages.length;
-    const records = await listMessages(sessionId);
+    const page = await listMessagesPage(sessionId, {
+        limit: HISTORY_PAGE_LIMIT,
+    });
     if (
         (sliceForSession(sessionId).isStreaming && hasTabStream(tab.id)) ||
         sliceForSession(sessionId).messages.length > baseline
@@ -114,10 +166,12 @@ export async function openSession(
         }
         return;
     }
-    const messages = recordsToMessages(records);
-    useChatStore
-        .getState()
-        .loadHistory(sessionId, messages, tab.id, sessionId);
+    const messages = recordsToMessages(page.items);
+    const previous = page.cursor?.previous ?? null;
+    useChatStore.getState().loadHistory(sessionId, messages, tab.id, sessionId, {
+        cursor: previous,
+        hasMore: previous != null,
+    });
 
     const fallbackTitle = title ?? titleFromMessages(messages);
     const current = useTabStore

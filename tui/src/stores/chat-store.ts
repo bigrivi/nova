@@ -85,6 +85,10 @@ export type ChatSlice = {
     agentName: string;
     retry: RetryState | null;
     queuedRuns: QueuedTurn[];
+    /** Oldest loaded message id; pass as `before` for the next older page. */
+    historyCursor: string | null;
+    hasMoreHistory: boolean;
+    loadingOlderHistory: boolean;
 };
 
 export type RouteSelection = {
@@ -230,6 +234,19 @@ type ChatState = ChatSlice & {
         messages: TuiMessage[],
         tabId?: string | null,
         forSessionId?: string | null,
+        history?: { cursor: string | null; hasMore: boolean },
+    ) => void;
+    /** Prepend an older page of history, dropping ids already loaded. */
+    prependHistory: (
+        messages: TuiMessage[],
+        history: { cursor: string | null; hasMore: boolean },
+        tabId?: string | null,
+        sessionId?: string | null,
+    ) => void;
+    setLoadingOlderHistory: (
+        loading: boolean,
+        tabId?: string | null,
+        sessionId?: string | null,
     ) => void;
     setRoute: (
         route: RouteSelection,
@@ -378,6 +395,9 @@ function topSlice(state: ChatSlice): ChatSlice {
         agentName: state.agentName,
         retry: state.retry,
         queuedRuns: state.queuedRuns,
+        historyCursor: state.historyCursor,
+        hasMoreHistory: state.hasMoreHistory,
+        loadingOlderHistory: state.loadingOlderHistory,
     };
 }
 
@@ -393,6 +413,9 @@ function emptySlice(state: ChatSlice): ChatSlice {
         agentName: state.agentName,
         retry: null,
         queuedRuns: [],
+        historyCursor: null,
+        hasMoreHistory: false,
+        loadingOlderHistory: false,
     };
 }
 
@@ -480,6 +503,9 @@ export const useChatStore = create<ChatState>()((set, get) => {
         retry: null,
         byId: {},
         queuedRuns: [],
+        historyCursor: null,
+        hasMoreHistory: false,
+        loadingOlderHistory: false,
 
         setSessionId: (sessionId, tabId) =>
             writeSlice(tabId, () => ({ sessionId })),
@@ -1046,7 +1072,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
                 sessionId,
             ),
 
-        loadHistory: (sessionId, messages, tabId, forSessionId) =>
+        loadHistory: (sessionId, messages, tabId, forSessionId, history) =>
             writeSlice(
                 tabId,
                 () => ({
@@ -1055,8 +1081,41 @@ export const useChatStore = create<ChatState>()((set, get) => {
                     isStreaming: false,
                     retry: null,
                     queuedRuns: [],
+                    historyCursor: history?.cursor ?? null,
+                    hasMoreHistory: history?.hasMore ?? false,
+                    loadingOlderHistory: false,
                 }),
                 forSessionId,
+            ),
+
+        prependHistory: (messages, history, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) => {
+                    const seen = new Set(slice.messages.map((msg) => msg.id));
+                    const fresh = messages.filter((msg) => {
+                        if (seen.has(msg.id)) return false;
+                        seen.add(msg.id);
+                        return true;
+                    });
+                    return {
+                        messages: [...fresh, ...slice.messages],
+                        historyCursor: history.cursor,
+                        hasMoreHistory: history.hasMore,
+                        loadingOlderHistory: false,
+                    };
+                },
+                sessionId,
+            ),
+
+        setLoadingOlderHistory: (loading, tabId, sessionId) =>
+            writeSlice(
+                tabId,
+                (slice) =>
+                    slice.loadingOlderHistory === loading
+                        ? {}
+                        : { loadingOlderHistory: loading },
+                sessionId,
             ),
 
         setRoute: (route, tabId, sessionId) =>
@@ -1082,6 +1141,9 @@ export const useChatStore = create<ChatState>()((set, get) => {
                     messages: [],
                     isStreaming: false,
                     queuedRuns: [],
+                    historyCursor: null,
+                    hasMoreHistory: false,
+                    loadingOlderHistory: false,
                 }),
                 sessionId,
             ),
@@ -1134,6 +1196,9 @@ export const useChatStore = create<ChatState>()((set, get) => {
                     isStreaming: false,
                     retry: null,
                     queuedRuns: [],
+                    historyCursor: null,
+                    hasMoreHistory: false,
+                    loadingOlderHistory: false,
                     byId,
                 };
             });
@@ -1243,6 +1308,9 @@ export function chatSlice(tabId: string | null): ChatSlice {
             agentName: state.agentName,
             retry: null,
             queuedRuns: [],
+            historyCursor: null,
+            hasMoreHistory: false,
+            loadingOlderHistory: false,
         }
     );
 }
@@ -1262,6 +1330,9 @@ export function sliceForSession(sessionId: string): ChatSlice {
             agentName: state.agentName,
             retry: null,
             queuedRuns: [],
+            historyCursor: null,
+            hasMoreHistory: false,
+            loadingOlderHistory: false,
         }
     );
 }

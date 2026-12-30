@@ -77,6 +77,41 @@ class MessageStore(Protocol):
         """
         ...
 
+    async def get_messages_page(
+        self,
+        session_id: str,
+        *,
+        before_id: str | None = None,
+        limit: int = 50,
+        msg_filter: MessageFilter | None = None,
+    ) -> tuple[list[Message], bool]:
+        """One turn-aligned page of a session's messages, oldest first.
+
+        Args:
+            session_id: Session to read.
+            before_id: Page ends just before this message (resolved inside
+                the filtered view); ``None`` pages from the newest message.
+            limit: Page size before turn alignment; ``<= 0`` yields an
+                empty page. The returned page may exceed it by less than
+                one turn (see Returns).
+            msg_filter: View filter as in ``get_messages``; a ``limit`` on
+                the filter is ignored in favour of the *limit* argument.
+
+        Returns:
+            ``(page, has_more)``: *page* ascending, and *has_more* whether
+            a record older than the page's first record exists in the
+            filtered view. The page starts at a ``user`` record -- after
+            taking up to *limit* records it is extended backwards until
+            its oldest record is a user record -- unless it starts at the
+            very first record of the filtered view. Order is
+            ``(time_created, insertion order)``.
+
+        Raises:
+            ValueError: *before_id* is not a message of this session in
+                the filtered view.
+        """
+        ...
+
     async def get_latest_messages_by_session(
         self, session_ids: Sequence[str], *, role: str = "user"
     ) -> dict[str, Message]:

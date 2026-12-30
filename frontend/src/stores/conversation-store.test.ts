@@ -1,8 +1,9 @@
 import type { ThreadMessageLike } from "@assistant-ui/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { listMessagesPage } from "../lib/nova-api";
 import { DRAFT_THREAD_ID } from "../lib/nova-constants";
-import type { NovaThreadSummary } from "../types/nova";
+import type { NovaMessageRecord, NovaThreadSummary } from "../types/nova";
 import {
     selectActiveThreadListId,
     selectCurrentMessages,
@@ -10,6 +11,12 @@ import {
     useConversationStore,
     type ConversationState,
 } from "./conversation-store";
+
+vi.mock("../lib/nova-api", () => ({
+    listMessagesPage: vi.fn(),
+}));
+
+const listMessagesPageMock = vi.mocked(listMessagesPage);
 
 function thread(id: string): NovaThreadSummary {
     return {
@@ -29,9 +36,11 @@ function message(text: string): ThreadMessageLike {
 }
 
 beforeEach(() => {
+    listMessagesPageMock.mockReset();
     useConversationStore.setState({
         threads: [],
         messagesByThreadId: { [DRAFT_THREAD_ID]: [] },
+        historyByThreadId: {},
         currentThreadId: DRAFT_THREAD_ID,
         draftProjectId: null,
         runningByThread: {},
@@ -133,6 +142,168 @@ describe("conversation-store actions", () => {
         });
         useConversationStore.getState().setThreadRunning("t1", false);
         expect(useConversationStore.getState().runningByThread).toEqual({});
+    });
+});
+
+function record(id: string): NovaMessageRecord {
+    return {
+        id,
+        session_id: "t1",
+        role: "user",
+        content: `text-${id}`,
+        tool_call_id: null,
+        tool_calls: [],
+        time_created: 1000,
+    };
+}
+
+function seedLoadedThread() {
+    const state = useConversationStore.getState();
+    state.setThreadMessages("t1", [
+        { id: "m3", role: "user", content: "three" },
+    ]);
+    state.setThreadHistory("t1", {
+        cursor: "m3",
+        hasMore: true,
+        loading: false,
+    });
+}
+
+function messageIds(threadId: string): (string | undefined)[] {
+    return (useConversationStore.getState().messagesByThreadId[threadId] ?? []).map(
+        (m) => m.id,
+    );
+}
+
+describe("conversation-store history paging", () => {
+    it("setThreadHistory merges patches over defaults and clear removes", () => {
+        const state = useConversationStore.getState();
+        state.setThreadHistory("t1", { cursor: "m3" });
+        expect(useConversationStore.getState().historyByThreadId.t1).toEqual({
+            cursor: "m3",
+            hasMore: false,
+            loading: false,
+        });
+
+        state.setThreadHistory("t1", { hasMore: true });
+        expect(useConversationStore.getState().historyByThreadId.t1).toEqual({
+            cursor: "m3",
+            hasMore: true,
+            loading: false,
+        });
+
+        state.clearThreadHistory("t1");
+        expect(useConversationStore.getState().historyByThreadId.t1).toBeUndefined();
+    });
+
+    it("loadOlderMessages prepends the older page and updates the cursor", async () => {
+        seedLoadedThread();
+        listMessagesPageMock.mockResolvedValue({
+            items: [record("m1"), record("m2")],
+            cursor: { previous: "m1", next: null },
+        });
+
+        await expect(
+            useConversationStore.getState().loadOlderMessages("t1"),
+        ).resolves.toBe(true);
+
+        expect(listMessagesPageMock).toHaveBeenCalledWith("t1", {
+            limit: 50,
+            before: "m3",
+        });
+        expect(messageIds("t1")).toEqual(["m1", "m2", "m3"]);
+        expect(useConversationStore.getState().historyByThreadId.t1).toEqual({
+            cursor: "m1",
+            hasMore: true,
+            loading: false,
+        });
+    });
+
+    it("loadOlderMessages dedupes overlap and ends paging at a null cursor", async () => {
+        seedLoadedThread();
+        listMessagesPageMock.mockResolvedValue({
+            items: [record("m2"), record("m3")],
+            cursor: { previous: null, next: null },
+        });
+
+        await expect(
+            useConversationStore.getState().loadOlderMessages("t1"),
+        ).resolves.toBe(true);
+
+        expect(messageIds("t1")).toEqual(["m2", "m3"]);
+        expect(useConversationStore.getState().historyByThreadId.t1).toEqual({
+            cursor: null,
+            hasMore: false,
+            loading: false,
+        });
+
+        // No more pages: a further call is a no-op without fetching.
+        await expect(
+            useConversationStore.getState().loadOlderMessages("t1"),
+        ).resolves.toBe(false);
+        expect(listMessagesPageMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("loadOlderMessages guards concurrent calls", async () => {
+        seedLoadedThread();
+        let resolvePage!: (page: {
+            items: NovaMessageRecord[];
+            cursor: { previous: string | null; next: null };
+        }) => void;
+        listMessagesPageMock.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    resolvePage = resolve;
+                }),
+        );
+
+        const first = useConversationStore.getState().loadOlderMessages("t1");
+        await expect(
+            useConversationStore.getState().loadOlderMessages("t1"),
+        ).resolves.toBe(false);
+        expect(listMessagesPageMock).toHaveBeenCalledTimes(1);
+        expect(useConversationStore.getState().historyByThreadId.t1?.loading).toBe(
+            true,
+        );
+
+        resolvePage({ items: [record("m1")], cursor: { previous: null, next: null } });
+        await expect(first).resolves.toBe(true);
+        expect(messageIds("t1")).toEqual(["m1", "m3"]);
+        expect(useConversationStore.getState().historyByThreadId.t1?.loading).toBe(
+            false,
+        );
+    });
+
+    it("loadOlderMessages does not fetch without history or hasMore", async () => {
+        await expect(
+            useConversationStore.getState().loadOlderMessages("missing"),
+        ).resolves.toBe(false);
+
+        useConversationStore.getState().setThreadHistory("t1", {
+            cursor: "m3",
+            hasMore: false,
+            loading: false,
+        });
+        await expect(
+            useConversationStore.getState().loadOlderMessages("t1"),
+        ).resolves.toBe(false);
+        expect(listMessagesPageMock).not.toHaveBeenCalled();
+    });
+
+    it("loadOlderMessages ends paging on failure and keeps loaded messages", async () => {
+        seedLoadedThread();
+        listMessagesPageMock.mockRejectedValue(new Error("400 unknown cursor"));
+
+        await expect(
+            useConversationStore.getState().loadOlderMessages("t1"),
+        ).resolves.toBe(false);
+
+        expect(messageIds("t1")).toEqual(["m3"]);
+        expect(useConversationStore.getState().historyByThreadId.t1).toEqual({
+            cursor: "m3",
+            hasMore: false,
+            loading: false,
+        });
     });
 });
 

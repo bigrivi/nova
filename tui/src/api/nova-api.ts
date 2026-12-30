@@ -336,6 +336,38 @@ export async function listMessages(
     return payload.items;
 }
 
+/** Cursor of a paged message list; `previous` is the oldest loaded message id
+ *  to pass as `before` for the next older page, null when none remains. */
+export type NovaMessagePageCursor = {
+    previous: string | null;
+    next: null;
+};
+
+export type NovaMessagePage = {
+    items: NovaMessageRecord[];
+    cursor: NovaMessagePageCursor | null;
+};
+
+/** One newest-first window of a session's messages, ascending within the page.
+ *  `before` (the oldest loaded message id) walks to the previous page. */
+export async function listMessagesPage(
+    sessionId: string,
+    options?: { limit?: number; before?: string | null },
+): Promise<NovaMessagePage> {
+    const params: string[] = [];
+    if (options?.limit != null) {
+        params.push(`limit=${options.limit}`);
+    }
+    if (options?.before) {
+        params.push(`before=${encodeURIComponent(options.before)}`);
+    }
+    const query = params.length > 0 ? `?${params.join("&")}` : "";
+    const payload = await request<
+        JsonResponse<NovaMessageRecord> & { cursor?: NovaMessagePageCursor | null }
+    >(`/api/sessions/${encodeURIComponent(sessionId)}/messages${query}`);
+    return { items: payload.items ?? [], cursor: payload.cursor ?? null };
+}
+
 export type NovaContextBreakdown = {
     messages_tokens: number;
     prompt_overhead_tokens: number;

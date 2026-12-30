@@ -1,13 +1,14 @@
 // The five schedule endpoints: URL, method, body and response shape each.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { NovaScheduleJob } from "../types/nova";
+import type { NovaMessageRecord, NovaScheduleJob } from "../types/nova";
 import {
     createAgent,
     createSchedule,
     deleteSchedule,
     importAgent,
     listAgents,
+    listMessagesPage,
     listSchedules,
     runScheduleNow,
     updateSchedule,
@@ -190,6 +191,65 @@ describe("agent api workspace scope", () => {
         const [url] = fetchMock.mock.calls[0];
         expect(url).toBe(
             "/api/agents/import?scope=project&workspace_dir=%2Frepo",
+        );
+    });
+});
+
+function messageRecord(id: string): NovaMessageRecord {
+    return {
+        id,
+        session_id: "s1",
+        role: "user",
+        content: `text-${id}`,
+        tool_call_id: null,
+        tool_calls: [],
+        time_created: 1000,
+    };
+}
+
+describe("messages page api", () => {
+    it("requests the newest page with limit and parses cursor", async () => {
+        const fetchMock = stubFetch(
+            jsonResponse({
+                items: [messageRecord("m2"), messageRecord("m3")],
+                cursor: { previous: "m2", next: null },
+            }),
+        );
+
+        const page = await listMessagesPage("sess 1", { limit: 50 });
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const [url] = fetchMock.mock.calls[0];
+        expect(url).toBe("/api/sessions/sess%201/messages?limit=50");
+        expect(page.items.map((item) => item.id)).toEqual(["m2", "m3"]);
+        expect(page.cursor).toEqual({ previous: "m2", next: null });
+    });
+
+    it("passes before through URL-encoded for older pages", async () => {
+        const fetchMock = stubFetch(
+            jsonResponse({
+                items: [messageRecord("m1")],
+                cursor: { previous: null, next: null },
+            }),
+        );
+
+        const page = await listMessagesPage("s1", {
+            limit: 50,
+            before: "m/1",
+        });
+
+        const [url] = fetchMock.mock.calls[0];
+        expect(url).toBe(
+            "/api/sessions/s1/messages?limit=50&before=m%2F1",
+        );
+        expect(page.cursor).toEqual({ previous: null, next: null });
+    });
+
+    it("parses a null cursor", async () => {
+        stubFetch(jsonResponse({ items: [], cursor: null }));
+
+        await expect(listMessagesPage("s1", { limit: 50 })).resolves.toEqual(
+            { items: [], cursor: null },
         );
     });
 });

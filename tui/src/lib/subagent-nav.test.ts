@@ -24,7 +24,9 @@ function json(body: unknown, status = 200): Response {
 function stubBackend(): void {
     globalThis.fetch = (async (input: RequestInfo | URL) => {
         const url = String(input);
-        if (url.endsWith("/messages")) return json({ items: [] });
+        if (url.includes("/messages?") || url.endsWith("/messages")) {
+            return json({ items: [], cursor: { previous: null, next: null } });
+        }
         if (url.includes("/api/agents/")) {
             return json({ key: "coder", name: "Coder" });
         }
@@ -178,11 +180,12 @@ describe("exitSubagentView", () => {
         }));
         globalThis.fetch = (async (input: RequestInfo | URL) => {
             const url = String(input);
-            if (url.endsWith("/messages")) {
+            if (url.includes("/messages?") || url.endsWith("/messages")) {
                 return json({
                     items: [
                         { id: "m1", role: "user", content: "fresh parent history" },
                     ],
+                    cursor: { previous: null, next: null },
                 });
             }
             if (url.includes("/api/agents/")) {

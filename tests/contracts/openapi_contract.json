@@ -783,6 +783,16 @@
   "GET /api/sessions/{session_id}/messages": {
     "parameters": [
       [
+        "before",
+        "query",
+        false
+      ],
+      [
+        "limit",
+        "query",
+        false
+      ],
+      [
         "session_id",
         "path",
         true

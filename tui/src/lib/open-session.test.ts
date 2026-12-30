@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { getSessionRoute } from "../api/nova-api.ts";
 import { useChatStore } from "../stores/chat-store.ts";
-import { openSession } from "./open-session.ts";
+import { loadOlderMessages, openSession } from "./open-session.ts";
 
 type Call = { url: string; init?: RequestInit };
 
@@ -16,12 +16,31 @@ function json(body: unknown, status = 200): Response {
     });
 }
 
-function stubFetch(routeStatus: number = 200): void {
+function userRecord(id: string) {
+    return {
+        id,
+        session_id: "s1",
+        role: "user",
+        content: `text ${id}`,
+        tool_call_id: null,
+        tool_calls: [],
+        time_created: 1,
+    };
+}
+
+function stubFetch(
+    routeStatus: number = 200,
+    pageHandler?: (url: string) => unknown,
+): void {
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         calls.push({ url, init });
-        if (url.endsWith("/messages")) {
-            return json({ items: [] });
+        if (url.includes("/messages?") || url.endsWith("/messages")) {
+            const body = pageHandler?.(url);
+            if (body instanceof Response) return body;
+            return json(
+                body ?? { items: [], cursor: { previous: null, next: null } },
+            );
         }
         if (url.endsWith("/route")) {
             return routeStatus === 200
@@ -65,6 +84,9 @@ beforeEach(() => {
         reasoningEffort: "",
         agentKey: "main",
         agentName: "main",
+        historyCursor: null,
+        hasMoreHistory: false,
+        loadingOlderHistory: false,
     });
 });
 
@@ -106,6 +128,78 @@ describe("openSession", () => {
         expect(state.sessionId).toBe("s1");
         expect(state.provider).toBe("keep");
         expect(state.model).toBe("keep-model");
+    });
+});
+
+describe("openSession history pagination", () => {
+    test("loads the newest page with limit=50 and seeds the cursor", async () => {
+        stubFetch(200, () => ({
+            items: [userRecord("m2")],
+            cursor: { previous: "m2", next: null },
+        }));
+
+        await openSession("s1");
+
+        const messageCalls = calls.filter((call) =>
+            call.url.includes("/messages"),
+        );
+        expect(messageCalls).toHaveLength(1);
+        expect(messageCalls[0]?.url).toContain("/messages?limit=50");
+        expect(messageCalls[0]?.url).not.toContain("before=");
+        const state = useChatStore.getState();
+        expect(state.messages.map((msg) => msg.id)).toEqual(["m2"]);
+        expect(state.historyCursor).toBe("m2");
+        expect(state.hasMoreHistory).toBe(true);
+    });
+
+    test("loadOlderMessages prepends the page before the cursor", async () => {
+        stubFetch(200, (url) =>
+            url.includes("before=m2")
+                ? {
+                      items: [userRecord("m1")],
+                      cursor: { previous: null, next: null },
+                  }
+                : {
+                      items: [userRecord("m2")],
+                      cursor: { previous: "m2", next: null },
+                  },
+        );
+        await openSession("s1");
+
+        expect(await loadOlderMessages("s1")).toBe(true);
+
+        const state = useChatStore.getState();
+        expect(state.messages.map((msg) => msg.id)).toEqual(["m1", "m2"]);
+        expect(state.historyCursor).toBeNull();
+        expect(state.hasMoreHistory).toBe(false);
+        expect(state.loadingOlderHistory).toBe(false);
+        const olderCall = calls.find((call) => call.url.includes("before=m2"));
+        expect(olderCall?.url).toContain("limit=50");
+
+        // No more pages: a second call must not fetch again.
+        const callCount = calls.length;
+        expect(await loadOlderMessages("s1")).toBe(false);
+        expect(calls).toHaveLength(callCount);
+    });
+
+    test("a failed older page keeps loaded messages and marks no-more", async () => {
+        stubFetch(200, (url) =>
+            url.includes("before=")
+                ? json({ detail: "unknown cursor" }, 400)
+                : {
+                      items: [userRecord("m2")],
+                      cursor: { previous: "m2", next: null },
+                  },
+        );
+        await openSession("s1");
+
+        expect(await loadOlderMessages("s1")).toBe(false);
+
+        const state = useChatStore.getState();
+        expect(state.messages.map((msg) => msg.id)).toEqual(["m2"]);
+        expect(state.hasMoreHistory).toBe(false);
+        expect(state.historyCursor).toBeNull();
+        expect(state.loadingOlderHistory).toBe(false);
     });
 });
 

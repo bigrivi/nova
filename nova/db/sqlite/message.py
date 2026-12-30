@@ -259,6 +259,100 @@ class SqliteMessageMixin(MessageStore):
         messages.reverse()
         return messages
 
+    async def get_messages_page(
+        self,
+        session_id: str,
+        *,
+        before_id: str | None = None,
+        limit: int = 50,
+        msg_filter: MessageFilter | None = None,
+    ) -> tuple[list[Message], bool]:
+        """Turn-aligned page of a session's messages; see the protocol.
+
+        The cursor key is ``(time_created, rowid)``: ``id`` is a random
+        UUID, useless as a tie-break.
+        """
+        await self._ensure_connected()
+        filter_value = msg_filter or MessageFilter()
+        conditions = ["session_id = ?"]
+        params: list[object] = [session_id]
+        if not filter_value.include_compacted:
+            conditions.append("compacted = 0")
+        if filter_value.exclude_tool_role:
+            conditions.append("role != 'tool'")
+        if filter_value.only_non_summary:
+            conditions.append("summary = 0")
+        base = " AND ".join(conditions)
+
+        if before_id is not None:
+            cursor = await self._db.execute(
+                f"SELECT time_created, rowid FROM messages WHERE {base} AND id = ?",
+                (*params, before_id),
+            )
+            row = await cursor.fetchone()
+            if row is None:
+                raise ValueError(
+                    f"Message {before_id} not found in session {session_id}"
+                )
+            conditions.append("(time_created, rowid) < (?, ?)")
+            params.extend((int(row[0]), int(row[1])))
+        if limit <= 0:
+            return [], False
+        candidate = " AND ".join(conditions)
+        candidate_params = tuple(params)
+
+        # The limit-th newest candidate decides the alignment: the page
+        # starts at that row when it is a user record, else at the newest
+        # user record older than it, else at the very beginning.
+        cursor = await self._db.execute(
+            f"SELECT time_created, rowid, role FROM messages WHERE {candidate}"
+            " ORDER BY time_created DESC, rowid DESC LIMIT 1 OFFSET ?",
+            (*candidate_params, limit - 1),
+        )
+        kth = await cursor.fetchone()
+        if kth is None:
+            page = await self._fetch_messages(
+                f"SELECT * FROM messages WHERE {candidate}"
+                " ORDER BY time_created ASC, rowid ASC",
+                candidate_params,
+            )
+            return page, False
+
+        kth_key: tuple[int, int] = (int(kth[0]), int(kth[1]))
+        start_key: tuple[int, int] | None = kth_key
+        if kth[2] != "user":
+            cursor = await self._db.execute(
+                f"SELECT time_created, rowid FROM messages WHERE {candidate}"
+                " AND role = 'user' AND (time_created, rowid) < (?, ?)"
+                " ORDER BY time_created DESC, rowid DESC LIMIT 1",
+                (*candidate_params, *kth_key),
+            )
+            user_row = await cursor.fetchone()
+            start_key = (
+                (int(user_row[0]), int(user_row[1])) if user_row is not None else None
+            )
+        if start_key is None:
+            page = await self._fetch_messages(
+                f"SELECT * FROM messages WHERE {candidate}"
+                " ORDER BY time_created ASC, rowid ASC",
+                candidate_params,
+            )
+            return page, False
+
+        page = await self._fetch_messages(
+            f"SELECT * FROM messages WHERE {candidate}"
+            " AND (time_created, rowid) >= (?, ?)"
+            " ORDER BY time_created ASC, rowid ASC",
+            (*candidate_params, *start_key),
+        )
+        cursor = await self._db.execute(
+            f"SELECT 1 FROM messages WHERE {candidate}"
+            " AND (time_created, rowid) < (?, ?) LIMIT 1",
+            (*candidate_params, *start_key),
+        )
+        has_more = await cursor.fetchone() is not None
+        return page, has_more
+
     async def get_latest_messages_by_session(
         self, session_ids: Sequence[str], *, role: str = "user"
     ) -> dict[str, Message]:

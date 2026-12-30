@@ -9,6 +9,7 @@ import type {
     NovaMcpServerRecord,
     NovaMcpTestResult,
     NovaMemoryRecord,
+    NovaMessageCursor,
     NovaMessageRecord,
     NovaModelCreateRequest,
     NovaModelRecord,
@@ -1087,6 +1088,37 @@ export async function listMessages(
         ),
     );
     return payload.items;
+}
+
+export type NovaMessagePage = {
+    items: NovaMessageRecord[];
+    cursor: NovaMessageCursor;
+};
+
+/**
+ * Fetch one page of history. Without `before`, the newest `limit` messages
+ * ascending; with `before` (the oldest loaded message id), the page before
+ * it. Distinct from the stream-resume sequence cursor in localStorage.
+ */
+export async function listMessagesPage(
+    sessionId: string,
+    options: { limit?: number; before?: string | null } = {},
+): Promise<NovaMessagePage> {
+    const params = new URLSearchParams();
+    if (options.limit != null) {
+        params.set("limit", String(options.limit));
+    }
+    if (options.before) {
+        params.set("before", options.before);
+    }
+    const query = params.toString();
+    const path = `/api/sessions/${encodeURIComponent(sessionId)}/messages${
+        query ? `?${query}` : ""
+    }`;
+    const payload = await parseJson<
+        JsonResponse<NovaMessageRecord> & { cursor?: NovaMessageCursor }
+    >(await apiFetch(path));
+    return { items: payload.items, cursor: payload.cursor ?? null };
 }
 
 function emitFrame(

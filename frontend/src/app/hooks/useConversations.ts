@@ -8,7 +8,7 @@ import {
     getLastSequence,
     getSessionRoute,
     getStreamStatus,
-    listMessages,
+    listMessagesPage,
     renameSession,
     setSessionPinned,
 } from "../../lib/nova-api";
@@ -20,7 +20,10 @@ import { useAskUserStore } from "../../stores/ask-user-store";
 import { useBackgroundTaskStore } from "../../stores/background-task-store";
 import { useComposerStore } from "../../stores/composer-store";
 import { useContextUsageStore } from "../../stores/context-usage-store";
-import { useConversationStore } from "../../stores/conversation-store";
+import {
+    HISTORY_PAGE_LIMIT,
+    useConversationStore,
+} from "../../stores/conversation-store";
 import { useTodoStore } from "../../stores/todo-store";
 import type {
     NovaAttachmentData,
@@ -60,6 +63,8 @@ export interface Conversations {
             | ThreadMessageLike[]
             | ((messages: ThreadMessageLike[]) => ThreadMessageLike[]),
     ) => void;
+    /** Prepend the next older history page; false when nothing was loaded. */
+    loadOlderMessages: (threadId: string) => Promise<boolean>;
     switchToDraftThread: (projectId?: string | null) => void;
     handleNewThreadInProject: (projectId: string) => void;
     draftProjectId: string | null;
@@ -109,6 +114,15 @@ export function useConversations(deps: ConversationDeps): Conversations {
     );
     const setThreadRunning = useConversationStore(
         (state) => state.setThreadRunning,
+    );
+    const setThreadHistory = useConversationStore(
+        (state) => state.setThreadHistory,
+    );
+    const clearThreadHistory = useConversationStore(
+        (state) => state.clearThreadHistory,
+    );
+    const loadOlderMessages = useConversationStore(
+        (state) => state.loadOlderMessages,
     );
 
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -162,13 +176,21 @@ export function useConversations(deps: ConversationDeps): Conversations {
 
     async function loadThread(threadId: string) {
         try {
-            const messages = await listMessages(threadId);
+            const page = await listMessagesPage(threadId, {
+                limit: HISTORY_PAGE_LIMIT,
+            });
             useTodoStore.getState().clear();
+            const previousCursor = page.cursor?.previous ?? null;
             startTransition(() => {
                 setCurrentThreadId(threadId);
+                setThreadHistory(threadId, {
+                    cursor: previousCursor,
+                    hasMore: previousCursor !== null,
+                    loading: false,
+                });
                 setMessagesByThreadId((previous) => ({
                     ...previous,
-                    [threadId]: toThreadMessages(messages),
+                    [threadId]: toThreadMessages(page.items),
                 }));
             });
             // Context usage is computed on demand; fetch it alongside history
@@ -296,6 +318,7 @@ export function useConversations(deps: ConversationDeps): Conversations {
                 ...previous,
                 [DRAFT_THREAD_ID]: [],
             }));
+            clearThreadHistory(threadId);
             return;
         }
         if (runningByThread[threadId]) {
@@ -315,6 +338,7 @@ export function useConversations(deps: ConversationDeps): Conversations {
                     delete next[threadId];
                     return next;
                 });
+                clearThreadHistory(threadId);
             });
             if (currentThreadId === threadId) {
                 if (nextThreadId) {
@@ -345,6 +369,7 @@ export function useConversations(deps: ConversationDeps): Conversations {
         regenerate: controller.regenerate,
         handleCancel: controller.cancel,
         setThreadMessages,
+        loadOlderMessages,
         switchToDraftThread,
         handleNewThreadInProject,
         selectThread,

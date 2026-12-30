@@ -11,6 +11,7 @@ import { type FC, useCallback, useMemo } from "react";
 
 import { CompactionBanner } from "./thread-compaction-banner";
 import { EmptyState } from "./thread-empty-state";
+import { ThreadHistoryPagination } from "./thread-history-pagination";
 import { ThreadMessage } from "./thread-message";
 import { ThreadScrollToBottom } from "./thread-scroll-to-bottom";
 import { ThreadStickyComposer } from "./thread-sticky-composer";
@@ -144,6 +145,7 @@ export const Thread: FC<ThreadProps> = ({
                     turnAnchor="bottom"
                     className="relative flex min-h-0 flex-1 flex-col overflow-y-auto"
                 >
+                    <ThreadHistoryPagination />
                     {/* shrink-0 keeps min-h-full from collapsing this column to
                         the viewport height, which would make it a too-short
                         sticky containing block for the footer. */}

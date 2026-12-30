@@ -3,9 +3,25 @@ import { create } from "zustand";
 
 import type { ThreadMessageLike } from "@assistant-ui/react";
 
+import { toThreadMessages } from "../lib/history-messages";
+import { listMessagesPage } from "../lib/nova-api";
 import { DRAFT_THREAD_ID } from "../lib/nova-constants";
 import { nextRunningMap } from "../lib/thread-running";
 import type { NovaThreadSummary } from "../types/nova";
+
+/** Messages fetched per history page, newest first page then older pages. */
+export const HISTORY_PAGE_LIMIT = 50;
+
+/**
+ * Per-thread history paging state. `cursor` is the oldest loaded message id
+ * (the `before` for the next older page) — never the stream-resume sequence
+ * kept under the `nova:lastSeq:` localStorage key.
+ */
+export interface ThreadHistoryState {
+    cursor: string | null;
+    hasMore: boolean;
+    loading: boolean;
+}
 
 type ThreadMessagesUpdater =
     | ThreadMessageLike[]
@@ -26,6 +42,7 @@ type ThreadMessagesUpdater =
 export interface ConversationState {
     threads: NovaThreadSummary[];
     messagesByThreadId: Record<string, ThreadMessageLike[]>;
+    historyByThreadId: Record<string, ThreadHistoryState>;
     currentThreadId: string;
     draftProjectId: string | null;
     runningByThread: Record<string, boolean>;
@@ -38,6 +55,18 @@ export interface ConversationState {
         threadId: string,
         updater: ThreadMessagesUpdater,
     ) => void;
+    setThreadHistory: (
+        threadId: string,
+        patch: Partial<ThreadHistoryState>,
+    ) => void;
+    clearThreadHistory: (threadId: string) => void;
+    /**
+     * Fetch and prepend the page before the oldest loaded message.
+     * Resolves true only when older messages were actually prepended.
+     * A failed fetch (e.g. an unknown cursor) ends paging for the thread
+     * and keeps whatever is already loaded.
+     */
+    loadOlderMessages: (threadId: string) => Promise<boolean>;
     setCurrentThreadId: (threadId: string) => void;
     setDraftProjectId: (projectId: string | null) => void;
     setRunningByThread: Dispatch<
@@ -53,9 +82,10 @@ function applyAction<T>(action: SetStateAction<T>, previous: T): T {
         : action;
 }
 
-export const useConversationStore = create<ConversationState>((set) => ({
+export const useConversationStore = create<ConversationState>((set, get) => ({
     threads: [],
     messagesByThreadId: { [DRAFT_THREAD_ID]: [] },
+    historyByThreadId: {},
     currentThreadId: DRAFT_THREAD_ID,
     draftProjectId: null,
     runningByThread: {},
@@ -79,6 +109,98 @@ export const useConversationStore = create<ConversationState>((set) => ({
                 },
             };
         }),
+    setThreadHistory: (threadId, patch) =>
+        set((state) => {
+            const existing = state.historyByThreadId[threadId];
+            return {
+                historyByThreadId: {
+                    ...state.historyByThreadId,
+                    [threadId]: {
+                        // `!== undefined`, not `??`: a null cursor patch
+                        // must clear the cursor, not resurrect the old one.
+                        cursor:
+                            patch.cursor !== undefined
+                                ? patch.cursor
+                                : (existing?.cursor ?? null),
+                        hasMore:
+                            patch.hasMore !== undefined
+                                ? patch.hasMore
+                                : (existing?.hasMore ?? false),
+                        loading:
+                            patch.loading !== undefined
+                                ? patch.loading
+                                : (existing?.loading ?? false),
+                    },
+                },
+            };
+        }),
+    clearThreadHistory: (threadId) =>
+        set((state) => {
+            if (!(threadId in state.historyByThreadId)) {
+                return state;
+            }
+            const next = { ...state.historyByThreadId };
+            delete next[threadId];
+            return { historyByThreadId: next };
+        }),
+    loadOlderMessages: async (threadId) => {
+        const history = get().historyByThreadId[threadId];
+        if (!history?.hasMore || history.loading || !history.cursor) {
+            return false;
+        }
+        const cursor = history.cursor;
+        // Ours until proven stale: entry identity is (threadId, cursor).
+        const isOurs = () =>
+            get().historyByThreadId[threadId]?.cursor === cursor;
+        get().setThreadHistory(threadId, { loading: true });
+        try {
+            const page = await listMessagesPage(threadId, {
+                limit: HISTORY_PAGE_LIMIT,
+                before: cursor,
+            });
+            if (!isOurs()) {
+                return false;
+            }
+            const older = toThreadMessages(page.items);
+            let prepended = 0;
+            get().setThreadMessages(threadId, (previous) => {
+                const seen = new Set(
+                    previous
+                        .map((message) => message.id)
+                        .filter((id) => id != null),
+                );
+                const fresh = older.filter((message) => {
+                    if (message.id == null) {
+                        return true;
+                    }
+                    if (seen.has(message.id)) {
+                        return false;
+                    }
+                    seen.add(message.id);
+                    return true;
+                });
+                prepended = fresh.length;
+                return [...fresh, ...previous];
+            });
+            const previousCursor = page.cursor?.previous ?? null;
+            get().setThreadHistory(threadId, {
+                cursor: previousCursor,
+                hasMore: previousCursor !== null,
+                loading: false,
+            });
+            return prepended > 0;
+        } catch {
+            // Unknown cursor (400) or a failed fetch ends paging; loaded
+            // messages stay. Only patch an entry that is still ours.
+            if (isOurs()) {
+                get().setThreadHistory(threadId, {
+                    hasMore: false,
+                    loading: false,
+                });
+            }
+            return false;
+        }
+    },
     setCurrentThreadId: (threadId) => set({ currentThreadId: threadId }),
     setDraftProjectId: (projectId) => set({ draftProjectId: projectId }),
     setRunningByThread: (action) =>

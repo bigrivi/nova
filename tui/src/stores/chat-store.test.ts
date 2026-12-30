@@ -5,6 +5,15 @@ function messages(): TuiMessage[] {
     return useChatStore.getState().messages;
 }
 
+function pageMessage(id: string): TuiMessage {
+    return {
+        id,
+        role: "user",
+        status: "done",
+        parts: [{ type: "text", text: id }],
+    };
+}
+
 function assistantId(): string {
     const message = messages().find((item) => item.role === "assistant");
     if (!message) throw new Error("assistant message missing");
@@ -21,6 +30,9 @@ beforeEach(() => {
         agentKey: "main",
         agentName: "Nova",
         queuedRuns: [],
+        historyCursor: null,
+        hasMoreHistory: false,
+        loadingOlderHistory: false,
     });
 });
 
@@ -363,6 +375,55 @@ describe("chat-store queued runs", () => {
         useChatStore.getState().enqueueQueuedTurn({ message: "q" });
         useChatStore.getState().clearMessages();
         expect(useChatStore.getState().queuedRuns).toEqual([]);
+    });
+});
+
+describe("chat-store history pagination", () => {
+    test("loadHistory seeds cursor/hasMore from the history page", () => {
+        useChatStore.getState().loadHistory("s1", [pageMessage("m2")], null, null, {
+            cursor: "m2",
+            hasMore: true,
+        });
+        const state = useChatStore.getState();
+        expect(state.historyCursor).toBe("m2");
+        expect(state.hasMoreHistory).toBe(true);
+        expect(state.loadingOlderHistory).toBe(false);
+    });
+
+    test("loadHistory without history reads as fully loaded", () => {
+        useChatStore.getState().loadHistory("s1", [pageMessage("m2")]);
+        const state = useChatStore.getState();
+        expect(state.historyCursor).toBeNull();
+        expect(state.hasMoreHistory).toBe(false);
+    });
+
+    test("prependHistory puts the older page first and updates the cursor", () => {
+        useChatStore.getState().loadHistory("s1", [pageMessage("m3")], null, null, {
+            cursor: "m3",
+            hasMore: true,
+        });
+        useChatStore.getState().setLoadingOlderHistory(true);
+        useChatStore.getState().prependHistory(
+            [pageMessage("m1"), pageMessage("m2")],
+            { cursor: "m1", hasMore: true },
+        );
+        const state = useChatStore.getState();
+        expect(state.messages.map((msg) => msg.id)).toEqual(["m1", "m2", "m3"]);
+        expect(state.historyCursor).toBe("m1");
+        expect(state.hasMoreHistory).toBe(true);
+        expect(state.loadingOlderHistory).toBe(false);
+    });
+
+    test("prependHistory dedupes against loaded ids and within the page", () => {
+        useChatStore.getState().loadHistory("s1", [pageMessage("m2")]);
+        useChatStore.getState().prependHistory(
+            [pageMessage("m1"), pageMessage("m2"), pageMessage("m1")],
+            { cursor: null, hasMore: false },
+        );
+        const state = useChatStore.getState();
+        expect(state.messages.map((msg) => msg.id)).toEqual(["m1", "m2"]);
+        expect(state.historyCursor).toBeNull();
+        expect(state.hasMoreHistory).toBe(false);
     });
 });
 

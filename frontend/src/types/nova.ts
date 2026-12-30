@@ -220,6 +220,13 @@ export type NovaDirectoryListing = {
     entries: NovaDirectoryEntry[];
 };
 
+/** Paging cursor for a messages page: `previous` is the oldest loaded
+ *  message id when an older page exists, else null. `next` is reserved. */
+export type NovaMessageCursor = {
+    previous: string | null;
+    next: null;
+} | null;
+
 export type NovaMessageRecord = {
     id: string;
     session_id: string;

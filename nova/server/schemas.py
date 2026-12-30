@@ -278,8 +278,16 @@ class MessageRecord(BaseModel):
     display_text: str | None = None
 
 
+class MessageCursor(BaseModel):
+    """Paging cursors for a message page; ``previous`` names an older page."""
+
+    previous: str | None = None
+    next: str | None = None
+
+
 class MessageListResponse(BaseModel):
     items: list[MessageRecord]
+    cursor: MessageCursor | None = None
 
 
 class ModelRecord(BaseModel):

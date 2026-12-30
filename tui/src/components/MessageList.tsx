@@ -1,7 +1,8 @@
 /** Message list: ScrollBox virtual scrolling + role routing */
 import type { ScrollBoxRenderable } from "@opentui/core";
-import { memo, useEffect, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useTheme } from "../context/theme.tsx";
+import { loadOlderMessages } from "../lib/open-session.ts";
 import { useChatStore } from "../stores/chat-store.ts";
 import { AssistantMessage } from "./AssistantMessage.tsx";
 import { Banner } from "./Banner.tsx";
@@ -93,10 +94,59 @@ function JumpToLatest({
  * the whole transcript before the modal can paint -- which reads as the modal
  * being slow to load, not the list being slow to redraw.
  */
+/** Rows from the top that count as "at the top" for loading an older page. */
+const NEAR_TOP_ROWS = 5;
+
 export const MessageList = memo(function MessageList() {
     const messages = useChatStore((state) => state.messages);
+    const sessionId = useChatStore((state) => state.sessionId);
+    const hasMoreHistory = useChatStore((state) => state.hasMoreHistory);
+    const loadingOlderHistory = useChatStore(
+        (state) => state.loadingOlderHistory,
+    );
+    const theme = useTheme();
     const scrollRef = useRef<ScrollBoxRenderable>(null);
     const wheelRef = useRef(false);
+
+    const loadOlderWithCorrection = useCallback(async (): Promise<void> => {
+        const box = scrollRef.current;
+        if (!box || !sessionId || !hasMoreHistory || loadingOlderHistory) {
+            return;
+        }
+        const beforeHeight = box.scrollHeight;
+        const beforeTop = box.scrollTop;
+        const loaded = await loadOlderMessages(sessionId);
+        if (!loaded) return;
+        // Layout after the prepend is what moves the old rows down; correct
+        // in the frame after that layout so scrollHeight reads current.
+        box.afterLayout(() => {
+            const current = scrollRef.current;
+            if (!current) return;
+            const delta = current.scrollHeight - beforeHeight;
+            if (delta <= 0) return;
+            const max = Math.max(0, current.scrollHeight - current.viewport.height);
+            current.scrollTop = Math.min(
+                max,
+                Math.max(0, beforeTop + delta),
+            );
+        });
+    }, [sessionId, hasMoreHistory, loadingOlderHistory]);
+
+    // Same scrollbar-change source as JumpToLatest: the only position signal
+    // the scrollbox emits. Near the top, pull the next older page.
+    useEffect(() => {
+        const bar = scrollRef.current?.verticalScrollBar;
+        if (!bar) return;
+        const track = (): void => {
+            const box = scrollRef.current;
+            if (!box || box.scrollTop > NEAR_TOP_ROWS) return;
+            void loadOlderWithCorrection();
+        };
+        bar.on("change", track);
+        return () => {
+            bar.off("change", track);
+        };
+    }, [loadOlderWithCorrection]);
 
     return (
         <box flexGrow={1} flexDirection="column">
@@ -112,6 +162,22 @@ export const MessageList = memo(function MessageList() {
                     wheelRef.current = true;
                 }}
             >
+                {hasMoreHistory ? (
+                    <box
+                        paddingX={1}
+                        paddingTop={1}
+                        onMouseUp={() => void loadOlderWithCorrection()}
+                    >
+                        <text
+                            fg={theme.text.muted}
+                            content={
+                                loadingOlderHistory
+                                    ? "Loading earlier messages…"
+                                    : "Load earlier messages ↑"
+                            }
+                        />
+                    </box>
+                ) : null}
                 <box paddingX={1} paddingTop={1}>
                     <Banner />
                 </box>

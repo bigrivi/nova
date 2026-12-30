@@ -138,9 +138,32 @@ async def sessions(
 
 @router.get("/api/sessions/{session_id}/messages", response_model=MessageListResponse)
 async def session_messages(
-    session_id: str, sessions: SessionService = Depends(get_session_service)
+    session_id: str,
+    sessions: SessionService = Depends(get_session_service),
+    limit: int | None = Query(default=None, ge=1, le=200),
+    before: str | None = None,
 ) -> MessageListResponse:
-    return await sessions.list_messages(session_id)
+    """Visible history, optionally one turn-aligned page from the end.
+
+    Without parameters this is the legacy full history, ascending, with a
+    null cursor. ``?limit=N`` returns the newest page (extended backwards
+    to a user record, so a page may hold more than N records but never
+    splits a turn); ``?limit=N&before=<message-id>`` returns the page
+    immediately older than that message. In page mode the response cursor
+    names the page's first record in ``previous`` when an older page
+    exists, else null; ``next`` is always null.
+
+    Raises:
+        HTTPException: 400 when *before* is not a message in this
+            session's visible history (unknown id or another session).
+    """
+    try:
+        # No params: single-arg call keeps legacy-signature services working.
+        if limit is None and before is None:
+            return await sessions.list_messages(session_id)
+        return await sessions.list_messages(session_id, limit=limit, before=before)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @router.get(
