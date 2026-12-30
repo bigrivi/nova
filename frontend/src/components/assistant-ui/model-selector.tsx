@@ -35,6 +35,25 @@ type ModelGroup = {
     models: NovaModelRecord[];
 };
 
+function bareModelName(name: string, record?: NovaModelRecord): string {
+    if (!record) {
+        return name;
+    }
+    for (const suffix of [
+        ` · ${record.provider_name}`,
+        ` · ${record.provider}`,
+    ]) {
+        if (suffix.length > 3 && name.endsWith(suffix)) {
+            return name.slice(0, -suffix.length);
+        }
+    }
+    // User-authored labels embed the gateway brand (e.g. "… · WorkBuddy AI")
+    // which need not equal provider_name/provider, so strip any trailing
+    // " · …" segment as the provider part.
+    const sep = name.lastIndexOf(" · ");
+    return sep > 0 && name.slice(sep + 3).trim() ? name.slice(0, sep) : name;
+}
+
 function groupModels(models: NovaModelRecord[]): ModelGroup[] {
     const groups = new Map<string, ModelGroup>();
 
@@ -76,12 +95,9 @@ export function ModelSelector({
                 if (!record) {
                     return option;
                 }
-                const suffix = ` · ${record.provider_name}`;
                 return {
                     ...option,
-                    name: option.name.endsWith(suffix)
-                        ? option.name.slice(0, -suffix.length)
-                        : option.name,
+                    name: bareModelName(option.name, record),
                     description: option.description ?? record.provider_name,
                 };
             }),
@@ -92,7 +108,7 @@ export function ModelSelector({
         return (
             displayOptions.find((option) => option.id === model.id) ?? {
                 id: model.id,
-                name: model.label,
+                name: bareModelName(model.label, model),
                 description: model.provider_name,
             }
         );
