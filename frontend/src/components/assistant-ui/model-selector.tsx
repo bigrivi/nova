@@ -66,9 +66,8 @@ export function ModelSelector({
     const { t } = useTranslation();
     const selectId = "nova-model-select";
     const groupedModels = useMemo(() => groupModels(models), [models]);
-    const selectedModel = models.find((model) => model.id === selectedModelId);
-    // The trigger shows the bare model name; the provider moves to the
-    // dropdown item detail so the information stays one click away.
+    // Options pass through unchanged: the trigger shows the full model
+    // label, truncating with a tooltip when it overflows.
     const displayOptions = useMemo<ModelOption[]>(
         () =>
             options.map((option) => {
