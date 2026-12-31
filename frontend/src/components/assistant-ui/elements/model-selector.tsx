@@ -16,6 +16,11 @@ import {
     PopoverContent,
     PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { cva, type VariantProps } from "class-variance-authority";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
@@ -335,6 +340,33 @@ function ModelSelectorValue({
     className,
 }: ModelSelectorValueProps) {
     const { selectedModel, efforts, effort } = useModelSelectorContext();
+    const nameRef = useRef<HTMLSpanElement>(null);
+    const [nameOverflowed, setNameOverflowed] = useState(false);
+    const selectedName = selectedModel?.name;
+
+    useEffect(() => {
+        const el = nameRef.current;
+        if (!el) {
+            setNameOverflowed(false);
+            return;
+        }
+        const measure = () => {
+            setNameOverflowed(el.scrollWidth > el.clientWidth);
+        };
+        measure();
+        if (typeof ResizeObserver !== "undefined") {
+            const observer = new ResizeObserver(measure);
+            observer.observe(el);
+            window.addEventListener("resize", measure);
+            return () => {
+                observer.disconnect();
+                window.removeEventListener("resize", measure);
+            };
+        }
+        window.addEventListener("resize", measure);
+        return () => window.removeEventListener("resize", measure);
+        // nameOverflowed: wrapping in Tooltip remounts the span, re-observe it.
+    }, [selectedName, nameOverflowed]);
 
     if (!selectedModel) {
         return (
@@ -361,7 +393,20 @@ function ModelSelectorValue({
             )}
         >
             {selectedModel.icon && <ModelIcon>{selectedModel.icon}</ModelIcon>}
-            <span className="truncate font-medium">{selectedModel.name}</span>
+            {nameOverflowed ? (
+                <Tooltip>
+                    <TooltipTrigger asChild>
+                        <span ref={nameRef} className="truncate font-medium">
+                            {selectedModel.name}
+                        </span>
+                    </TooltipTrigger>
+                    <TooltipContent>{selectedModel.name}</TooltipContent>
+                </Tooltip>
+            ) : (
+                <span ref={nameRef} className="truncate font-medium">
+                    {selectedModel.name}
+                </span>
+            )}
             {effortName && (
                 <span
                     data-slot="model-selector-value-effort"

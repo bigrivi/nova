@@ -35,25 +35,6 @@ type ModelGroup = {
     models: NovaModelRecord[];
 };
 
-function bareModelName(name: string, record?: NovaModelRecord): string {
-    if (!record) {
-        return name;
-    }
-    for (const suffix of [
-        ` · ${record.provider_name}`,
-        ` · ${record.provider}`,
-    ]) {
-        if (suffix.length > 3 && name.endsWith(suffix)) {
-            return name.slice(0, -suffix.length);
-        }
-    }
-    // User-authored labels embed the gateway brand (e.g. "… · WorkBuddy AI")
-    // which need not equal provider_name/provider, so strip any trailing
-    // " · …" segment as the provider part.
-    const sep = name.lastIndexOf(" · ");
-    return sep > 0 && name.slice(sep + 3).trim() ? name.slice(0, sep) : name;
-}
-
 function groupModels(models: NovaModelRecord[]): ModelGroup[] {
     const groups = new Map<string, ModelGroup>();
 
@@ -97,8 +78,8 @@ export function ModelSelector({
                 }
                 return {
                     ...option,
-                    name: bareModelName(option.name, record),
-                    description: option.description ?? record.provider_name,
+                    name: option.name,
+                    description: option.description
                 };
             }),
         [models, options],
@@ -108,8 +89,7 @@ export function ModelSelector({
         return (
             displayOptions.find((option) => option.id === model.id) ?? {
                 id: model.id,
-                name: bareModelName(model.label, model),
-                description: model.provider_name,
+                name: model.label
             }
         );
     }
@@ -129,10 +109,6 @@ export function ModelSelector({
                 <ModelSelectorTrigger
                     id={selectId}
                     aria-label={t("modelSelector.activeModel")}
-                    title={
-                        selectedModel?.label ||
-                        t("modelSelector.noModelsAvailable")
-                    }
                     size="sm"
                     className="h-8 w-auto min-w-0 gap-1.5 rounded-full border-0 bg-transparent px-2.5 text-[11px] font-medium text-foreground shadow-none hover:bg-muted/60 hover:text-primary focus:bg-accent/60 focus:text-primary"
                 >
