@@ -727,3 +727,107 @@ async def test_ask_user_falls_back_to_text_without_elicitation(session_env) -> N
     assert chunks == [format_questions_prompt(questions)]
     assert "Which branch?" in chunks[0]
     assert "- main - trunk" in chunks[0]
+
+
+@pytest.mark.asyncio
+async def test_load_session_replays_persisted_history(session_env, monkeypatch) -> None:
+    from nova.server.schemas import MessageRecord
+
+    monkeypatch.setattr(
+        "nova.registry.selection.selectable_models", lambda settings: []
+    )
+    records = [
+        MessageRecord(
+            id="u1",
+            session_id="nova-session-1",
+            role="user",
+            content="hello",
+            time_created=1,
+        ),
+        MessageRecord(
+            id="a1",
+            session_id="nova-session-1",
+            role="assistant",
+            content="world",
+            time_created=2,
+        ),
+    ]
+
+    class FakeService:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        async def list_messages(self, session_id: str):
+            assert session_id == "nova-session-1"
+            return SimpleNamespace(items=records)
+
+    monkeypatch.setattr("nova.acp.agent.SessionService", FakeService)
+    agent = NovaAcpAgent(
+        chat_service=FakeChatService([]),
+        settings=SimpleNamespace(),  # type: ignore[arg-type]
+    )
+    conn = FakeConnection()
+    agent.on_connect(conn)
+
+    response = await agent.load_session("/tmp", "nova-session-1")
+
+    assert response.modes is not None
+    assert [
+        update.content.text
+        for update in conn.updates
+        if isinstance(update, AgentMessageChunk)
+    ] == ["world"]
+    from acp.schema import UserMessageChunk
+
+    assert [
+        update.content.text
+        for update in conn.updates
+        if isinstance(update, UserMessageChunk)
+    ] == ["hello"]
+
+
+@pytest.mark.asyncio
+async def test_resume_session_replays_persisted_history(
+    session_env, monkeypatch
+) -> None:
+    from nova.server.schemas import MessageRecord
+
+    monkeypatch.setattr(
+        "nova.registry.selection.selectable_models", lambda settings: []
+    )
+
+    class FakeService:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        async def list_messages(self, session_id: str):
+            return SimpleNamespace(
+                items=[
+                    MessageRecord(
+                        id="u1",
+                        session_id=session_id,
+                        role="user",
+                        content="resumed",
+                        time_created=1,
+                    )
+                ]
+            )
+
+    monkeypatch.setattr("nova.acp.agent.SessionService", FakeService)
+    agent = NovaAcpAgent(
+        chat_service=FakeChatService([]),
+        settings=SimpleNamespace(),  # type: ignore[arg-type]
+    )
+    conn = FakeConnection()
+    agent.on_connect(conn)
+
+    await agent.resume_session("nova-session-1", "/tmp")
+
+    from acp.schema import UserMessageChunk
+
+    texts = [
+        update.content.text
+        for update in conn.updates
+        if isinstance(update, UserMessageChunk)
+    ]
+    assert texts == ["resumed"]

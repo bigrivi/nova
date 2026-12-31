@@ -204,34 +204,50 @@ class AcpEventTranslator:
     def _tool_details(
         self, tool_name: str, raw_input: object
     ) -> tuple[str, list[ToolCallLocation], list[Any]]:
-        title = tool_name
-        locations: list[ToolCallLocation] = []
-        content: list[Any] = []
-        if not isinstance(raw_input, dict):
-            return title, locations, content
-        file_path = raw_input.get("filePath") or raw_input.get("path")
-        if isinstance(file_path, str) and file_path:
-            path = Path(file_path).expanduser()
-            if not path.is_absolute():
-                path = self._cwd / path
-            resolved = str(path)
-            title = f"{tool_name}: {file_path}"
-            locations.append(ToolCallLocation(path=resolved))
-            if tool_name == "edit" and isinstance(raw_input.get("oldString"), str):
-                content.append(
-                    FileEditToolCallContent(
-                        path=resolved,
-                        old_text=str(raw_input.get("oldString") or ""),
-                        new_text=str(raw_input.get("newString") or ""),
-                    )
-                )
-            elif tool_name == "write" and isinstance(raw_input.get("content"), str):
-                content.append(
-                    FileEditToolCallContent(
-                        path=resolved,
-                        new_text=str(raw_input.get("content") or ""),
-                    )
-                )
-        elif tool_name == "shell" and isinstance(raw_input.get("command"), str):
-            title = str(raw_input.get("description") or raw_input.get("command"))[:120]
+        return describe_tool_call(self._cwd, tool_name, raw_input)
+
+
+def describe_tool_call(
+    cwd: str | Path, tool_name: str, raw_input: object
+) -> tuple[str, list[ToolCallLocation], list[Any]]:
+    """Derive title, locations and diff content for one tool call.
+
+    Args:
+        cwd: Session workspace used to resolve relative paths.
+        tool_name: Nova tool name.
+        raw_input: Parsed tool arguments, or an opaque value.
+
+    Returns:
+        ``(title, locations, content)`` suitable for ACP tool-call updates.
+    """
+    title = tool_name
+    locations: list[ToolCallLocation] = []
+    content: list[Any] = []
+    if not isinstance(raw_input, dict):
         return title, locations, content
+    file_path = raw_input.get("filePath") or raw_input.get("path")
+    if isinstance(file_path, str) and file_path:
+        path = Path(file_path).expanduser()
+        if not path.is_absolute():
+            path = Path(cwd) / path
+        resolved = str(path)
+        title = f"{tool_name}: {file_path}"
+        locations.append(ToolCallLocation(path=resolved))
+        if tool_name == "edit" and isinstance(raw_input.get("oldString"), str):
+            content.append(
+                FileEditToolCallContent(
+                    path=resolved,
+                    old_text=str(raw_input.get("oldString") or ""),
+                    new_text=str(raw_input.get("newString") or ""),
+                )
+            )
+        elif tool_name == "write" and isinstance(raw_input.get("content"), str):
+            content.append(
+                FileEditToolCallContent(
+                    path=resolved,
+                    new_text=str(raw_input.get("content") or ""),
+                )
+            )
+    elif tool_name == "shell" and isinstance(raw_input.get("command"), str):
+        title = str(raw_input.get("description") or raw_input.get("command"))[:120]
+    return title, locations, content

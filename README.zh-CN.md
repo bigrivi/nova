@@ -207,7 +207,7 @@ Agent 通过 stdin/stdout 暴露（不需要 HTTP 服务），任何 ACP 客户�
 command**，命令填 `nova`、参数填 `acp`（需要覆盖默认 Nova 路由时追加
 `--provider` / `--model`）。`python -m nova.acp` 等价。
 
-当前已实现：initialize/能力协商、session new/load/resume/list/close、prompt 流式
+当前已实现：initialize/能力协商、session new/load/resume/list/close（load/resume 回放持久化历史）、prompt 流式
 输出（消息、思考、工具调用与 edit diff）、图片与嵌入式资源 prompt、ACP 权限请求桥接到 Nova 审批、
 `configOptions` 模型选择、取消、Nova 权限模式（`ask` / `acceptEdits` / `dontAsk`），以及客户端声明支持时的结构化 `ask_user`（通过 ACP form elicitation，否则以文本降级）。暂未桥接：ACP 客户端的
 `fs/*` / `terminal/*` 回调与 ACP 传入的 `mcpServers`；工具仍在 Nova 服务端工作区执行。

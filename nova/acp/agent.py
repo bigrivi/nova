@@ -65,6 +65,7 @@ from nova.acp.elicitation import (
     supports_form_elicitation,
 )
 from nova.acp.events import AcpEventTranslator, tool_kind
+from nova.acp.history import replay_updates
 from nova.server.ai_sdk_frames import iter_parts
 from nova.server.chat_service import ChatService
 from nova.server.schemas import AttachmentData, ChatRequest
@@ -276,6 +277,7 @@ class NovaAcpAgent:
             _apply_config_options(existing, config_options)
             self._sessions[session_id] = existing
         self._ensure_model_selection(existing)
+        await self._emit_history(session_id, existing.cwd)
         await self._emit_plan(session_id)
         await self._emit_commands(session_id, existing.cwd)
         return LoadSessionResponse(
@@ -737,6 +739,20 @@ class NovaAcpAgent:
         if self._conn is None:
             return
         await self._conn.session_update(session_id=session_id, update=update)
+
+    async def _emit_history(self, session_id: str, workspace: str) -> None:
+        """Replay persisted conversation history to the ACP client."""
+        try:
+            history = await SessionService(
+                settings=self._resolved_settings()
+            ).list_messages(session_id)
+        except Exception:
+            log.warning(
+                "ACP history lookup failed for session %s", session_id, exc_info=True
+            )
+            return
+        for update in replay_updates(workspace, history.items):
+            await self._send_update(session_id, update)
 
     async def _emit_plan(self, session_id: str) -> None:
         """Send the current Nova plan to the ACP client when one exists."""
