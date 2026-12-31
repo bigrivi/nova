@@ -1,0 +1,289 @@
+"""ACP prompt execution: cancel, stream updates and ask_user elicitation."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from pathlib import Path
+from typing import Any, Literal
+
+from acp import PromptResponse, RequestError
+from acp.schema import (
+    AgentMessageChunk,
+    ElicitationFormSessionMode,
+    TextContentBlock,
+)
+
+from nova.acp.base import AcpAgentBase
+from nova.acp.commands import expand_slash_command
+from nova.acp.elicitation import (
+    build_elicitation_schema,
+    format_question_answers,
+    format_questions_prompt,
+    questions_from_payload,
+)
+from nova.acp.events import AcpEventTranslator
+from nova.acp.state import AcpSession
+from nova.server.ai_sdk_frames import iter_parts
+from nova.server.schemas import AttachmentData, ChatRequest
+from nova.settings import nova_home
+
+log = logging.getLogger(__name__)
+
+
+class PromptMixin(AcpAgentBase):
+    """Run Nova turns for ACP prompts and stream protocol updates."""
+
+    async def cancel(self, session_id: str, **kwargs: Any) -> None:
+        """Cancel the active prompt turn for a session."""
+        del kwargs
+        state = self._sessions.get(session_id)
+        if state is None:
+            return
+        state.cancel.set()
+        try:
+            await self._service().interrupt(session_id)
+        except Exception:
+            log.exception("ACP interrupt failed for session %s", session_id)
+
+    async def prompt(
+        self, session_id: str, prompt: list[Any], **kwargs: Any
+    ) -> PromptResponse:
+        """Run one Nova turn for an ACP prompt and stream updates back."""
+        del kwargs
+        state = self._sessions.get(session_id)
+        if state is None:
+            raise RequestError.session_not_found(session_id)
+        if self._conn is None:
+            raise RequestError.internal_error(
+                {"message": "ACP connection not initialized"}
+            )
+        text, attachments = _prompt_parts(prompt)
+        if not text.strip() and not attachments:
+            raise RequestError.invalid_params({"prompt": "empty prompt"})
+        text = expand_slash_command(text, Path(state.cwd), nova_home())
+        async with state.lock:
+            state.cancel.clear()
+            turn_text = text
+            turn_attachments = attachments
+            while True:
+                translator = AcpEventTranslator(state.cwd)
+                request = ChatRequest(
+                    session_id=session_id,
+                    message=turn_text,
+                    display_text=turn_text,
+                    agent_key=state.agent_key,
+                    provider=state.provider,
+                    model=state.model,
+                    reasoning_effort=state.reasoning_effort,
+                    workspace_dir=state.cwd,
+                    permission_mode=state.mode,
+                    attachments=turn_attachments,
+                )
+                stream = self._service().chat_stream_ai_sdk(request, origin="user")
+                stop_reason: Literal[
+                    "end_turn",
+                    "max_tokens",
+                    "max_turn_requests",
+                    "refusal",
+                    "cancelled",
+                ] = "end_turn"
+                pending_input: (
+                    tuple[dict[str, Any], list[dict[str, Any]] | None] | None
+                ) = None
+                ask_user_questions: list[dict[str, Any]] | None = None
+                try:
+                    async for part in iter_parts(stream):
+                        kind = str(part.get("type") or "")
+                        if kind == "data-nova-approval-required":
+                            await self._handle_approval(state, session_id, part)
+                            continue
+                        if kind == "data-nova-input-required":
+                            data = part.get("data")
+                            message = (
+                                data.get("message") if isinstance(data, dict) else ""
+                            )
+                            questions = (
+                                questions_from_payload(message) or ask_user_questions
+                            )
+                            pending_input = (part, questions)
+                            if not self._elicitation_form:
+                                await self._send_input_fallback(
+                                    session_id, part, questions
+                                )
+                            continue
+                        if (
+                            kind == "tool-input-available"
+                            and part.get("toolName") == "ask_user"
+                        ):
+                            questions = questions_from_payload(part.get("input"))
+                            if questions:
+                                ask_user_questions = questions
+                        for update in translator.translate(part):
+                            await self._send_update(session_id, update)
+                        if kind == "tool-output-available":
+                            tool_call_id = str(part.get("toolCallId") or "")
+                            if translator.tool_name(tool_call_id) == "ask_user":
+                                questions = questions_from_payload(part.get("output"))
+                                if questions:
+                                    ask_user_questions = questions
+                            if translator.tool_name(tool_call_id) in (
+                                "plan_write",
+                                "plan_update",
+                            ):
+                                await self._emit_plan(session_id)
+                        if kind == "finish":
+                            stop_reason = "end_turn"
+                        elif kind == "abort":
+                            stop_reason = "cancelled"
+                        elif kind == "error":
+                            message = str(part.get("errorText") or "Agent error")
+                            raise RequestError(-32603, message)
+                finally:
+                    await stream.aclose()
+                if state.cancel.is_set():
+                    return PromptResponse(stop_reason="cancelled")
+                if pending_input is not None and self._elicitation_form:
+                    part, questions = pending_input
+                    follow_up = await self._resolve_input_questions(
+                        state, session_id, part, questions
+                    )
+                    if state.cancel.is_set():
+                        return PromptResponse(stop_reason="cancelled")
+                    if follow_up is not None:
+                        turn_text = follow_up
+                        turn_attachments = []
+                        continue
+                return PromptResponse(stop_reason=stop_reason)
+
+    async def _send_input_fallback(
+        self,
+        session_id: str,
+        part: dict[str, Any],
+        questions: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Send ask_user questions as text when elicitation is unavailable."""
+        data = part.get("data")
+        message = data.get("message") if isinstance(data, dict) else ""
+        if self._conn is None:
+            return
+        if questions is None:
+            questions = questions_from_payload(message)
+        rendered = (
+            format_questions_prompt(questions)
+            if questions
+            else str(message or "User input required")
+        )
+        await self._send_update(
+            session_id,
+            AgentMessageChunk(content=TextContentBlock(text=rendered)),
+        )
+
+    async def _resolve_input_questions(
+        self,
+        state: AcpSession,
+        session_id: str,
+        part: dict[str, Any],
+        questions: list[dict[str, Any]] | None = None,
+    ) -> str | None:
+        """Ask structured questions through ACP elicitation and format answers."""
+        if self._conn is None:
+            await self._send_input_fallback(session_id, part, questions)
+            return None
+        if questions is None:
+            data = part.get("data")
+            raw_message = data.get("message") if isinstance(data, dict) else ""
+            questions = questions_from_payload(raw_message)
+        if not questions:
+            await self._send_input_fallback(session_id, part)
+            return None
+        schema = build_elicitation_schema(questions)
+        first_question = str(questions[0].get("question") or "").strip()
+        prompt_message = (
+            first_question
+            if len(questions) == 1 and first_question
+            else "Nova needs your answers to continue."
+        )
+        mode = ElicitationFormSessionMode(
+            session_id=session_id,
+            requested_schema=schema,
+        )
+        elicit_task = asyncio.create_task(
+            self._conn.create_elicitation(message=prompt_message, mode=mode)
+        )
+        cancel_task = asyncio.create_task(state.cancel.wait())
+        try:
+            done, _ = await asyncio.wait(
+                {elicit_task, cancel_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if cancel_task in done and elicit_task not in done:
+                elicit_task.cancel()
+                await asyncio.gather(elicit_task, return_exceptions=True)
+                return None
+            try:
+                response = elicit_task.result()
+            except Exception:
+                log.warning(
+                    "ACP elicitation failed for session %s; falling back to text",
+                    session_id,
+                    exc_info=True,
+                )
+                await self._send_input_fallback(session_id, part, questions)
+                return None
+        except asyncio.CancelledError:
+            raise
+        finally:
+            cancel_task.cancel()
+            if not elicit_task.done():
+                elicit_task.cancel()
+            await asyncio.gather(cancel_task, elicit_task, return_exceptions=True)
+        cancelled = getattr(response, "action", None) != "accept"
+        content = getattr(response, "content", None)
+        answers = content if isinstance(content, dict) else {}
+        return format_question_answers(questions, answers, cancelled=cancelled)
+
+
+def _prompt_parts(prompt: list[Any]) -> tuple[str, list[AttachmentData]]:
+    """Convert ACP prompt blocks into Nova text plus attachments."""
+    parts: list[str] = []
+    attachments: list[AttachmentData] = []
+    for index, block in enumerate(prompt):
+        text = getattr(block, "text", None)
+        if isinstance(text, str):
+            parts.append(text)
+            continue
+        mime_type = getattr(block, "mime_type", None)
+        data = getattr(block, "data", None)
+        if (
+            getattr(block, "type", None) == "image"
+            and isinstance(mime_type, str)
+            and isinstance(data, str)
+            and data
+        ):
+            attachments.append(
+                AttachmentData(
+                    id=f"acp-image-{index}",
+                    type="image",
+                    name=f"image-{index}",
+                    content_type=mime_type,
+                    content=[
+                        {
+                            "type": "image",
+                            "image": f"data:{mime_type};base64,{data}",
+                        }
+                    ],
+                )
+            )
+            continue
+        resource = getattr(block, "resource", None)
+        resource_text = getattr(resource, "text", None)
+        if isinstance(resource_text, str):
+            uri = getattr(resource, "uri", "")
+            parts.append(f"[{uri}]\n{resource_text}" if uri else resource_text)
+            continue
+        uri = getattr(block, "uri", None)
+        name = getattr(block, "name", None)
+        if isinstance(uri, str):
+            parts.append(f"[{name or 'resource'}]({uri})")
+    return "\n\n".join(parts), attachments

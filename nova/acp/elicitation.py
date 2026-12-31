@@ -39,6 +39,31 @@ def supports_form_elicitation(client_capabilities: Any) -> bool:
     return form is not None
 
 
+def questions_from_payload(payload: object) -> list[dict[str, Any]] | None:
+    """Extract question dicts from a JSON string or dict payload.
+
+    Args:
+        payload: ``{"questions": [...]}`` as a dict or JSON string.
+
+    Returns:
+        Question dicts, or None when the payload is not a question batch.
+    """
+    if isinstance(payload, str):
+        try:
+            parsed = json.loads(payload)
+        except json.JSONDecodeError:
+            return None
+    elif isinstance(payload, dict):
+        parsed = payload
+    else:
+        return None
+    questions = parsed.get("questions") if isinstance(parsed, dict) else None
+    if not isinstance(questions, list):
+        return None
+    cleaned = [item for item in questions if isinstance(item, dict)]
+    return cleaned or None
+
+
 def parse_questions(message: str) -> list[dict[str, Any]] | None:
     """Extract question dicts from a ``data-nova-input-required`` payload.
 
@@ -49,15 +74,7 @@ def parse_questions(message: str) -> list[dict[str, Any]] | None:
         Normalized-shape question dicts, or None when the payload is not a
         question batch.
     """
-    try:
-        parsed = json.loads(message)
-    except json.JSONDecodeError:
-        return None
-    questions = parsed.get("questions") if isinstance(parsed, dict) else None
-    if not isinstance(questions, list):
-        return None
-    cleaned = [item for item in questions if isinstance(item, dict)]
-    return cleaned or None
+    return questions_from_payload(message)
 
 
 def build_elicitation_schema(questions: list[dict[str, Any]]) -> ElicitationSchema:

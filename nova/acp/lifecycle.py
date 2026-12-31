@@ -1,0 +1,67 @@
+"""ACP initialize capabilities and authentication status."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from acp import PROTOCOL_VERSION, InitializeResponse
+from acp.schema import (
+    AgentCapabilities,
+    AuthStatusResponse,
+    Implementation,
+    PromptCapabilities,
+    SessionCapabilities,
+    SessionCloseCapabilities,
+    SessionDeleteCapabilities,
+    SessionForkCapabilities,
+    SessionListCapabilities,
+    SessionOptionsCapabilities,
+    SessionTitleCapabilities,
+)
+
+from nova.acp.base import AcpAgentBase
+from nova.acp.elicitation import supports_form_elicitation
+from nova.version import __version__
+
+
+class LifecycleMixin(AcpAgentBase):
+    """Negotiate ACP capabilities and report auth state."""
+
+    async def initialize(
+        self,
+        protocol_version: int,
+        client_capabilities: Any = None,
+        client_info: Any = None,
+        **kwargs: Any,
+    ) -> InitializeResponse:
+        """Negotiate protocol version and advertise capabilities.
+
+        Returns protocol v1; remote/HTTP extras and client fs/terminal
+        bridging are not advertised yet.
+        """
+        del protocol_version, client_info, kwargs
+        self._elicitation_form = supports_form_elicitation(client_capabilities)
+        return InitializeResponse(
+            protocol_version=PROTOCOL_VERSION,
+            agent_capabilities=AgentCapabilities(
+                load_session=True,
+                prompt_capabilities=PromptCapabilities(
+                    image=True, audio=False, embedded_context=True
+                ),
+                session_capabilities=SessionCapabilities(
+                    list=SessionListCapabilities(),
+                    delete=SessionDeleteCapabilities(),
+                    options=SessionOptionsCapabilities(),
+                    close=SessionCloseCapabilities(),
+                    fork=SessionForkCapabilities(),
+                    title=SessionTitleCapabilities(),
+                ),
+            ),
+            agent_info=Implementation(name="nova", title="Nova", version=__version__),
+            auth_methods=[],
+        )
+
+    async def auth_status(self, **kwargs: Any) -> AuthStatusResponse:
+        """Nova authenticates through its own provider config."""
+        del kwargs
+        return AuthStatusResponse(state="not_required")

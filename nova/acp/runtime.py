@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import logging
-from typing import cast
 
-from acp import Agent, run_agent
+from acp import run_agent
 
 from nova.acp.agent import NovaAcpAgent
 from nova.logging_setup import configure_logging
@@ -45,7 +44,7 @@ async def run_acp(
         reasoning_effort=reasoning_effort,
     )
     try:
-        await run_agent(cast(Agent, agent))
+        await run_agent(agent, use_unstable_protocol=True)
     finally:
         try:
             await close_session_manager()

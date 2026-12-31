@@ -103,7 +103,7 @@ class FakeSessions:
 @pytest.fixture
 def session_env(monkeypatch):
     sessions = FakeSessions()
-    monkeypatch.setattr("nova.acp.agent.get_session_manager", lambda: sessions)
+    monkeypatch.setattr("nova.acp.session.get_session_manager", lambda: sessions)
     return sessions
 
 
@@ -411,7 +411,7 @@ async def test_session_options_and_delete(session_env, monkeypatch) -> None:
             deleted.append(session_id)
             return True
 
-    monkeypatch.setattr("nova.acp.agent.SessionService", FakeService)
+    monkeypatch.setattr("nova.acp.base.SessionService", FakeService)
     agent = NovaAcpAgent(chat_service=FakeChatService([]), settings=SimpleNamespace())  # type: ignore[arg-type]
 
     options = await agent.session_options("/tmp")
@@ -541,7 +541,7 @@ async def test_title_auth_and_fork(session_env, monkeypatch) -> None:
             calls.append(("fork", session_id, message_id))
             return {"session_id": "forked-1"}
 
-    monkeypatch.setattr("nova.acp.agent.SessionService", FakeService)
+    monkeypatch.setattr("nova.acp.base.SessionService", FakeService)
     agent = NovaAcpAgent(chat_service=FakeChatService([]))
     conn = FakeConnection()
     agent.on_connect(conn)
@@ -761,7 +761,7 @@ async def test_load_session_replays_persisted_history(session_env, monkeypatch) 
             assert session_id == "nova-session-1"
             return SimpleNamespace(items=records)
 
-    monkeypatch.setattr("nova.acp.agent.SessionService", FakeService)
+    monkeypatch.setattr("nova.acp.base.SessionService", FakeService)
     agent = NovaAcpAgent(
         chat_service=FakeChatService([]),
         settings=SimpleNamespace(),  # type: ignore[arg-type]
@@ -813,7 +813,7 @@ async def test_resume_session_replays_persisted_history(
                 ]
             )
 
-    monkeypatch.setattr("nova.acp.agent.SessionService", FakeService)
+    monkeypatch.setattr("nova.acp.base.SessionService", FakeService)
     agent = NovaAcpAgent(
         chat_service=FakeChatService([]),
         settings=SimpleNamespace(),  # type: ignore[arg-type]
@@ -831,3 +831,120 @@ async def test_resume_session_replays_persisted_history(
         if isinstance(update, UserMessageChunk)
     ]
     assert texts == ["resumed"]
+
+
+@pytest.mark.asyncio
+async def test_unsupported_agent_methods_raise_method_not_found() -> None:
+    from acp import Agent, RequestError
+
+    agent = NovaAcpAgent(chat_service=FakeChatService([]))
+    assert Agent in type(agent).__mro__
+    calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = [
+        ("authenticate", ("token",), {}),
+        ("archive_session", ("nova-session-1",), {}),
+        ("unarchive_session", ("nova-session-1",), {}),
+        ("session_status", ("nova-session-1",), {}),
+        ("quota_status", (), {}),
+        ("list_providers", (), {}),
+        ("set_provider", ("p1", "openai", "https://example.test"), {}),
+        ("disable_provider", ("p1",), {}),
+        ("logout", (), {}),
+        ("ext_method", ("custom", {}), {}),
+    ]
+    for method_name, args, kwargs in calls:
+        with pytest.raises(RequestError) as exc_info:
+            await getattr(agent, method_name)(*args, **kwargs)
+        assert exc_info.value.code == -32601
+    assert await agent.notify_mcp("server", "1", "tools/list") is None
+    assert await agent.ext_notification("custom", {}) is None
+
+
+@pytest.mark.asyncio
+async def test_ask_user_elicitation_uses_tool_input_questions(session_env) -> None:
+    from acp.schema import (
+        AcceptElicitationResponse,
+        ClientCapabilities,
+        ElicitationCapabilities,
+        ElicitationFormCapabilities,
+    )
+
+    questions = [
+        {
+            "id": "color",
+            "header": "Color",
+            "question": "Which color?",
+            "input_type": "select",
+            "options": [
+                {"label": "red", "description": "Red"},
+                {"label": "blue", "description": "Blue"},
+            ],
+            "multiple": False,
+            "required": True,
+            "default": "",
+        }
+    ]
+    first_turn = [
+        {
+            "type": "tool-input-start",
+            "toolCallId": "ask-1",
+            "toolName": "ask_user",
+        },
+        {
+            "type": "tool-input-available",
+            "toolCallId": "ask-1",
+            "toolName": "ask_user",
+            "input": {"questions": questions},
+        },
+        {
+            "type": "tool-output-available",
+            "toolCallId": "ask-1",
+            "output": {"questions": questions},
+        },
+        {
+            "type": "data-nova-input-required",
+            "data": {"message": "User input required"},
+        },
+        {"type": "finish"},
+    ]
+
+    class SequenceChatService(FakeChatService):
+        def __init__(self, turns: list[list[dict]]) -> None:
+            super().__init__([])
+            self.turns = turns
+
+        async def chat_stream_ai_sdk(self, request: object, **kwargs: object):
+            del kwargs
+            self.requests.append(request)
+            for part in self.turns[len(self.requests) - 1]:
+                yield _sse(part)
+
+    chat = SequenceChatService(
+        [
+            first_turn,
+            [{"type": "text-delta", "delta": "ANSWER=blue"}, {"type": "finish"}],
+        ]
+    )
+    agent = NovaAcpAgent(chat_service=chat)
+    conn = FakeConnection(
+        elicitation_response=AcceptElicitationResponse(
+            action="accept", content={"color": "blue"}
+        )
+    )
+    agent.on_connect(conn)
+    await agent.initialize(
+        1,
+        client_capabilities=ClientCapabilities(
+            elicitation=ElicitationCapabilities(form=ElicitationFormCapabilities())
+        ),
+    )
+    await agent.new_session("/tmp")
+
+    result = await agent.prompt("nova-session-1", [SimpleNamespace(text="ask me")])
+
+    assert result.stop_reason == "end_turn"
+    assert len(conn.elicitation_requests) == 1
+    mode = conn.elicitation_requests[0]["mode"]
+    assert mode.requested_schema.properties["color"].enum == ["red", "blue"]
+    assert len(chat.requests) == 2
+    assert "Q (color): Which color?" in chat.requests[1].message
+    assert "A: blue" in chat.requests[1].message
