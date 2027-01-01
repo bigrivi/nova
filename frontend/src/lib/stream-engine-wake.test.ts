@@ -245,18 +245,31 @@ describe("data-nova-steer", () => {
         };
     }
 
-    it("inserts each steer message at the end and drops pending by count when ids are empty", () => {
+    it("splits the streaming assistant at the steer and drops pending by count when ids are empty", () => {
         const { deps, read } = makeDepsWithStore(initial);
+        const env = makeEnv();
 
-        handleStreamEvent(steerEvent(), makeEnv(), deps);
+        handleStreamEvent(steerEvent(), env, deps);
 
-        expect(read().map((m) => m.id)).toEqual(["u-1", "a-1", "m-1", "m-2"]);
+        // Pre-steer assistant keeps its place; the steers follow it and a
+        // fresh placeholder takes over as the streaming message.
+        expect(read().slice(0, 4).map((m) => m.id)).toEqual([
+            "u-1",
+            "a-1",
+            "m-1",
+            "m-2",
+        ]);
+        expect(read()).toHaveLength(5);
+        expect(read()[4].id).not.toBe("a-1");
+        expect(env.assistantMessageId).toBe(read()[4].id);
         expect(read().map((m) => m.role)).toEqual([
             "user",
             "assistant",
             "user",
             "user",
+            "assistant",
         ]);
+        expect(read()[4].content).toBe("");
         expect(read()[2].content).toBe("typed one");
         expect(read()[3].content).toBe("expanded two");
         expect(
@@ -293,13 +306,135 @@ describe("data-nova-steer", () => {
         expect(deps.queue.dropSteerPending).not.toHaveBeenCalled();
     });
 
-    it("does not insert a steer message twice on replay", () => {
+    it("does not insert a steer message twice on replay, and does not split again", () => {
         const { deps, read } = makeDepsWithStore(initial);
+        const env = makeEnv();
 
-        handleStreamEvent(steerEvent(), makeEnv(), deps);
-        handleStreamEvent(steerEvent(), makeEnv(), deps);
+        handleStreamEvent(steerEvent(), env, deps);
+        const placeholderId = env.assistantMessageId;
+        handleStreamEvent(steerEvent(), env, deps);
+
+        expect(read()).toHaveLength(5);
+        expect(read().slice(0, 4).map((m) => m.id)).toEqual([
+            "u-1",
+            "a-1",
+            "m-1",
+            "m-2",
+        ]);
+        expect(read()[4].id).toBe(placeholderId);
+        expect(env.assistantMessageId).toBe(placeholderId);
+        // The replay still reconciles the local queue, as the first delivery did.
+        expect(deps.queue.dropSteerPending).toHaveBeenCalledWith("t-1", 2);
+    });
+
+    it("lands post-steer text deltas in the new assistant, not the pre-steer one", () => {
+        const seeded: ThreadMessageLike[] = [
+            initial[0]!,
+            {
+                id: "a-1",
+                role: "assistant",
+                content: [{ type: "text", text: "pre-steer " }],
+                createdAt: new Date(0),
+            },
+        ];
+        const { deps, read } = makeDepsWithStore(seeded);
+        const env = makeEnv();
+
+        handleStreamEvent(steerEvent(), env, deps);
+        handleStreamEvent(
+            { type: "text-delta", delta: "post-steer" },
+            env,
+            deps,
+        );
+
+        expect(read().map((m) => m.role)).toEqual([
+            "user",
+            "assistant",
+            "user",
+            "user",
+            "assistant",
+        ]);
+        const textOf = (message: ThreadMessageLike) =>
+            typeof message.content === "string"
+                ? message.content
+                : message.content
+                      .filter((part) => part.type === "text")
+                      .map((part) => (part.type === "text" ? part.text : ""))
+                      .join("");
+        expect(textOf(read()[1])).toBe("pre-steer ");
+        expect(textOf(read()[4])).toBe("post-steer");
+    });
+
+    it("appends without splitting when there is no streaming assistant", () => {
+        const { deps, read } = makeDepsWithStore([initial[0]!]);
+        const env = makeEnv();
+        env.assistantMessageId = "";
+
+        handleStreamEvent(steerEvent(), env, deps);
+
+        expect(read().map((m) => m.id)).toEqual(["u-1", "m-1", "m-2"]);
+        expect(env.assistantMessageId).toBe("");
+    });
+
+    it("appends without splitting when the streaming assistant is not in the thread", () => {
+        const { deps, read } = makeDepsWithStore(initial);
+        const env = makeEnv();
+        env.assistantMessageId = "ghost";
+
+        handleStreamEvent(steerEvent(), env, deps);
 
         expect(read().map((m) => m.id)).toEqual(["u-1", "a-1", "m-1", "m-2"]);
+        expect(env.assistantMessageId).toBe("ghost");
+    });
+
+    it("routes a late tool output for a pre-steer call to the assistant that owns it", () => {
+        const seeded: ThreadMessageLike[] = [
+            initial[0]!,
+            {
+                id: "a-1",
+                role: "assistant",
+                content: [
+                    { type: "text", text: "checking" },
+                    {
+                        type: "tool-call",
+                        toolCallId: "call-1",
+                        toolName: "read_file",
+                        args: { path: "a.ts" },
+                        argsText: JSON.stringify({ path: "a.ts" }),
+                    },
+                ],
+                createdAt: new Date(0),
+            },
+        ];
+        const { deps, read } = makeDepsWithStore(seeded);
+        const env = makeEnv();
+
+        handleStreamEvent(steerEvent(), env, deps);
+        handleStreamEvent(
+            {
+                type: "tool-output-available",
+                toolCallId: "call-1",
+                output: { content: "ok" },
+            },
+            env,
+            deps,
+        );
+
+        const toolPartOf = (message: ThreadMessageLike) =>
+            typeof message.content === "string"
+                ? undefined
+                : message.content.find(
+                      (part) =>
+                          part.type === "tool-call" &&
+                          part.toolCallId === "call-1",
+                  );
+        const owned = toolPartOf(read()[1]);
+        expect(owned?.type === "tool-call" && owned.result).toEqual({
+            content: "ok",
+        });
+        // No duplicate part was upserted into the post-steer placeholder.
+        expect(toolPartOf(read()[4])).toBeUndefined();
+        expect(read()[4].content).toBe("");
     });
 
     it("drops steers on a steer-variant wake frame", () => {

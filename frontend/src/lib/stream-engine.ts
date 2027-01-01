@@ -301,12 +301,55 @@ function handleInjectedMessage(
 }
 
 /**
+ * The assistant message that owns a tool-call part, if any.
+ *
+ * A steer split reassigns env.assistantMessageId to a fresh placeholder, so a
+ * late tool frame for a pre-steer call would otherwise upsert a duplicate part
+ * into the new message. Routing by part ownership keeps it on the call that
+ * started it. Text/reasoning frames carry no call id and stay on env.
+ */
+function findToolCallOwnerId(
+    messages: ThreadMessageLike[],
+    event: NovaStreamEvent,
+): string | null {
+    if (!event.type.startsWith("tool-") && event.type !== "data-nova-tool-error") {
+        return null;
+    }
+    const fromData = event.data?.toolCallId;
+    const toolCallId =
+        event.toolCallId || (typeof fromData === "string" ? fromData : "");
+    if (!toolCallId) {
+        return null;
+    }
+    for (const message of messages) {
+        if (
+            message.role !== "assistant" ||
+            typeof message.content === "string" ||
+            !message.id
+        ) {
+            continue;
+        }
+        const owns = message.content.some(
+            (part) =>
+                part.type === "tool-call" && part.toolCallId === toolCallId,
+        );
+        if (owns) {
+            return message.id;
+        }
+    }
+    return null;
+}
+
+/**
  * Insert user messages the server folded into the running turn mid-flight.
  *
- * Appended at the end rather than before the streaming assistant (which is
- * left unsplit): the steer arrived after that reply started, so end-of-thread
- * is the honest position. Identity/dedupe mirrors the wake chip: `wakeFor`
- * is the backend message id, so a replayed frame never inserts twice.
+ * The backend persists each model step as its own assistant message with the
+ * steer user message between them, so the live view splits the same way: the
+ * pre-steer assistant keeps the text streamed so far, the steer messages
+ * follow it, and a fresh empty assistant placeholder takes over env so
+ * post-steer deltas land after the steer bubble instead of above it.
+ * Identity/dedupe mirrors the wake chip: `wakeFor` is the backend message id,
+ * so a replayed frame never inserts (or splits) twice.
  */
 function handleSteerMessage(
     event: NovaStreamEvent,
@@ -342,6 +385,10 @@ function handleSteerMessage(
     }
     const threadId = env.state.activeThreadId;
     if (entries.length > 0) {
+        // Set only when the updater actually splits; zustand runs updaters
+        // synchronously, so this is reliable by the time setThreadMessages
+        // returns. A fully deduped replay leaves it empty and never re-splits.
+        let splitAssistantId = "";
         deps.runTransition(() => {
             deps.setThreadMessages(threadId, (previous) => {
                 const seen = new Set(
@@ -367,9 +414,35 @@ function handleSteerMessage(
                         },
                     });
                 }
-                return injected.length > 0 ? [...previous, ...injected] : previous;
+                if (injected.length === 0) {
+                    return previous;
+                }
+                const assistantAt = env.assistantMessageId
+                    ? previous.findIndex(
+                          (message) => message.id === env.assistantMessageId,
+                      )
+                    : -1;
+                if (assistantAt === -1) {
+                    return [...previous, ...injected];
+                }
+                splitAssistantId = randomId();
+                const placeholder: ThreadMessageLike = {
+                    id: splitAssistantId,
+                    role: "assistant",
+                    content: "",
+                    createdAt: new Date(),
+                };
+                return [
+                    ...previous.slice(0, assistantAt + 1),
+                    ...injected,
+                    placeholder,
+                    ...previous.slice(assistantAt + 1),
+                ];
             });
         });
+        if (splitAssistantId) {
+            env.assistantMessageId = splitAssistantId;
+        }
     }
     dropDeliveredSteers(deps, threadId, data);
 }
@@ -509,7 +582,10 @@ export function handleStreamEvent(
         const target = env.state.activeThreadId;
         const assistantMessageId = env.assistantMessageId;
         deps.setThreadMessages(target, (previous) =>
-            applyStreamEvent(previous, event, { assistantMessageId }),
+            applyStreamEvent(previous, event, {
+                assistantMessageId:
+                    findToolCallOwnerId(previous, event) ?? assistantMessageId,
+            }),
         );
     }
 }
