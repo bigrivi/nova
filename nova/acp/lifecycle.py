@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from acp import PROTOCOL_VERSION, InitializeResponse
+from acp import PROTOCOL_VERSION, InitializeResponse, RequestError
 from acp.schema import (
     AgentAuthCapabilities,
     AgentCapabilities,
+    AuthenticateResponse,
     AuthStatusCapabilities,
     AuthStatusResponse,
     Implementation,
+    LogoutCapabilities,
+    LogoutResponse,
     McpCapabilities,
     PromptCapabilities,
     ProvidersCapabilities,
@@ -63,10 +66,14 @@ class LifecycleMixin(AcpAgentBase):
             agent_capabilities=AgentCapabilities(
                 load_session=True,
                 prompt_capabilities=PromptCapabilities(
-                    image=True, audio=False, embedded_context=True
+                    image=True,
+                    audio=bool(self._resolved_settings().transcription.enabled),
+                    embedded_context=True,
                 ),
-                auth=AgentAuthCapabilities(status=AuthStatusCapabilities()),
-                mcp_capabilities=McpCapabilities(http=True, sse=True, acp=False),
+                auth=AgentAuthCapabilities(
+                    status=AuthStatusCapabilities(), logout=LogoutCapabilities()
+                ),
+                mcp_capabilities=McpCapabilities(http=True, sse=True, acp=True),
                 providers=ProvidersCapabilities(),
                 quota=QuotaCapabilities(),
                 session_capabilities=SessionCapabilities(
@@ -95,3 +102,13 @@ class LifecycleMixin(AcpAgentBase):
         """Nova authenticates through its own provider config."""
         del kwargs
         return AuthStatusResponse(state="not_required")
+
+    async def authenticate(self, method_id: str, **kwargs: Any) -> AuthenticateResponse:
+        """Reject authentication because Nova advertises no auth methods."""
+        del kwargs
+        raise RequestError.invalid_params({"methodId": method_id})
+
+    async def logout(self, **kwargs: Any) -> LogoutResponse:
+        """Succeed as a no-op because Nova's auth state is not_required."""
+        del kwargs
+        return LogoutResponse()

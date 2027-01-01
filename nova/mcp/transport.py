@@ -27,6 +27,7 @@ from novakit.mcp.transport import (
     create_transport as _create_transport,
 )
 
+from nova.mcp.acp_transport import AcpMcpTransport, get_acp_connection
 from nova.mcp.sse_transport import SseTransport
 from nova.mcp.token_store import TokenRecord, get_token, is_valid, put_token
 from nova.settings import get_settings, nova_home, resolve_secret
@@ -306,6 +307,20 @@ def _resolve_config(
 
 def _build_transport(config: dict[str, Any]) -> McpTransport:
     """Build the transport matching an explicit transport marker or URL shape."""
+    if config.get("transport") == "acp":
+        session_id = str(config.get("session_id") or "")
+        connection = get_acp_connection(session_id)
+        if connection is None:
+            raise ValueError("ACP MCP server requires an active ACP connection")
+        server_id = str(config.get("acp_server_id") or "")
+        if not server_id:
+            raise ValueError("ACP MCP server config requires 'acp_server_id'")
+        return AcpMcpTransport(
+            connection,
+            server_id,
+            session_id=session_id or None,
+            timeout=int(config.get("timeout", 120)),
+        )
     if config.get("transport") == "sse":
         if "url" not in config:
             raise ValueError("MCP SSE config requires 'url'")
@@ -398,6 +413,7 @@ async def create_transport_for_call(
 
 
 __all__ = [
+    "AcpMcpTransport",
     "HttpTransport",
     "McpError",
     "McpTransport",

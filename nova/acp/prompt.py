@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import logging
+import mimetypes
 from pathlib import Path
 from typing import Any, Literal
 
@@ -28,7 +31,8 @@ from nova.acp.state import AcpSession
 from nova.acp.terminal_bridge import AcpClientTerminal
 from nova.server.ai_sdk_frames import iter_parts
 from nova.server.schemas import AttachmentData, ChatRequest
-from nova.settings import nova_home
+from nova.settings import Settings, nova_home
+from nova.speech.service import SpeechService
 from nova.tools.client_fs import reset_active_client_fs, set_active_client_fs
 from nova.tools.client_terminal import (
     reset_active_client_terminal,
@@ -66,7 +70,7 @@ class PromptMixin(AcpAgentBase):
             raise RequestError.internal_error(
                 {"message": "ACP connection not initialized"}
             )
-        text, attachments = _prompt_parts(prompt)
+        text, attachments = await _prompt_parts(prompt, self._resolved_settings())
         if not text.strip() and not attachments:
             raise RequestError.invalid_params({"prompt": "empty prompt"})
         text = expand_slash_command(text, Path(state.cwd), nova_home())
@@ -283,7 +287,9 @@ class PromptMixin(AcpAgentBase):
         return format_question_answers(questions, answers, cancelled=cancelled)
 
 
-def _prompt_parts(prompt: list[Any]) -> tuple[str, list[AttachmentData]]:
+async def _prompt_parts(
+    prompt: list[Any], settings: Settings
+) -> tuple[str, list[AttachmentData]]:
     """Convert ACP prompt blocks into Nova text plus attachments."""
     parts: list[str] = []
     attachments: list[AttachmentData] = []
@@ -314,6 +320,33 @@ def _prompt_parts(prompt: list[Any]) -> tuple[str, list[AttachmentData]]:
                     ],
                 )
             )
+            continue
+        if getattr(block, "type", None) == "audio":
+            if not (
+                isinstance(mime_type, str)
+                and mime_type.startswith("audio/")
+                and isinstance(data, str)
+                and data
+            ):
+                raise RequestError.invalid_params({"prompt": "invalid audio block"})
+            try:
+                audio_bytes = base64.b64decode(data, validate=True)
+            except (binascii.Error, ValueError) as error:
+                raise RequestError.invalid_params(
+                    {"prompt": "invalid audio base64 data"}
+                ) from error
+            suffix = mimetypes.guess_extension(mime_type) or ".wav"
+            try:
+                result = await SpeechService(settings).transcribe(
+                    audio_bytes, suffix=suffix
+                )
+            except RuntimeError as error:
+                raise RequestError.internal_error(
+                    {"message": f"Audio transcription failed: {error}"}
+                ) from error
+            transcript = str(result.get("text") or "")
+            if transcript:
+                parts.append(transcript)
             continue
         resource = getattr(block, "resource", None)
         resource_text = getattr(resource, "text", None)

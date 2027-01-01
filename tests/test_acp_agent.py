@@ -846,8 +846,6 @@ async def test_unsupported_agent_methods_raise_method_not_found() -> None:
     agent = NovaAcpAgent(chat_service=FakeChatService([]))
     assert Agent in type(agent).__mro__
     calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = [
-        ("authenticate", ("token",), {}),
-        ("logout", (), {}),
         ("ext_method", ("custom", {}), {}),
     ]
     for method_name, args, kwargs in calls:

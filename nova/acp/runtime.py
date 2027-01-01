@@ -8,6 +8,7 @@ from acp import run_agent
 
 from nova.acp.agent import NovaAcpAgent
 from nova.logging_setup import configure_logging
+from nova.mcp.acp_transport import shutdown_acp_connections
 from nova.mcp.session import shutdown_session_mcp_servers
 from nova.prompt.session_prompts import shutdown_session_system_prompts
 from nova.provider_overrides import clear_provider_overrides
@@ -56,6 +57,7 @@ async def run_acp(
             clear_provider_overrides()
         except Exception:
             log.debug("ACP session prompt cleanup failed", exc_info=True)
+        shutdown_acp_connections()
         try:
             await shutdown_session_mcp_servers()
         except Exception:

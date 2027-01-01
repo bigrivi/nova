@@ -7,6 +7,7 @@ from acp import Agent
 from nova.acp.approvals import ApprovalsMixin
 from nova.acp.config import ConfigMixin
 from nova.acp.lifecycle import LifecycleMixin
+from nova.acp.mcp_messages import AcpMcpMixin
 from nova.acp.notifications import NotificationsMixin, _plan_entries
 from nova.acp.prompt import PromptMixin
 from nova.acp.providers import ProvidersMixin
@@ -23,6 +24,7 @@ class NovaAcpAgent(
     NotificationsMixin,
     PromptMixin,
     ProvidersMixin,
+    AcpMcpMixin,
     ApprovalsMixin,
     UnsupportedMixin,
     Agent,

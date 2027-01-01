@@ -62,10 +62,16 @@ async def test_initialize_advertises_auth_providers_and_quota(tmp_path: Path) ->
     assert caps is not None
     assert caps.auth is not None
     assert caps.auth.status is not None
+    assert caps.auth.logout is not None
     assert caps.providers is not None
     assert caps.quota is not None
     assert (await agent.auth_status()).state == "not_required"
     assert (await agent.quota_status()).pools == []
+    await agent.logout()
+    assert (await agent.auth_status()).state == "not_required"
+    with pytest.raises(RequestError) as invalid_auth:
+        await agent.authenticate("not-advertised")
+    assert invalid_auth.value.code == -32602
 
 
 @pytest.mark.asyncio

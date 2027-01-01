@@ -65,6 +65,10 @@ def test_convert_mcp_servers_stdio_and_http() -> None:
             "url": "https://example.test/sse",
             "transport": "sse",
         },
+        "managed": {
+            "transport": "acp",
+            "acp_server_id": "srv-1",
+        },
     }
 
 

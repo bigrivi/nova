@@ -28,6 +28,7 @@ from nova.acp.config import apply_config_options
 from nova.acp.mcp_bridge import convert_mcp_servers
 from nova.acp.state import AcpSession
 from nova.acp.system_prompt import parse_system_prompt
+from nova.mcp.acp_transport import register_acp_connection, unregister_acp_connection
 from nova.mcp.session import (
     remove_session_mcp_servers,
     replace_session_mcp_servers,
@@ -81,7 +82,9 @@ class SessionsMixin(AcpAgentBase):
         if parsed_prompt is not None:
             set_session_system_prompt(session.id, *parsed_prompt)
         set_session_additional_directories(session.id, directories)
-        configs = convert_mcp_servers(mcp_servers)
+        if self._conn is not None:
+            register_acp_connection(session.id, self._conn)
+        configs = convert_mcp_servers(mcp_servers, session_id=session.id)
         await replace_session_mcp_servers(session.id, configs)
         if configs:
             log.info(
@@ -138,9 +141,12 @@ class SessionsMixin(AcpAgentBase):
             set_session_system_prompt(session_id, *parsed_prompt)
         if additional_directories is not None:
             set_session_additional_directories(session_id, directories)
+        if self._conn is not None:
+            register_acp_connection(session_id, self._conn)
         if mcp_servers is not None:
             await replace_session_mcp_servers(
-                session_id, convert_mcp_servers(mcp_servers)
+                session_id,
+                convert_mcp_servers(mcp_servers, session_id=session_id),
             )
         existing = self._sessions.get(session_id)
         if existing is None:
@@ -366,8 +372,11 @@ class SessionsMixin(AcpAgentBase):
         set_session_additional_directories(new_id, directories)
         if resolved_prompt is not None:
             set_session_system_prompt(new_id, *resolved_prompt)
+        if self._conn is not None:
+            register_acp_connection(new_id, self._conn)
         await replace_session_mcp_servers(
-            new_id, convert_mcp_servers(list(raw_mcp_servers))
+            new_id,
+            convert_mcp_servers(list(raw_mcp_servers), session_id=new_id),
         )
         await self._emit_plan(new_id)
         await self._emit_commands(new_id, workspace)
@@ -397,3 +406,4 @@ class SessionsMixin(AcpAgentBase):
         clear_session_system_prompt(session_id)
         clear_session_additional_directories(session_id)
         await remove_session_mcp_servers(session_id)
+        unregister_acp_connection(session_id)
