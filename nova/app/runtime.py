@@ -34,6 +34,11 @@ _registry_cache: dict[str, ToolRegistry] = {}
 _last_plugin_marker: list[str] = [""]
 
 
+def clear_tool_registry_cache() -> None:
+    """Drop cached tool registries so the next turn rebuilds them."""
+    _registry_cache.clear()
+
+
 async def reload_mcp_servers() -> None:
     """Reconnect the MCP servers and drop the cached toolsets that held them.
 
@@ -441,6 +446,7 @@ def registry_cache_key(
     mcp_codemode_marker: str = "",
     plugin_marker: str = "",
     catalog_marker: str = "",
+    session_mcp_marker: str = "",
 ) -> str:
     """The identity of a cached tool registry.
 
@@ -469,7 +475,8 @@ def registry_cache_key(
     return (
         f"{agent_key}:{model}:{is_sub_agent}:{posture_marker}:"
         f"{permission_mode}:{int(learning_enabled)}:{int(code_mode_enabled)}:"
-        f"{mcp_codemode_marker}:{plugin_marker}:{catalog_marker}"
+        f"{mcp_codemode_marker}:{plugin_marker}:{catalog_marker}:"
+        f"{session_mcp_marker}"
     )
 
 
@@ -688,6 +695,13 @@ async def build_agent(
     )
     from nova.code_mode import is_available as is_code_mode_available
 
+    session_mcp_marker = ""
+    if session_id and not is_sub_agent:
+        from nova.mcp.session import session_mcp_fingerprint
+
+        fingerprint = session_mcp_fingerprint(session_id)
+        if fingerprint:
+            session_mcp_marker = f"{session_id}:{fingerprint}"
     reg_key = registry_cache_key(
         agent_key,
         resolved_model,
@@ -703,13 +717,14 @@ async def build_agent(
         + str(definition.updated_at)
         + ":"
         + ",".join(definition.tools or ()),
+        session_mcp_marker=session_mcp_marker,
     )
     cached_registry = _registry_cache.get(reg_key)
     if cached_registry is not None:
         agent.replace_tool_registry(ToolRegistry(source=cached_registry))
         agent.rebind_skill_tools()
     else:
-        await agent.register_all_tools()
+        await agent.register_all_tools(session_id=session_id)
         _registry_cache[reg_key] = agent.tool_registry
 
     if is_new_session and not is_sub_agent:

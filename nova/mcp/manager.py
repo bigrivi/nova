@@ -401,12 +401,19 @@ class MCPManager:
 
     _instance: MCPManager | None = None
 
-    def __init__(self) -> None:
+    def __init__(self, server_configs: dict[str, dict] | None = None) -> None:
         self._mcp_clients: list[McpClient] = []
         self._initialized = False
         self._lock = asyncio.Lock()
         self._plan: dict[str, LoadedTool] = {}
         self._failures: dict[str, str] = {}
+        self._configured_server_configs = server_configs
+
+    def _server_configs(self) -> dict[str, dict]:
+        """Return explicit session configs or the merged settings configs."""
+        if self._configured_server_configs is not None:
+            return dict(self._configured_server_configs)
+        return _effective_server_configs()
 
     @classmethod
     def get_shared(cls) -> MCPManager:
@@ -421,7 +428,7 @@ class MCPManager:
         async with self._lock:
             if self._initialized:
                 return
-            server_configs = _effective_server_configs()
+            server_configs = self._server_configs()
             if not server_configs:
                 self._initialized = True
                 return
@@ -557,7 +564,12 @@ class MCPManager:
             report[client.name] = entry
         return report
 
-    def register_tools(self, registry: ToolRegistry) -> None:
+    def register_tools(
+        self,
+        registry: ToolRegistry,
+        *,
+        skip_servers: frozenset[str] = frozenset(),
+    ) -> None:
         """Register this agent's MCP tools into *registry*, namespaced.
 
         A server's tool is registered as ``mcp__<server>__<tool>``, never under
@@ -571,8 +583,10 @@ class MCPManager:
             return
         settings = get_settings()
         code_mode_enabled = settings.code_mode.enabled
-        server_configs = _effective_server_configs()
+        server_configs = self._server_configs()
         for client in self._mcp_clients:
+            if client.name in skip_servers:
+                continue
             entry = self._plan.get(client.name)
             if entry is None:
                 continue

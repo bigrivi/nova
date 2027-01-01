@@ -209,7 +209,7 @@ command**，命令填 `nova`、参数填 `acp`（需要覆盖默认 Nova 路由�
 
 当前已实现：initialize/能力协商、session new/load/resume/list/close（load/resume 回放持久化历史）、prompt 流式
 输出（消息、思考、工具调用与 edit diff）、图片与嵌入式资源 prompt、ACP 权限请求桥接到 Nova 审批、
-`configOptions` 模型选择、取消、Nova 权限模式（`ask` / `acceptEdits` / `dontAsk`），以及客户端声明支持时的结构化 `ask_user`（通过 ACP form elicitation，否则以文本降级）。客户端声明 `fs` 能力时，Nova 的 `read` / `edit` / `write` 通过 `fs/read_text_file` / `fs/write_text_file` 回调访问文件，否则回退本地 workspace；声明 `terminal` 时，`shell` 通过 `terminal/create`、`output`、`wait_for_exit`、`kill`、`release` 执行。暂未桥接：ACP 传入的 `mcpServers`。
+`configOptions` 模型选择、取消、Nova 权限模式（`ask` / `acceptEdits` / `dontAsk`），以及客户端声明支持时的结构化 `ask_user`（通过 ACP form elicitation，否则以文本降级）。客户端声明 `fs` 能力时，Nova 的 `read` / `edit` / `write` 通过 `fs/read_text_file` / `fs/write_text_file` 回调访问文件，否则回退本地 workspace；声明 `terminal` 时，`shell` 通过 `terminal/create`、`output`、`wait_for_exit`、`kill`、`release` 执行。ACP 传入的 `mcpServers` 支持按会话注入 stdio / HTTP 传输的服务器；SSE 与 ACP-managed MCP 暂不支持。
 
 ## 内置工具
 

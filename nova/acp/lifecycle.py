@@ -9,6 +9,7 @@ from acp.schema import (
     AgentCapabilities,
     AuthStatusResponse,
     Implementation,
+    McpCapabilities,
     PromptCapabilities,
     SessionCapabilities,
     SessionCloseCapabilities,
@@ -39,8 +40,7 @@ class LifecycleMixin(AcpAgentBase):
     ) -> InitializeResponse:
         """Negotiate protocol version and advertise capabilities.
 
-        Returns protocol v1; remote/HTTP extras and client fs/terminal
-        bridging are not advertised yet.
+        Returns protocol v1; remote/HTTP transport extras are not supported.
         """
         del protocol_version, client_info, kwargs
         self._elicitation_form = supports_form_elicitation(client_capabilities)
@@ -55,6 +55,7 @@ class LifecycleMixin(AcpAgentBase):
                 prompt_capabilities=PromptCapabilities(
                     image=True, audio=False, embedded_context=True
                 ),
+                mcp_capabilities=McpCapabilities(http=True, sse=False, acp=False),
                 session_capabilities=SessionCapabilities(
                     list=SessionListCapabilities(),
                     delete=SessionDeleteCapabilities(),

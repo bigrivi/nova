@@ -22,7 +22,12 @@ from acp.schema import (
 
 from nova.acp.base import AcpAgentBase
 from nova.acp.config import apply_config_options
+from nova.acp.mcp_bridge import convert_mcp_servers
 from nova.acp.state import AcpSession
+from nova.mcp.session import (
+    remove_session_mcp_servers,
+    replace_session_mcp_servers,
+)
 from nova.session.manager import get_session_manager
 
 log = logging.getLogger(__name__)
@@ -56,16 +61,18 @@ class SessionsMixin(AcpAgentBase):
         del kwargs
         workspace = str(Path(cwd).expanduser().resolve())
         directories = _normalize_directories(workspace, additional_directories)
-        if mcp_servers:
-            log.warning(
-                "ACP client passed %d MCP server(s); ACP-supplied MCP wiring "
-                "is not supported yet",
-                len(mcp_servers),
-            )
         session = await get_session_manager().create_session(
             workspace_dir=workspace,
             agent_key=self._agent_key,
         )
+        configs = convert_mcp_servers(mcp_servers)
+        await replace_session_mcp_servers(session.id, configs)
+        if configs:
+            log.info(
+                "Registered %d ACP MCP server(s) for session %s",
+                len(configs),
+                session.id,
+            )
         state = AcpSession(
             cwd=workspace,
             agent_key=self._agent_key,
@@ -103,6 +110,10 @@ class SessionsMixin(AcpAgentBase):
             raise RequestError.session_not_found(session_id)
         workspace = str(Path(cwd).expanduser().resolve())
         directories = _normalize_directories(workspace, additional_directories)
+        if mcp_servers is not None:
+            await replace_session_mcp_servers(
+                session_id, convert_mcp_servers(mcp_servers)
+            )
         existing = self._sessions.get(session_id)
         if existing is None:
             existing = AcpSession(
@@ -209,6 +220,7 @@ class SessionsMixin(AcpAgentBase):
         """Delete a persisted Nova session and forget adapter state."""
         del kwargs
         self._sessions.pop(session_id, None)
+        await remove_session_mcp_servers(session_id)
         await self._session_service().delete_session(session_id)
         return DeleteSessionResponse()
 
@@ -255,6 +267,11 @@ class SessionsMixin(AcpAgentBase):
             if additional_directories is not None
             else (source.additional_directories if source else ())
         )
+        raw_mcp_servers = (
+            tuple(mcp_servers)
+            if mcp_servers is not None
+            else (source.mcp_servers if source else ())
+        )
         state = AcpSession(
             cwd=workspace,
             agent_key=source.agent_key if source else self._agent_key,
@@ -265,11 +282,7 @@ class SessionsMixin(AcpAgentBase):
             if source
             else self._reasoning_effort,
             additional_directories=directories,
-            mcp_servers=(
-                tuple(mcp_servers)
-                if mcp_servers is not None
-                else (source.mcp_servers if source else ())
-            ),
+            mcp_servers=raw_mcp_servers,
             system_prompt=(
                 system_prompt
                 if system_prompt is not None
@@ -279,6 +292,9 @@ class SessionsMixin(AcpAgentBase):
         apply_config_options(state, config_options)
         self._ensure_model_selection(state)
         self._sessions[new_id] = state
+        await replace_session_mcp_servers(
+            new_id, convert_mcp_servers(list(raw_mcp_servers))
+        )
         await self._emit_plan(new_id)
         await self._emit_commands(new_id, workspace)
         return ForkSessionResponse(
@@ -293,4 +309,5 @@ class SessionsMixin(AcpAgentBase):
         """Release adapter state for one session."""
         del kwargs
         self._sessions.pop(session_id, None)
+        await remove_session_mcp_servers(session_id)
         return CloseSessionResponse()

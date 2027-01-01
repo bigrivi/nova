@@ -200,6 +200,7 @@ class ToolsetBuilder:
         shell_read_only: bool = False,
         learning_loop: LearningLoop | None = None,
         code_mode_enabled: bool = False,
+        session_id: str | None = None,
     ) -> None:
         self._registry = registry
         self._skill_service = skill_service
@@ -221,6 +222,7 @@ class ToolsetBuilder:
         self._learning_loop = learning_loop
         # Code Mode is opt-in: config must enable it and the runtime present.
         self._code_mode_enabled = code_mode_enabled
+        self._session_id = session_id
 
     def _allows(self, tool_name: str) -> bool:
         return self._allowed_tools is None or tool_name in self._allowed_tools
@@ -423,9 +425,31 @@ class ToolsetBuilder:
 
     async def _register_mcp_tools(self) -> None:
         try:
+            from nova.mcp.session import get_session_mcp_manager, session_mcp_configs
+
             mcp_manager = MCPManager.get_shared()
             await mcp_manager.ensure_initialized()
-            mcp_manager.register_tools(self._registry)
+            session_configs = (
+                session_mcp_configs(self._session_id) if self._session_id else None
+            )
+            skip_servers = frozenset(session_configs or ())
+            mcp_manager.register_tools(
+                self._registry,
+                skip_servers=skip_servers,
+            )
+            if session_configs and self._session_id:
+                session_manager = get_session_mcp_manager(self._session_id)
+                if session_manager is not None:
+                    await session_manager.ensure_initialized()
+                    before = set(self._registry.tools)
+                    session_manager.register_tools(self._registry)
+                    added = sorted(set(self._registry.tools) - before)
+                    log.info(
+                        "Registered %d session MCP tool(s) for %s: %s",
+                        len(added),
+                        self._session_id,
+                        added,
+                    )
             if self._allowed_tools is not None:
                 for tool in list(self._registry.list_tools()):
                     if tool.from_mcp and tool.name not in self._allowed_tools:

@@ -690,5 +690,6 @@ nova acp [--agent KEY] [--provider NAME] [--model NAME]
 - `ask_user` uses ACP form elicitation when the client advertises it and feeds the answers into a follow-up Nova turn; clients without elicitation get the questions as text.
 - When the client advertises `fs.readTextFile` / `fs.writeTextFile`, Nova's `read`, `edit` and `write` tools call the client's `fs/read_text_file` and `fs/write_text_file` callbacks; otherwise they use the local workspace.
 - When the client advertises `terminal`, Nova's `shell` tool runs through `terminal/create`, polls `terminal/output`, waits with `terminal/wait_for_exit`, and calls `terminal/kill` + `terminal/release` on cancel or completion.
+- ACP `mcpServers` passed to `session/new` / `load` / `resume` / `fork` are registered for that session only over stdio or HTTP; tools are namespaced as `mcp__<server>__<tool>` and cleaned up on close/delete.
 - `session/load` and `resume` replay persisted user/assistant messages, images, thoughts and tool calls via `session/update` before returning; `list` and `close` reuse persisted Nova sessions. Logs go to the Nova log file, not stdout.
-- Not yet supported: ACP-supplied `mcpServers`.
+- Not yet supported: ACP `SseMcpServer` / `AcpMcpServer` transports (`mcpCapabilities.sse` and `.acp` are false).

@@ -155,8 +155,9 @@ embedded-resource prompt blocks, ACP permission prompts bridged to Nova approval
 elicitation when the client advertises it (text fallback otherwise), and
 Client `fs/read_text_file` + `fs/write_text_file` callbacks for Nova's
 read/edit/write tools when advertised (otherwise local workspace fallback),
-and Client `terminal/*` callbacks for the shell tool (create/output/
-wait_for_exit/kill/release). Not yet bridged: ACP-supplied `mcpServers`.
+Client `terminal/*` callbacks for the shell tool (create/output/
+wait_for_exit/kill/release), and session-scoped ACP `mcpServers` over
+stdio or HTTP (SSE and ACP-managed MCP transports remain unsupported).
 
 ## Why Nova
 

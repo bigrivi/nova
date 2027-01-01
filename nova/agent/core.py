@@ -268,7 +268,7 @@ class Agent(CoreAgent):
         """Return the first persisted parent row in database order."""
         return await self._hierarchy.first_parent_agent_record()
 
-    async def register_all_tools(self) -> None:
+    async def register_all_tools(self, session_id: str | None = None) -> None:
         """Build the configured builtin, skill, MCP and policy toolset."""
         from nova.policy import get_policy_provider
         from nova.settings import get_settings
@@ -297,6 +297,7 @@ class Agent(CoreAgent):
             shell_read_only=self.config.shell_read_only,
             learning_loop=self.learning_loop,
             code_mode_enabled=get_settings().code_mode.enabled,
+            session_id=session_id,
         )
         await builder.build()
         self._skill_tools = builder.skill_tools
