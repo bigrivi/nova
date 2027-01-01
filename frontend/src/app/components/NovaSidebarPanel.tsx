@@ -54,6 +54,7 @@ export interface NovaSidebarPanelProps {
     onProvidersRefresh: () => Promise<void>;
     onConfigStatusChange: (message: string | null) => void;
     onCollapseOnNarrowViewport: () => void;
+    onOpenCommandPalette: () => void;
 }
 
 /**
@@ -115,6 +116,7 @@ export function NovaSidebarPanel(props: NovaSidebarPanelProps) {
             deleteProject: (projectId) =>
                 latest.current.onDeleteProject(projectId),
             openSettings: () => requestSettingsOpen("general"),
+            openCommandPalette: () => latest.current.onOpenCommandPalette(),
         }),
         [],
     );

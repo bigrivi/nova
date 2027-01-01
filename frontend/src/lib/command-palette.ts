@@ -13,6 +13,9 @@ export interface PaletteItem {
 
 export const PALETTE_LIMIT = 50;
 
+/** Dispatched by the shell (sidebar search button) to open the palette. */
+export const OPEN_COMMAND_PALETTE_EVENT = "nova:open-command-palette";
+
 function isWordStart(labelLower: string, queryLower: string): boolean {
     if (labelLower.startsWith(queryLower)) return true;
     return labelLower

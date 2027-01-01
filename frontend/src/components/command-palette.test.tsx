@@ -130,6 +130,80 @@ describe("CommandPalette", () => {
         await openPaletteSecond(props);
     });
 
+    it("opens on the nova:open-command-palette event", async () => {
+        renderPalette();
+        window.dispatchEvent(new Event("nova:open-command-palette"));
+        expect(
+            await screen.findByPlaceholderText("Search sessions and actions…"),
+        ).toBeTruthy();
+    });
+
+    it("shows project name as session meta, else the date bucket", async () => {
+        await openPalette({
+            threads: [
+                {
+                    id: "sess-1",
+                    title: "Fix the parser",
+                    updated_at: 0,
+                    project_id: "proj-1",
+                },
+                {
+                    id: "sess-2",
+                    title: "Weekend plans",
+                    updated_at: 0,
+                    project_id: null,
+                },
+            ],
+            projects: [
+                {
+                    id: "proj-1",
+                    name: "AlphaProject",
+                    path: "/code/alpha",
+                    created_at: 0,
+                    updated_at: 0,
+                },
+            ],
+        });
+        expect(screen.getByText("AlphaProject")).toBeTruthy();
+        expect(screen.getByText("Older")).toBeTruthy();
+    });
+
+    it("matches a session by its project name", async () => {
+        await openPalette({
+            threads: [
+                {
+                    id: "sess-1",
+                    title: "Fix the parser",
+                    updated_at: 0,
+                    project_id: "proj-1",
+                },
+                {
+                    id: "sess-2",
+                    title: "Weekend plans",
+                    updated_at: 0,
+                    project_id: null,
+                },
+            ],
+            projects: [
+                {
+                    id: "proj-1",
+                    name: "AlphaProject",
+                    path: "/code/alpha",
+                    created_at: 0,
+                    updated_at: 0,
+                },
+            ],
+        });
+        const input = screen.getByPlaceholderText(
+            "Search sessions and actions…",
+        ) as HTMLInputElement;
+        fireEvent.change(input, { target: { value: "AlphaProject" } });
+        await waitFor(() =>
+            expect(screen.getByText("Fix the parser")).toBeTruthy(),
+        );
+        expect(screen.queryByText("Weekend plans")).toBeNull();
+    });
+
     it("shows the empty state when nothing matches", async () => {
         await openPalette();
         const input = screen.getByPlaceholderText(

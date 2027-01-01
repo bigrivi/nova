@@ -42,13 +42,11 @@ import type { NovaProject, NovaThreadSummary } from "@/types/nova";
 
 import {
     DATE_BUCKETS,
-    dateBucket,
     groupThreads,
     nextThreadAfterDelete,
     orderedThreads,
     type SidebarProject,
 } from "./sidebar-model";
-import { HighlightedText } from "./highlight-text";
 import { HoverScrollText } from "./hover-scroll-text";
 import { DeleteThreadDialog } from "./delete-thread-dialog";
 import { DeleteProjectDialog } from "./delete-project-dialog";
@@ -84,6 +82,7 @@ export type SidebarDispatch = {
     renameProject: (projectId: string, name: string) => Promise<void> | void;
     deleteProject: (projectId: string) => Promise<void> | void;
     openSettings: () => void;
+    openCommandPalette: () => void;
 };
 
 export type ThreadSidebarProps = {
@@ -617,9 +616,7 @@ export const ThreadSidebar = memo(function ThreadSidebar(
         () => storedOpenProjects(),
     );
     const openProjects = userOpenProjects ?? defaultOpenProjects(groups.projects);
-    const [searchOpen, setSearchOpen] = useState(false);
     const [createProjectOpen, setCreateProjectOpen] = useState(false);
-    const [query, setQuery] = useState("");
     const [toast, setToast] = useState<string | null>(null);
     const [collapsedSections, setCollapsedSections] = useState<Set<string>>(
         () => storedCollapsedSections(),
@@ -662,18 +659,6 @@ export const ThreadSidebar = memo(function ThreadSidebar(
         }
         setUserOpenProjects(next);
     };
-
-    useEffect(() => {
-        const onKey = (event: globalThis.KeyboardEvent) => {
-            if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-                event.preventDefault();
-                setSearchOpen((open) => !open);
-            }
-            if (event.key === "Escape") setSearchOpen(false);
-        };
-        window.addEventListener("keydown", onKey);
-        return () => window.removeEventListener("keydown", onKey);
-    }, []);
 
     useEffect(() => {
         if (userOpenProjects) {
@@ -720,26 +705,12 @@ export const ThreadSidebar = memo(function ThreadSidebar(
         );
     };
 
-    const searchResults = query.trim()
-        ? props.threads.filter((thread) => thread.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
-        : props.threads.slice(0, 8);
-
-    const groupMeta = (thread: NovaThreadSummary) => {
-        const project = thread.project_id
-            ? groups.projects.find((item) => item.id === thread.project_id)
-            : undefined;
-        if (project) {
-            return project.name;
-        }
-        return t(`sidebar.date.${dateBucket(thread.updated_at)}`);
-    };
-
     // WorkBuddy-style header on macOS hidden-titlebar: the native traffic
     // lights occupy the left of the top band, so the toolbar actions live
     // on the same row at the right; elsewhere the header is unchanged.
     const headerActions = (
         <div className="flex gap-0.5">
-            <button type="button" title={t("sidebar.searchTitle")} onClick={() => setSearchOpen(true)} className="flex size-7 items-center justify-center rounded-[7px] text-weak-strong hover:bg-muted/60 hover:text-foreground"><SearchIcon className="size-4" /></button>
+            <button type="button" title={t("sidebar.searchTitle")} onClick={dispatch.openCommandPalette} className="flex size-7 items-center justify-center rounded-[7px] text-weak-strong hover:bg-muted/60 hover:text-foreground"><SearchIcon className="size-4" /></button>
             <button type="button" aria-label={t("app.collapseSidebar")} onClick={dispatch.collapseSidebar} className="flex size-7 items-center justify-center rounded-[7px] text-weak-strong hover:bg-muted/60 hover:text-foreground"><PanelLeftCloseIcon className="size-4" /></button>
         </div>
     );
@@ -831,15 +802,6 @@ export const ThreadSidebar = memo(function ThreadSidebar(
                     {t("sidebar.settings")}
                 </button>
             </div>
-            {searchOpen ? <div role="dialog" aria-modal="true" className="fixed inset-0 z-[70] flex items-start justify-center bg-black/40 pt-[108px]" onMouseDown={(event) => event.target === event.currentTarget && setSearchOpen(false)}>
-                <div className="flex max-h-[60vh] w-[560px] max-w-[90vw] flex-col overflow-hidden rounded-[13px] bg-card shadow-[0_24px_60px_rgba(0,0,0,.22)]">
-                    <div className="flex items-center gap-2.5 border-b border-border px-4 py-3.5"><SearchIcon className="size-[17px] text-weak" /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("sidebar.searchPlaceholder")} className="min-w-0 flex-1 bg-transparent text-[15px] outline-none" /><kbd className="rounded border border-border px-1.5 py-0.5 font-mono text-[11px] text-weak">Esc</kbd></div>
-                    <div className="overflow-y-auto p-1.5">{searchResults.length ? searchResults.map((thread) => <button key={thread.id} type="button" onClick={() => {
-                                    dispatch.selectThread(thread.id);
-                                    setSearchOpen(false);
-                                }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13.5px] hover:bg-muted/60"><MessageCircleIcon className="size-4 shrink-0 text-weak" /><span className="min-w-0 flex-1 truncate"><HighlightedText text={thread.title} query={query.trim()} /></span><span className="shrink-0 text-[11px] text-weak">{groupMeta(thread)}</span></button>) : <div className="px-4 py-6 text-center text-[13px] text-weak">{t("sidebar.searchEmpty")}</div>}</div>
-                </div>
-            </div> : null}
             {toast ? <div className="fixed bottom-5 left-1/2 z-[80] -translate-x-1/2 rounded-full bg-primary px-3.5 py-2 text-xs text-primary-foreground">{toast}</div> : null}
             <CreateProjectDialog
                 open={createProjectOpen}

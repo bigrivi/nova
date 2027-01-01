@@ -13,13 +13,23 @@ import {
 import {
     filterCommandItems,
     isPaletteShortcut,
+    OPEN_COMMAND_PALETTE_EVENT,
     type PaletteItem,
 } from "@/lib/command-palette";
 import { cn } from "@/lib/utils";
 import type { SettingsSectionId } from "@/stores/settings-store";
+import type { NovaProject } from "@/types/nova";
+
+import { dateBucket } from "./sidebar/sidebar-model";
 
 export interface CommandPaletteProps {
-    threads: ReadonlyArray<{ id: string; title: string }>;
+    threads: ReadonlyArray<{
+        id: string;
+        title: string;
+        updated_at?: number;
+        project_id?: string | null;
+    }>;
+    projects?: readonly NovaProject[];
     onSelectThread: (threadId: string) => void;
     onNewThread: () => void;
     onOpenSettings: (section: SettingsSectionId) => void;
@@ -30,7 +40,7 @@ export interface CommandPaletteProps {
     initialOpen?: boolean;
 }
 
-type PaletteEntry = PaletteItem & { run: () => void };
+type PaletteEntry = PaletteItem & { run: () => void; meta?: string };
 
 interface PaletteActionDef {
     id: string;
@@ -41,9 +51,7 @@ interface PaletteActionDef {
 
 /**
  * Cmd/Ctrl+K palette: fuzzy-search sessions and jump to the common actions.
- * Registers its shortcut in the capture phase so the sidebar's own
- * session-search overlay (bubble listener on the same key) does not also
- * open -- this palette's session rows supersede it.
+ * The sidebar search button opens it via OPEN_COMMAND_PALETTE_EVENT.
  */
 export function CommandPalette({ initialOpen = false, ...props }: CommandPaletteProps) {
     const { t } = useTranslation();
@@ -69,6 +77,12 @@ export function CommandPalette({ initialOpen = false, ...props }: CommandPalette
         };
         window.addEventListener("keydown", onKey, true);
         return () => window.removeEventListener("keydown", onKey, true);
+    }, []);
+
+    useEffect(() => {
+        const onOpen = () => setOpen(true);
+        window.addEventListener(OPEN_COMMAND_PALETTE_EVENT, onOpen);
+        return () => window.removeEventListener(OPEN_COMMAND_PALETTE_EVENT, onOpen);
     }, []);
 
     useEffect(() => {
@@ -117,15 +131,31 @@ export function CommandPalette({ initialOpen = false, ...props }: CommandPalette
                 run: () => latest.current.onFocusComposer(),
             },
         ];
-        const sessions: PaletteEntry[] = props.threads.map((thread) => ({
-            id: `session:${thread.id}`,
-            label: thread.title,
-            keywords: thread.id,
-            group: "sessions",
-            run: () => latest.current.onSelectThread(thread.id),
-        }));
+        const projectById = new Map(
+            (props.projects ?? []).map((project) => [project.id, project]),
+        );
+        const sessions: PaletteEntry[] = props.threads.map((thread) => {
+            const project = thread.project_id
+                ? projectById.get(thread.project_id)
+                : undefined;
+            const meta =
+                project?.name ??
+                (thread.updated_at != null
+                    ? t(`sidebar.date.${dateBucket(thread.updated_at)}`)
+                    : undefined);
+            return {
+                id: `session:${thread.id}`,
+                label: thread.title,
+                keywords: [thread.id, project?.name]
+                    .filter(Boolean)
+                    .join(" "),
+                group: "sessions" as const,
+                meta,
+                run: () => latest.current.onSelectThread(thread.id),
+            };
+        });
         return [...actions, ...sessions];
-    }, [props.threads, t]);
+    }, [props.threads, props.projects, t]);
 
     const results = useMemo(
         () => filterCommandItems(items, query),
@@ -257,6 +287,11 @@ export function CommandPalette({ initialOpen = false, ...props }: CommandPalette
                                                 <span className="min-w-0 flex-1 truncate">
                                                     {item.label}
                                                 </span>
+                                                {item.meta ? (
+                                                    <span className="shrink-0 text-[11px] text-weak">
+                                                        {item.meta}
+                                                    </span>
+                                                ) : null}
                                             </button>
                                         );
                                     })}

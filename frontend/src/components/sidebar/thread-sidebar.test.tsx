@@ -48,6 +48,7 @@ function dispatch(): SidebarDispatch {
         renameProject: noop,
         deleteProject: noop,
         openSettings: noop,
+        openCommandPalette: noop,
     };
 }
 
@@ -142,6 +143,27 @@ function renderSidebar(
         />,
     );
 }
+
+describe("ThreadSidebar search button", () => {
+    it("opens the command palette via dispatch and shows no own overlay", () => {
+        const openCommandPalette = vi.fn();
+        render(
+            <ThreadSidebar
+                threads={[thread]}
+                projects={[]}
+                appVersion={null}
+                dispatch={{ ...dispatch(), openCommandPalette }}
+            />,
+        );
+
+        fireEvent.click(screen.getByTitle("Search (⌘K / Ctrl+K)"));
+        expect(openCommandPalette).toHaveBeenCalledTimes(1);
+        expect(screen.queryByPlaceholderText("Search chats…")).toBeNull();
+
+        fireEvent.keyDown(window, { key: "k", metaKey: true });
+        expect(screen.queryByPlaceholderText("Search chats…")).toBeNull();
+    });
+});
 
 describe("ThreadSidebar paging", () => {
     it("shows PAGE_SIZE pinned rows, then reveals more on click", () => {

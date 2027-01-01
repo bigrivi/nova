@@ -4,7 +4,10 @@ import { NoticeBanner } from "../components/notice-banner";
 import { resolveModelEffort } from "../components/assistant-ui/elements/model-selector";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { agentDisplayName } from "../lib/agent-display";
-import { isPaletteShortcut } from "../lib/command-palette";
+import {
+    isPaletteShortcut,
+    OPEN_COMMAND_PALETTE_EVENT,
+} from "../lib/command-palette";
 import { cycleThemeMode } from "../lib/theme";
 import { useBtwStore } from "../stores/btw-store";
 import { useChangesStore } from "../stores/changes-store";
@@ -226,6 +229,12 @@ export function NovaAppShell() {
                         }
                         onProvidersRefresh={modelConfig.refreshProviders}
                         onConfigStatusChange={modelConfig.handleConfigStatus}
+                        onOpenCommandPalette={() => {
+                            setPaletteLoaded(true);
+                            window.dispatchEvent(
+                                new Event(OPEN_COMMAND_PALETTE_EVENT),
+                            );
+                        }}
                     />
 
                     <NovaMainPanel
@@ -286,6 +295,7 @@ export function NovaAppShell() {
                         <CommandPalette
                             initialOpen
                             threads={conversations.threads}
+                            projects={projects.projects}
                             onSelectThread={(threadId) => {
                                 conversations.selectThread(threadId);
                                 viewport.collapseSidebarOnNarrowViewport();
