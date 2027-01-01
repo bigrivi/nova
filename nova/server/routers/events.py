@@ -46,7 +46,8 @@ async def session_events(
     queue = bus.subscribe()
 
     def task_snapshot() -> list[dict[str, object]]:
-        manager = getattr(http_request.app.state, "background_task_manager", None)
+        context = getattr(http_request.app.state, "context", None)
+        manager = getattr(context, "background_task_manager", None)
         if manager is None:
             return []
         from nova.tasks.models import TERMINAL_STATUSES

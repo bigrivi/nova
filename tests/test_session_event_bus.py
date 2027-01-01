@@ -314,6 +314,7 @@ async def test_events_ping_waits_for_the_idle_interval(monkeypatch) -> None:
     try:
         first = await iterator.__anext__()
         assert b'"snapshot"' in first
+        assert b'"tasks": []' in first  # no context manager on this fake
         ping_at: float | None = None
         while ping_at is None:
             chunk = await asyncio.wait_for(iterator.__anext__(), timeout=2)
@@ -323,6 +324,55 @@ async def test_events_ping_waits_for_the_idle_interval(monkeypatch) -> None:
         await iterator.aclose()
     # Pings come from the idle deadline, not the (0.01s) poll cadence.
     assert ping_at >= 0.12
+
+
+@pytest.mark.asyncio
+async def test_events_snapshot_includes_background_tasks_from_context() -> None:
+    """Connect snapshot must carry tasks from AppContext, not app.state."""
+    import json
+    from types import SimpleNamespace
+
+    from nova.server.routers import events as events_module
+
+    task_dict = {"task_id": "t1", "session_id": "s1", "status": "running"}
+
+    class _Record:
+        status = "running"
+
+        def to_dict(self, include_output: bool = False) -> dict[str, object]:
+            assert include_output is False
+            return dict(task_dict)
+
+    class _Manager:
+        def list_all(self) -> list[_Record]:
+            return [_Record()]
+
+    class _Request:
+        app = SimpleNamespace(
+            state=SimpleNamespace(
+                context=SimpleNamespace(
+                    uvicorn_server=None,
+                    background_task_manager=_Manager(),
+                )
+            )
+        )
+
+        async def is_disconnected(self) -> bool:
+            return False
+
+    response = await events_module.session_events(
+        _Request(),
+        SessionEventBus(),  # type: ignore[arg-type]
+    )
+    iterator = response.body_iterator
+    try:
+        first = await iterator.__anext__()
+    finally:
+        await iterator.aclose()
+
+    payload = json.loads(first.removeprefix(b"data: ").strip())
+    assert payload["type"] == "snapshot"
+    assert payload["tasks"] == [task_dict]
 
 
 def test_events_stream_exits_promptly_when_server_stopping(
