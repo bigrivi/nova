@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { useChatStore } from "../stores/chat-store.ts";
 import { useGoalStore } from "../stores/goal-store.ts";
 import { useLoopStore } from "../stores/loop-store.ts";
+import { usePlanStore } from "../stores/plan-store.ts";
 import type { Goal } from "../lib/goal.ts";
 import type { Loop } from "../lib/loop.ts";
 import { handleFrame } from "./session-events.ts";
@@ -53,6 +54,33 @@ function loopFixture(overrides: Partial<Loop> = {}): Loop {
     };
 }
 
+function storedPlan(): Record<string, unknown> {
+    return {
+        goal: "Ship the feature",
+        steps: [
+            {
+                id: "step-1",
+                content: "Design API",
+                status: "done",
+                deps: [],
+                owner: "andy",
+                write_scope: ["src/api.ts"],
+                verify: "bun test",
+                note: "approved",
+                updated_at: 1720000000000,
+            },
+            {
+                id: "step-2",
+                content: "Wire UI",
+                status: "in_progress",
+                deps: ["step-1"],
+                write_scope: ["src/ui.ts"],
+                updated_at: 1720000001000,
+            },
+        ],
+    };
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
     return new Response(JSON.stringify(body), {
         status,
@@ -78,6 +106,7 @@ beforeEach(() => {
     useChatStore.setState({ sessionId: null });
     useGoalStore.getState().clear();
     useLoopStore.getState().clear();
+    usePlanStore.getState().clear();
 });
 
 afterEach(() => {
@@ -87,6 +116,7 @@ afterEach(() => {
     useChatStore.setState({ sessionId: null });
     useGoalStore.getState().clear();
     useLoopStore.getState().clear();
+    usePlanStore.getState().clear();
 });
 
 describe("goal frames", () => {
@@ -222,5 +252,114 @@ describe("snapshot loop refresh", () => {
         await flush();
 
         expect(useLoopStore.getState().bySession["s1"]).toEqual(loop);
+    });
+});
+
+describe("plan frames", () => {
+    test("a plan frame stores the plan for its session", () => {
+        handleFrame({ type: "plan", session_id: "s1", plan: storedPlan() });
+
+        expect(usePlanStore.getState().byId["s1"]).toEqual({
+            goal: "Ship the feature",
+            steps: [
+                {
+                    id: "step-1",
+                    content: "Design API",
+                    status: "done",
+                    deps: [],
+                    owner: "andy",
+                    writeScope: ["src/api.ts"],
+                    verify: "bun test",
+                    note: "approved",
+                },
+                {
+                    id: "step-2",
+                    content: "Wire UI",
+                    status: "in_progress",
+                    deps: ["step-1"],
+                    writeScope: ["src/ui.ts"],
+                },
+            ],
+        });
+    });
+
+    test("malformed plan frames are ignored without throwing", () => {
+        const bad = [
+            { type: "plan", plan: storedPlan() },
+            { type: "plan", session_id: "", plan: storedPlan() },
+            { type: "plan", session_id: 42, plan: storedPlan() },
+            { type: "plan", session_id: "s1" },
+            { type: "plan", session_id: "s1", plan: "active" },
+            { type: "plan", session_id: "s1", plan: 7 },
+            { type: "plan", session_id: "s1", plan: null },
+            { type: "plan", session_id: "s1", plan: ["step-1"] },
+        ];
+        for (const frame of bad) {
+            expect(() => handleFrame(frame)).not.toThrow();
+        }
+        expect(usePlanStore.getState().byId).toEqual({});
+    });
+});
+
+describe("snapshot plan refresh", () => {
+    test("a snapshot re-reads the open session's plan once", async () => {
+        const plan = storedPlan();
+        mockFetch((url) => {
+            if (url.endsWith("/plan")) {
+                return jsonResponse({ root_session_id: "s1", ...plan });
+            }
+            if (url.endsWith("/loop")) {
+                return jsonResponse({ loop: loopFixture() });
+            }
+            return jsonResponse({ goal: goalFixture() });
+        });
+        useChatStore.setState({ sessionId: "s1" });
+
+        handleFrame({ type: "snapshot", active: [] });
+        await flush();
+
+        expect(calls.filter((url) => url.endsWith("/plan"))).toHaveLength(1);
+        expect(usePlanStore.getState().byId["s1"]?.goal).toBe(
+            "Ship the feature",
+        );
+        expect(usePlanStore.getState().byId["s1"]?.steps[0]).toEqual({
+            id: "step-1",
+            content: "Design API",
+            status: "done",
+            deps: [],
+            owner: "andy",
+            writeScope: ["src/api.ts"],
+            verify: "bun test",
+            note: "approved",
+        });
+    });
+
+    test("a failed plan refresh keeps the last plan", async () => {
+        const seeded = {
+            goal: "Seed goal",
+            steps: [
+                {
+                    id: "step-1",
+                    content: "Seed step",
+                    status: "pending" as const,
+                    deps: [],
+                    writeScope: [],
+                },
+            ],
+        };
+        usePlanStore.getState().setPlan("s1", seeded);
+        mockFetch((url) => {
+            if (url.endsWith("/plan")) throw new Error("backend down");
+            if (url.endsWith("/loop")) return jsonResponse({ loop: null });
+            return jsonResponse({ goal: null });
+        });
+        useChatStore.setState({ sessionId: "s1" });
+
+        expect(() =>
+            handleFrame({ type: "snapshot", active: [] }),
+        ).not.toThrow();
+        await flush();
+
+        expect(usePlanStore.getState().byId["s1"]).toEqual(seeded);
     });
 });

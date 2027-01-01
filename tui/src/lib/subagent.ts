@@ -4,9 +4,11 @@ export type SubagentStatus = "done" | "error";
 export type SubagentNotice = {
     target: string;
     status: SubagentStatus;
+    task: string;
 };
 
-const HEADER = /^\[subagent:(.+?)\s+status=(done|error)\]\s*\n?/;
+const HEADER =
+    /^\[subagent:(.+?)\s+status=(done|error)\](?:[ \t]+([^\r\n]*))?(?:\r?\n)?/;
 
 /**
  * Read the sub-agent header, ignoring the body.
@@ -19,5 +21,9 @@ export function parseSubagentNotice(text: string): SubagentNotice | null {
     if (!match) return null;
     const target = match[1]?.trim() ?? "";
     if (!target) return null;
-    return { target, status: match[2] === "error" ? "error" : "done" };
+    return {
+        target,
+        status: match[2] === "error" ? "error" : "done",
+        task: match[3]?.trim() ?? "",
+    };
 }

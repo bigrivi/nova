@@ -4,9 +4,11 @@ import { sessionEventsUrl } from "../api/nova-api.ts";
 import type { NovaTask } from "../api/types.ts";
 import { getGoal, type Goal } from "../lib/goal.ts";
 import { getLoop, type Loop } from "../lib/loop.ts";
+import { getSessionPlan } from "../lib/plan.ts";
 import { getChatState, sliceForSession } from "../stores/chat-store.ts";
 import { useGoalStore } from "../stores/goal-store.ts";
 import { useLoopStore } from "../stores/loop-store.ts";
+import { parsePlanWrite, usePlanStore } from "../stores/plan-store.ts";
 import { useTaskStore } from "../stores/task-store.ts";
 import { tabForSession, useTabStore } from "../stores/tab-store.ts";
 import {
@@ -25,6 +27,7 @@ type SessionFrame = {
     active?: unknown;
     goal?: unknown;
     loop?: unknown;
+    plan?: unknown;
     tasks?: unknown;
     task?: unknown;
 };
@@ -76,6 +79,24 @@ function refreshOpenLoop(): void {
     );
 }
 
+/** Re-read the open session's plan; plan frames are not replayed either. */
+function refreshOpenPlan(): void {
+    const sessionId = getChatState().sessionId;
+    if (!sessionId) {
+        return;
+    }
+    void getSessionPlan(sessionId).then(
+        (plan) => {
+            if (plan) {
+                usePlanStore.getState().setPlan(sessionId, plan);
+            }
+        },
+        () => {
+            // A failed refresh keeps the last plan.
+        },
+    );
+}
+
 function refreshOpenGoal(): void {
     const sessionId = getChatState().sessionId;
     if (!sessionId) {
@@ -110,6 +131,7 @@ export function handleFrame(frame: SessionFrame): void {
         }
         refreshOpenGoal();
         refreshOpenLoop();
+        refreshOpenPlan();
         return;
     }
     if (frame.type === "task") {
@@ -154,6 +176,25 @@ export function handleFrame(frame: SessionFrame): void {
         }
         if (typeof frame.loop === "object" && !Array.isArray(frame.loop)) {
             useLoopStore.getState().setLoop(sessionId, frame.loop as Loop);
+        }
+        return;
+    }
+    if (frame.type === "plan") {
+        const sessionId =
+            typeof frame.session_id === "string" ? frame.session_id : "";
+        if (!sessionId) {
+            return;
+        }
+        if (
+            typeof frame.plan !== "object" ||
+            frame.plan === null ||
+            Array.isArray(frame.plan)
+        ) {
+            return;
+        }
+        const plan = parsePlanWrite(frame.plan);
+        if (plan) {
+            usePlanStore.getState().setPlan(sessionId, plan);
         }
         return;
     }
