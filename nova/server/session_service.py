@@ -41,6 +41,7 @@ _SESSION_LIST_COLUMNS = (
     "workspace_dir",
     "parent_id",
     "pinned",
+    "archived",
     "project_id",
     "forked_from",
     "fork_point_message_id",
@@ -159,11 +160,25 @@ class SessionService:
         self,
         agent_key: str | None = None,
         workspace_dir: str | None = None,
+        archived: str | None = None,
     ) -> SessionListResponse:
+        if archived is None:
+            archived = "exclude"
+        if archived not in ("exclude", "include", "only"):
+            raise ValueError(f"Unsupported archived filter: {archived!r}")
         data_source = await self._get_data_source()
         sessions = await data_source.get_all_sessions(
             agent_key=agent_key, columns=_SESSION_LIST_COLUMNS
         )
+        sessions = [
+            session
+            for session in sessions
+            if (
+                archived == "include"
+                or (archived == "only" and bool(session.get("archived", 0)))
+                or (archived == "exclude" and not bool(session.get("archived", 0)))
+            )
+        ]
         # Root-only listing: delegated children carry parent_id and stay out;
         # a root session stays listed whatever mode its agent has now.
         sessions = [
@@ -193,6 +208,7 @@ class SessionService:
                 agent_key=session.get("agent_key", DEFAULT_AGENT_KEY),
                 workspace_dir=session.get("workspace_dir"),
                 pinned=bool(session.get("pinned", 0)),
+                archived=bool(session.get("archived", 0)),
                 project_id=session.get("project_id"),
                 forked_from=session.get("forked_from"),
                 fork_point_message_id=session.get("fork_point_message_id"),
@@ -239,6 +255,18 @@ class SessionService:
     async def set_session_pinned(self, session_id: str, pinned: bool) -> bool:
         data_source = await self._get_data_source()
         return await data_source.set_session_pinned(session_id, pinned)
+
+    async def session_archived(self, session_id: str) -> bool | None:
+        """Return the archive state of a session, or None when it does not exist."""
+        data_source = await self._get_data_source()
+        record = await data_source.get_session(session_id)
+        if record is None:
+            return None
+        return bool(record.get("archived", 0))
+
+    async def set_session_archived(self, session_id: str, archived: bool) -> bool:
+        data_source = await self._get_data_source()
+        return await data_source.set_session_archived(session_id, archived)
 
     async def set_session_project(
         self, session_id: str, project_id: str | None

@@ -7,10 +7,14 @@ model does not pass an explicit path. A ContextVar keeps this per-task, so
 concurrent sessions on the server never race over a shared cwd.
 """
 
+from collections.abc import Sequence
 from contextvars import ContextVar
 from pathlib import Path
 
 _active_workspace: ContextVar[str | None] = ContextVar("active_workspace", default=None)
+_additional_directories: ContextVar[tuple[str, ...]] = ContextVar(
+    "additional_directories", default=()
+)
 
 
 def set_active_workspace(path: str | None) -> None:
@@ -19,6 +23,16 @@ def set_active_workspace(path: str | None) -> None:
 
 def get_active_workspace() -> str | None:
     return _active_workspace.get()
+
+
+def set_active_additional_directories(paths: Sequence[str] | None) -> None:
+    """Install additional allowed directories for the current task."""
+    _additional_directories.set(tuple(str(Path(item)) for item in paths or ()))
+
+
+def get_active_additional_directories() -> tuple[str, ...]:
+    """Return additional allowed directories active in this task."""
+    return _additional_directories.get()
 
 
 def resolve_path(file_path: str) -> Path:

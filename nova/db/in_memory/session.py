@@ -47,6 +47,11 @@ class InMemorySessionMixin(SessionStore):
             "workspace_dir": getattr(session, "workspace_dir", None),
             "project_id": getattr(session, "project_id", None),
             "pinned": bool(getattr(session, "pinned", False)),
+            "archived": (
+                bool(existing.get("archived", False))
+                if existing is not None
+                else bool(getattr(session, "archived", False))
+            ),
             "summary_goal": getattr(session, "summary_goal", None),
             "summary_accomplished": getattr(session, "summary_accomplished", None),
             "summary_remaining": getattr(session, "summary_remaining", None),
@@ -128,6 +133,13 @@ class InMemorySessionMixin(SessionStore):
         if session is None:
             return False
         session["pinned"] = pinned
+        return True
+
+    async def set_session_archived(self, session_id: str, archived: bool) -> bool:
+        session = self._sessions.get(session_id)
+        if session is None:
+            return False
+        session["archived"] = archived
         return True
 
     async def set_session_route(

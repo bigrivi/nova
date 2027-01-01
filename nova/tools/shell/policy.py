@@ -252,6 +252,7 @@ class RuleSet:
         command: str,
         workspace: str | None = None,
         mode: str = "ask",
+        additional_directories: tuple[str, ...] = (),
     ) -> Decision:
         """Decide what to do with *command*.
 
@@ -315,7 +316,9 @@ class RuleSet:
         exemptible = workspace if len(segments) == 1 else None
         asked = ""
         for segment in segments:
-            decision = self._classify_segment(segment, exemptible, mode)
+            decision = self._classify_segment(
+                segment, exemptible, mode, additional_directories
+            )
             if decision.effect == "block":
                 return decision
             if decision.effect == "ask" and not asked:
@@ -348,7 +351,11 @@ class RuleSet:
         return parsed is not None and parsed.usable  # type: ignore[attr-defined]
 
     def _classify_segment(
-        self, segment: str, workspace: str | None, mode: str = "ask"
+        self,
+        segment: str,
+        workspace: str | None,
+        mode: str = "ask",
+        additional_directories: tuple[str, ...] = (),
     ) -> Decision:
         """The whole order for one command: block, allow, workspace, ask, allow.
 
@@ -384,7 +391,12 @@ class RuleSet:
             for rule in self.ask
             if rule.description in CREDENTIAL_RULES
         )
-        if is_bounded(segment, workspace) and not credential:
+        if (
+            is_bounded(
+                segment, workspace, additional_directories=additional_directories
+            )
+            and not credential
+        ):
             # Scoped to the mutator, not to a rule: an allowed decision carries
             # no rule, because there is no pattern to grant -- the bound came
             # from where the paths pointed.
@@ -395,7 +407,12 @@ class RuleSet:
                     mode == "acceptEdits"
                     and rule.description not in CREDENTIAL_RULES
                     and not credential
-                    and is_bounded(segment, workspace, MODE_MUTATORS)
+                    and is_bounded(
+                        segment,
+                        workspace,
+                        MODE_MUTATORS,
+                        additional_directories=additional_directories,
+                    )
                 ):
                     # Same width as the exemption above, reached from an ask
                     # rule instead of from the mutator table: the command is one

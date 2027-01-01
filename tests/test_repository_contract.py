@@ -93,6 +93,28 @@ async def test_session_pinned_round_trips_and_updates(repository):
 
 
 @pytest.mark.asyncio
+async def test_session_archived_round_trips_and_preserves_on_save(repository):
+    await repository.save_session(Session(id="session-archived", title="original"))
+
+    assert await repository.set_session_archived("session-archived", True) is True
+    assert await repository.set_session_archived("missing", True) is False
+    stored = await repository.get_session("session-archived")
+    assert stored is not None
+    assert bool(stored["archived"]) is True
+
+    # Re-saving an older Session object must not clear archive state.
+    await repository.save_session(Session(id="session-archived", title="renamed"))
+    stored = await repository.get_session("session-archived")
+    assert stored is not None
+    assert bool(stored["archived"]) is True
+
+    assert await repository.set_session_archived("session-archived", False) is True
+    stored = await repository.get_session("session-archived")
+    assert stored is not None
+    assert bool(stored["archived"]) is False
+
+
+@pytest.mark.asyncio
 async def test_projects_round_trip_and_detach_sessions(repository):
     await repository.save_project(
         Project(id="project-1", name="paoku", path="/tmp/paoku")

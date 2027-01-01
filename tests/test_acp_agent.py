@@ -757,6 +757,9 @@ async def test_load_session_replays_persisted_history(session_env, monkeypatch) 
         def __init__(self, **kwargs: object) -> None:
             pass
 
+        async def session_archived(self, session_id: str):
+            return False
+
         async def list_messages(self, session_id: str):
             assert session_id == "nova-session-1"
             return SimpleNamespace(items=records)
@@ -800,6 +803,9 @@ async def test_resume_session_replays_persisted_history(
         def __init__(self, **kwargs: object) -> None:
             pass
 
+        async def session_archived(self, session_id: str):
+            return False
+
         async def list_messages(self, session_id: str):
             return SimpleNamespace(
                 items=[
@@ -841,9 +847,6 @@ async def test_unsupported_agent_methods_raise_method_not_found() -> None:
     assert Agent in type(agent).__mro__
     calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = [
         ("authenticate", ("token",), {}),
-        ("archive_session", ("nova-session-1",), {}),
-        ("unarchive_session", ("nova-session-1",), {}),
-        ("session_status", ("nova-session-1",), {}),
         ("quota_status", (), {}),
         ("list_providers", (), {}),
         ("set_provider", ("p1", "openai", "https://example.test"), {}),

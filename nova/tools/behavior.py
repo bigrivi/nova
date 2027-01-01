@@ -25,7 +25,10 @@ from nova.tools.approval_review import Reviewer
 from nova.tools.shell import decide
 from nova.tools.shell.patterns import CREDENTIAL_RULES
 from nova.tools.tool_policy import EXTERNAL_DIRECTORY_ACTION, ToolPolicy, path_target
-from nova.tools.workspace_context import get_active_workspace
+from nova.tools.workspace_context import (
+    get_active_additional_directories,
+    get_active_workspace,
+)
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +103,7 @@ class ShellToolBehavior(DefaultToolBehavior):
             reviewer=(None if self._permission_mode == "dontAsk" else self._reviewer),
             is_sub_agent=self._is_sub_agent,
             permission_mode=self._permission_mode,
+            additional_directories=get_active_additional_directories(),
         )
 
         if verdict.effect == "block":
@@ -303,6 +307,7 @@ class PolicyToolBehavior(DefaultToolBehavior):
         # answer; `get_active_workspace` is a ContextVar read, not a computation
         # worth repeating.
         workspace = get_active_workspace()
+        additional_directories = get_active_additional_directories()
         effect = (
             # An MCP tool carries no schema Nova can reason about. The per-argument
             # rules below infer a call's target from the argument names of Nova's
@@ -321,7 +326,9 @@ class PolicyToolBehavior(DefaultToolBehavior):
             # outside the workspace is no longer stopped here.
             self._policy.effect_for(self._tool)
             if self._from_mcp
-            else self._policy.effect_for_call(self._tool, args, workspace)
+            else self._policy.effect_for_call(
+                self._tool, args, workspace, additional_directories
+            )
         )
         if effect == "allow":
             return PreExecutionCheck()
@@ -369,7 +376,9 @@ class PolicyToolBehavior(DefaultToolBehavior):
         if (
             self._permission_mode == "acceptEdits"
             and not self._from_mcp
-            and self._policy.is_workspace_local_mutation(self._tool, args, workspace)
+            and self._policy.is_workspace_local_mutation(
+                self._tool, args, workspace, additional_directories
+            )
         ):
             # The tool axis' half of the shell's demotion: a mutation that
             # provably stays inside the workspace is the case this mode exists
@@ -391,7 +400,9 @@ class PolicyToolBehavior(DefaultToolBehavior):
         # which is what lets one remembered answer cover `read`, `write` and
         # `edit` there instead of asking once per tool for the same folder --
         # OpenCode's `external_directory` action, for the same reason.
-        boundary = self._policy.external_boundary(self._tool, args, workspace)
+        boundary = self._policy.external_boundary(
+            self._tool, args, workspace, additional_directories
+        )
         grant = self._policy.grant_scope(self._tool, args)
         if boundary.scope:
             rule, scope, rememberable = EXTERNAL_DIRECTORY_ACTION, boundary.scope, True

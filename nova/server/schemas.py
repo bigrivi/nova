@@ -98,6 +98,7 @@ class SessionSummary(BaseModel):
     agent_key: str = Field(default="main")
     workspace_dir: str | None = None
     pinned: bool = False
+    archived: bool = False
     project_id: str | None = None
     #: Set on a copy: the session it was forked from, so a client can nest it.
     forked_from: str | None = None

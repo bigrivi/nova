@@ -6,15 +6,12 @@ from typing import Any
 
 from acp import RequestError
 from acp.schema import (
-    ArchiveSessionResponse,
     AuthenticateResponse,
     DisableProviderResponse,
     ListProvidersResponse,
     LogoutResponse,
     QuotaStatusResponse,
-    SessionStatusResponse,
     SetProviderResponse,
-    UnarchiveSessionResponse,
 )
 
 from nova.acp.base import AcpAgentBase
@@ -29,27 +26,6 @@ class UnsupportedMixin(AcpAgentBase):
         """Report that Nova does not expose ACP authentication methods."""
         del method_id, kwargs
         raise RequestError.method_not_found("authenticate")
-
-    async def archive_session(
-        self, session_id: str, **kwargs: Any
-    ) -> ArchiveSessionResponse:
-        """Report that session archiving is not implemented."""
-        del session_id, kwargs
-        raise RequestError.method_not_found("session/archive")
-
-    async def unarchive_session(
-        self, session_id: str, **kwargs: Any
-    ) -> UnarchiveSessionResponse:
-        """Report that session unarchiving is not implemented."""
-        del session_id, kwargs
-        raise RequestError.method_not_found("session/unarchive")
-
-    async def session_status(
-        self, session_id: str, **kwargs: Any
-    ) -> SessionStatusResponse:
-        """Report that session status reporting is not implemented."""
-        del session_id, kwargs
-        raise RequestError.method_not_found("session/status")
 
     async def quota_status(self, **kwargs: Any) -> QuotaStatusResponse:
         """Report that quota status reporting is not implemented."""

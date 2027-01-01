@@ -49,6 +49,7 @@ def is_bounded(
     command: str,
     workspace: str | None,
     mutators: frozenset[str] = PATH_MUTATORS,
+    additional_directories: tuple[str, ...] = (),
 ) -> bool:
     """Whether every path *command* can touch is inside *workspace*.
 
@@ -79,6 +80,10 @@ def is_bounded(
     root = Path(workspace).expanduser()
     try:
         root_resolved = root.resolve()
+        extra_roots = tuple(
+            Path(item).expanduser().resolve(strict=False)
+            for item in additional_directories
+        )
     except OSError:
         return False
 
@@ -93,12 +98,14 @@ def is_bounded(
         if not candidate:
             continue
         saw_path = True
-        if not _inside(candidate, root_resolved):
+        if not _inside(candidate, root_resolved, extra_roots):
             return False
     return saw_path
 
 
-def _inside(candidate: str, root: Path) -> bool:
+def _inside(
+    candidate: str, root: Path, additional_roots: tuple[Path, ...] = ()
+) -> bool:
     """Whether *candidate* resolves to something under *root*.
 
     A relative path resolves against *root*, not the process working directory.
@@ -113,6 +120,9 @@ def _inside(candidate: str, root: Path) -> bool:
     if not path.is_absolute():
         path = root / path
     try:
-        return path.resolve().is_relative_to(root)
+        resolved = path.resolve()
+        return any(
+            resolved.is_relative_to(extra) for extra in (root, *additional_roots)
+        )
     except OSError:
         return False

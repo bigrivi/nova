@@ -62,7 +62,10 @@ class AgentMessaging:
         )
 
     def apply_active_workspace(self, session_ctx: SessionContext | None = None) -> None:
-        from nova.tools.workspace_context import set_active_workspace
+        from nova.tools.workspace_context import (
+            set_active_additional_directories,
+            set_active_workspace,
+        )
 
         override = getattr(session_ctx, "workspace_dir", None) if session_ctx else None
         if override:
@@ -83,6 +86,23 @@ class AgentMessaging:
             self.state.workspace = effective
             self.state.base_system_prompt = None
         set_active_workspace(effective)
+        session_id = getattr(session_ctx, "id", None) if session_ctx else None
+        if not session_id:
+            try:
+                current = self.ctx.session.get_current_session()
+                session_id = getattr(current, "id", None) if current else None
+            except Exception:
+                session_id = None
+        if session_id:
+            from nova.session.additional_dirs import (
+                get_session_additional_directories,
+            )
+
+            set_active_additional_directories(
+                get_session_additional_directories(str(session_id))
+            )
+        else:
+            set_active_additional_directories(())
         try:
             from nova.scratchpad import ensure_scratchpad, set_current_scratchpad
 
@@ -98,7 +118,9 @@ class AgentMessaging:
             if owner:
                 ensure_scratchpad(owner)
         except Exception:
-            log.warning("scratchpad setup failed; continuing without one", exc_info=True)
+            log.warning(
+                "scratchpad setup failed; continuing without one", exc_info=True
+            )
 
     def convert_to_llm_messages(self, loaded_messages: list) -> list:
         return convert_to_llm_messages(loaded_messages)

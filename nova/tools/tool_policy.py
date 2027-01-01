@@ -23,7 +23,7 @@ import fnmatch
 import logging
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from itertools import pairwise
 from pathlib import Path
@@ -434,6 +434,21 @@ def contains(workspace: str | Path, target: str | Path) -> bool:
     ) or os.path.normcase(str(resolved)) == os.path.normcase(str(base))
 
 
+def _contains_any(
+    workspace: str | Path,
+    target: str | Path,
+    additional_directories: Sequence[str] = (),
+) -> bool:
+    """Whether *target* resolves inside workspace or an additional directory."""
+    if contains(workspace, target):
+        return True
+    path = Path(target).expanduser()
+    if not path.is_absolute():
+        path = Path(workspace).expanduser() / path
+    resolved = path.resolve(strict=False)
+    return any(contains(root, resolved) for root in additional_directories if root)
+
+
 class GrantScope(NamedTuple):
     """What remembering an approval for one call would cover.
 
@@ -545,6 +560,7 @@ class ToolPolicy:
         tool: str,
         args: Mapping[str, object] | None = None,
         workspace: str | Path | None = None,
+        additional_directories: Sequence[str] = (),
     ) -> Effect:
         """The effect for one *call*, which a name cannot answer on its own.
 
@@ -647,7 +663,7 @@ class ToolPolicy:
         if workspace is None:
             log.info("no active workspace; asking about %s on %s", tool, target)
             return "ask"
-        if self.targets_outside(tool, args, workspace):
+        if self.targets_outside(tool, args, workspace, additional_directories):
             log.info("%s targets %s, outside %s", tool, target, workspace)
             return "ask"
         return "allow"
@@ -709,6 +725,7 @@ class ToolPolicy:
         tool: str,
         args: Mapping[str, object] | None = None,
         workspace: str | Path | None = None,
+        additional_directories: Sequence[str] = (),
     ) -> bool:
         """Whether *tool* is about to touch something outside *workspace*.
 
@@ -731,7 +748,7 @@ class ToolPolicy:
         target = path_target(tool, args or {})
         if target is None or workspace is None:
             return False
-        return not contains(workspace, target)
+        return not _contains_any(workspace, target, additional_directories)
 
     def targets_sensitive(
         self,
@@ -770,6 +787,7 @@ class ToolPolicy:
         tool: str,
         args: Mapping[str, object] | None = None,
         workspace: str | Path | None = None,
+        additional_directories: Sequence[str] = (),
     ) -> bool:
         """Whether *tool* is about to mutate a path that provably stays inside.
 
@@ -794,13 +812,16 @@ class ToolPolicy:
         target = path_target(tool, args or {})
         if target is None or workspace is None:
             return False
-        return contains(workspace, target) and not is_sensitive_path(target)
+        return _contains_any(
+            workspace, target, additional_directories
+        ) and not is_sensitive_path(target)
 
     def external_boundary(
         self,
         tool: str,
         args: Mapping[str, object] | None = None,
         workspace: str | Path | None = None,
+        additional_directories: Sequence[str] = (),
     ) -> GrantScope:
         """The out-of-workspace boundary a call crosses, if any.
 
@@ -845,7 +866,7 @@ class ToolPolicy:
             # ask about it below, keeping the prompt about the file rather than
             # about a boundary nothing can settle.
             return GrantScope("", True)
-        if contains(workspace, resolved):
+        if _contains_any(workspace, resolved, additional_directories):
             return GrantScope("", True)
         log.info("%s targets %s, outside %s", tool, resolved, workspace)
         return GrantScope(self._directory_scope(resolved), True)

@@ -117,14 +117,19 @@ class Verdict:
         return self.effect == "ask"
 
 
-def classify(command: str, workspace: str | None = None, mode: str = "ask") -> Decision:
+def classify(
+    command: str,
+    workspace: str | None = None,
+    mode: str = "ask",
+    additional_directories: tuple[str, ...] = (),
+) -> Decision:
     """The rule outcome alone, with no reviewer or channel consideration.
 
     Exposed for the pattern tests and the flood probe, which want to know what
     matches without involving a model or a session. ``mode`` is the permission
     mode; ``acceptEdits`` changes what the ask rules answer here.
     """
-    return default_rule_set().classify(command, workspace, mode)
+    return default_rule_set().classify(command, workspace, mode, additional_directories)
 
 
 def family_of(command: str) -> str:
@@ -189,6 +194,7 @@ async def decide(
     reviewer: Reviewer | None = None,
     is_sub_agent: bool = False,
     permission_mode: str = "ask",
+    additional_directories: tuple[str, ...] = (),
 ) -> Verdict:
     """Decide whether *command* runs, and say who has to agree.
 
@@ -209,7 +215,7 @@ async def decide(
         The verdict. A refused command comes back as ``block``, so the caller has
         one shape to handle rather than two.
     """
-    decision = classify(command, workspace, permission_mode)
+    decision = classify(command, workspace, permission_mode, additional_directories)
     family = family_of(command)
     digest = digest_of(command)
 

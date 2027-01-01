@@ -8,6 +8,7 @@ from typing import Any
 
 from acp import RequestError
 from acp.schema import (
+    ArchiveSessionResponse,
     CloseSessionResponse,
     DeleteSessionResponse,
     ForkSessionResponse,
@@ -17,7 +18,9 @@ from acp.schema import (
     ResumeSessionResponse,
     SessionInfo,
     SessionOptionsResponse,
+    SessionStatusResponse,
     SetSessionTitleResponse,
+    UnarchiveSessionResponse,
 )
 
 from nova.acp.base import AcpAgentBase
@@ -32,6 +35,10 @@ from nova.mcp.session import (
 from nova.prompt.session_prompts import (
     clear_session_system_prompt,
     set_session_system_prompt,
+)
+from nova.session.additional_dirs import (
+    clear_session_additional_directories,
+    set_session_additional_directories,
 )
 from nova.session.manager import get_session_manager
 
@@ -73,6 +80,7 @@ class SessionsMixin(AcpAgentBase):
         )
         if parsed_prompt is not None:
             set_session_system_prompt(session.id, *parsed_prompt)
+        set_session_additional_directories(session.id, directories)
         configs = convert_mcp_servers(mcp_servers)
         await replace_session_mcp_servers(session.id, configs)
         if configs:
@@ -113,6 +121,13 @@ class SessionsMixin(AcpAgentBase):
     ) -> LoadSessionResponse:
         """Load an existing persisted Nova session into this ACP connection."""
         del kwargs
+        archived = await self._session_service().session_archived(session_id)
+        if archived is None:
+            raise RequestError.session_not_found(session_id)
+        if archived:
+            raise RequestError.invalid_params(
+                {"sessionId": session_id, "archived": True}
+            )
         session = await get_session_manager().load_session(session_id)
         if session is None:
             raise RequestError.session_not_found(session_id)
@@ -121,6 +136,8 @@ class SessionsMixin(AcpAgentBase):
         parsed_prompt = parse_system_prompt(system_prompt)
         if parsed_prompt is not None:
             set_session_system_prompt(session_id, *parsed_prompt)
+        if additional_directories is not None:
+            set_session_additional_directories(session_id, directories)
         if mcp_servers is not None:
             await replace_session_mcp_servers(
                 session_id, convert_mcp_servers(mcp_servers)
@@ -186,9 +203,13 @@ class SessionsMixin(AcpAgentBase):
         archived: str | None = None,
         **kwargs: Any,
     ) -> ListSessionsResponse:
-        """List persisted Nova sessions, filtered by workspace when given."""
-        del cursor, archived, kwargs
-        response = await self._session_service().list_sessions(workspace_dir=cwd)
+        """List persisted Nova sessions, filtered by workspace and archive state."""
+        del cursor, kwargs
+        if archived not in (None, "exclude", "include", "only"):
+            raise RequestError.invalid_params({"archived": archived})
+        response = await self._session_service().list_sessions(
+            workspace_dir=cwd, archived=archived
+        )
         return ListSessionsResponse(
             sessions=[
                 SessionInfo(
@@ -196,10 +217,48 @@ class SessionsMixin(AcpAgentBase):
                     cwd=item.workspace_dir or cwd or "",
                     title=item.title,
                     updated_at=str(item.updated_at),
+                    archived=bool(item.archived),
                 )
                 for item in response.items
             ]
         )
+
+    async def session_status(
+        self, session_id: str, **kwargs: Any
+    ) -> SessionStatusResponse:
+        """Report whether a session is in memory or only persisted."""
+        del kwargs
+        if session_id in self._sessions:
+            return SessionStatusResponse(status="open")
+        archived = await self._session_service().session_archived(session_id)
+        if archived is None:
+            raise RequestError.session_not_found(session_id)
+        return SessionStatusResponse(status="saved")
+
+    async def archive_session(
+        self, session_id: str, **kwargs: Any
+    ) -> ArchiveSessionResponse:
+        """Close any active runtime state and mark the session archived."""
+        del kwargs
+        service = self._session_service()
+        if await service.session_archived(session_id) is None:
+            raise RequestError.session_not_found(session_id)
+        await self._close_session_state(session_id)
+        if not await service.set_session_archived(session_id, True):
+            raise RequestError.session_not_found(session_id)
+        return ArchiveSessionResponse()
+
+    async def unarchive_session(
+        self, session_id: str, **kwargs: Any
+    ) -> UnarchiveSessionResponse:
+        """Clear a persisted session's archived flag without loading it."""
+        del kwargs
+        service = self._session_service()
+        if await service.session_archived(session_id) is None:
+            raise RequestError.session_not_found(session_id)
+        if not await service.set_session_archived(session_id, False):
+            raise RequestError.session_not_found(session_id)
+        return UnarchiveSessionResponse()
 
     async def session_options(
         self,
@@ -230,9 +289,7 @@ class SessionsMixin(AcpAgentBase):
     ) -> DeleteSessionResponse:
         """Delete a persisted Nova session and forget adapter state."""
         del kwargs
-        self._sessions.pop(session_id, None)
-        clear_session_system_prompt(session_id)
-        await remove_session_mcp_servers(session_id)
+        await self._close_session_state(session_id)
         await self._session_service().delete_session(session_id)
         return DeleteSessionResponse()
 
@@ -306,6 +363,7 @@ class SessionsMixin(AcpAgentBase):
         apply_config_options(state, config_options)
         self._ensure_model_selection(state)
         self._sessions[new_id] = state
+        set_session_additional_directories(new_id, directories)
         if resolved_prompt is not None:
             set_session_system_prompt(new_id, *resolved_prompt)
         await replace_session_mcp_servers(
@@ -324,7 +382,18 @@ class SessionsMixin(AcpAgentBase):
     ) -> CloseSessionResponse:
         """Release adapter state for one session."""
         del kwargs
-        self._sessions.pop(session_id, None)
-        clear_session_system_prompt(session_id)
-        await remove_session_mcp_servers(session_id)
+        await self._close_session_state(session_id)
         return CloseSessionResponse()
+
+    async def _close_session_state(self, session_id: str) -> None:
+        """Cancel active work and drop adapter-owned resources for one session."""
+        state = self._sessions.pop(session_id, None)
+        if state is not None:
+            state.cancel.set()
+            try:
+                await self._service().interrupt(session_id)
+            except Exception:
+                log.exception("ACP interrupt failed for session %s", session_id)
+        clear_session_system_prompt(session_id)
+        clear_session_additional_directories(session_id)
+        await remove_session_mcp_servers(session_id)

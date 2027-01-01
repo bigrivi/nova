@@ -63,6 +63,7 @@ class PromptConfig:
     orchestration: str = ""
     system_prompt_mode: str = ""
     system_prompt_text: str = ""
+    additional_directories: tuple[str, ...] = ()
 
     @classmethod
     def from_agent_dir(cls, agent_dir: str | Path) -> PromptConfig:
@@ -310,6 +311,17 @@ class PromptBuilder:
 
         if nudge_reminder:
             parts.append(nudge_reminder)
+
+        if self.config.additional_directories:
+            dirs = "\n".join(
+                f"- `{directory}`" for directory in self.config.additional_directories
+            )
+            parts.append(
+                "## Additional Directories\n\n"
+                "These additional directories are approved workspace roots for "
+                "this session:\n\n"
+                f"{dirs}"
+            )
 
         if (
             self.config.system_prompt_mode == "append"

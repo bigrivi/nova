@@ -539,12 +539,16 @@ async def build_agent(
     prompt_config = _prompt_config(definition, agent_dir, workspace_dir)
     if session_id and not is_sub_agent:
         from nova.prompt.session_prompts import get_session_system_prompt
+        from nova.session.additional_dirs import get_session_additional_directories
 
         session_prompt = get_session_system_prompt(session_id)
         if session_prompt is not None:
             prompt_config.system_prompt_mode, prompt_config.system_prompt_text = (
                 session_prompt
             )
+        prompt_config.additional_directories = get_session_additional_directories(
+            session_id
+        )
 
     # Read once: the session tier feeds both the route and the effort fallback.
     session_route: dict = {}

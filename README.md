@@ -147,7 +147,8 @@ Local ACP command** and set the command to `nova` with argument `acp` (add
 `--provider` / `--model` if the default Nova route should be overridden).
 `python -m nova.acp` is equivalent.
 
-Implemented today: initialize/capabilities, session new/load/resume/list/close
+Implemented today: initialize/capabilities, session new/load/resume/list/close,
+session status reporting and archive/unarchive with archive filtering on list
 (load/resume replay persisted history), prompt streaming with message/thought/tool-call updates and edit diffs, image and
 embedded-resource prompt blocks, ACP permission prompts bridged to Nova approvals,
 `configOptions` model selection, cancel, Nova permission modes (`ask` /
@@ -157,8 +158,9 @@ Client `fs/read_text_file` + `fs/write_text_file` callbacks for Nova's
 read/edit/write tools when advertised (otherwise local workspace fallback),
 Client `terminal/*` callbacks for the shell tool (create/output/
 wait_for_exit/kill/release), session-scoped ACP `mcpServers` over
-stdio or HTTP, and ACP `systemPrompt` in append/override modes (SSE and
-ACP-managed MCP transports remain unsupported).
+stdio or HTTP, ACP `additionalDirectories` as extra allowed roots for file/
+shell boundary checks, and ACP `systemPrompt` in append/override modes (SSE
+and ACP-managed MCP transports remain unsupported).
 
 ## Why Nova
 

@@ -36,6 +36,7 @@ _SESSION_COLUMNS = frozenset(
         "metadata",
         "workspace_dir",
         "pinned",
+        "archived",
         "project_id",
         "provider",
         "model",
@@ -179,6 +180,16 @@ class SqliteSessionMixin(SessionStore):
             cursor = await self._db.execute(
                 "UPDATE sessions SET pinned = ? WHERE id = ?",
                 (1 if pinned else 0, session_id),
+            )
+            await self._db.commit()
+            return cursor.rowcount > 0
+
+    async def set_session_archived(self, session_id: str, archived: bool) -> bool:
+        await self._ensure_connected()
+        async with self._lock:
+            cursor = await self._db.execute(
+                "UPDATE sessions SET archived = ? WHERE id = ?",
+                (1 if archived else 0, session_id),
             )
             await self._db.commit()
             return cursor.rowcount > 0

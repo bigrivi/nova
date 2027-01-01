@@ -22,7 +22,10 @@ from nova.code_mode.catalog import (
 )
 from nova.code_mode.runtime import CodeModeLimits, execute_js
 from nova.tools.tool_policy import contains, is_sensitive_path
-from nova.tools.workspace_context import get_active_workspace
+from nova.tools.workspace_context import (
+    get_active_additional_directories,
+    get_active_workspace,
+)
 
 if TYPE_CHECKING:
     from novakit.tools.registry import ToolRegistry
@@ -146,7 +149,9 @@ def _guard_path(raw: str, base: Path, *, tool: str) -> Path:
     )
     if is_sensitive_path(resolved):
         raise PermissionError(f"{tool}: refusing sensitive path {raw!r}")
-    if not contains(base, resolved):
+    if not contains(base, resolved) and not any(
+        contains(root, resolved) for root in get_active_additional_directories()
+    ):
         raise PermissionError(f"{tool}: path {raw!r} escapes workspace {base}")
     return resolved
 
