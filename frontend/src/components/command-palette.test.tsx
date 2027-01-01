@@ -72,6 +72,7 @@ function renderPalette(
         onNewThread: vi.fn(),
         onOpenSettings: vi.fn(),
         onToggleTheme: vi.fn(),
+        onOpenShortcuts: vi.fn(),
         onFocusComposer: vi.fn(),
         ...overrides,
     };
@@ -137,6 +138,17 @@ describe("CommandPalette", () => {
         expect(props.onNewThread).toHaveBeenCalledTimes(1);
 
         await openPaletteSecond(props);
+    });
+
+    it("runs the keyboard-shortcuts action", async () => {
+        const props = await openPalette();
+        fireEvent.click(screen.getByText("Keyboard shortcuts"));
+        expect(props.onOpenShortcuts).toHaveBeenCalledTimes(1);
+        await waitFor(() =>
+            expect(
+                screen.queryByPlaceholderText("Search sessions and actions…"),
+            ).toBeNull(),
+        );
     });
 
     it("opens on the nova:open-command-palette event", async () => {

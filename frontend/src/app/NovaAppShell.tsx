@@ -8,6 +8,12 @@ import {
     isPaletteShortcut,
     OPEN_COMMAND_PALETTE_EVENT,
 } from "../lib/command-palette";
+import {
+    isEditableElement,
+    isNewChatShortcut,
+    isSettingsShortcut,
+    isShortcutsHelpShortcut,
+} from "../lib/shortcuts";
 import { cycleThemeMode } from "../lib/theme";
 import { useBtwStore } from "../stores/btw-store";
 import { useChangesStore } from "../stores/changes-store";
@@ -52,6 +58,13 @@ const LoginDialog = lazy(() =>
         default: module.LoginDialog,
     })),
 );
+const ShortcutsHelpDialog = lazy(() =>
+    import("../components/assistant-ui/shortcuts-help-dialog").then(
+        (module) => ({
+            default: module.ShortcutsHelpDialog,
+        }),
+    ),
+);
 
 export function NovaAppShell() {
     useCompletionNotifications();
@@ -69,6 +82,7 @@ export function NovaAppShell() {
     );
     const changesOpen = useChangesStore((state) => state.sessionId !== null);
     const [paletteLoaded, setPaletteLoaded] = useState(false);
+    const [shortcutsOpen, setShortcutsOpen] = useState(false);
     const reasoningEffort = useReasoningEffortStore((state) => state.effort);
     const setReasoningEffort = useReasoningEffortStore(
         (state) => state.setEffort,
@@ -164,6 +178,35 @@ export function NovaAppShell() {
         window.addEventListener("keydown", onKey, true);
         return () => window.removeEventListener("keydown", onKey, true);
     }, [paletteLoaded]);
+
+    useEffect(() => {
+        const onKey = (event: globalThis.KeyboardEvent) => {
+            if (isNewChatShortcut(event)) {
+                event.preventDefault();
+                conversations.switchToDraftThread();
+                viewport.collapseSidebarOnNarrowViewport();
+                return;
+            }
+            if (isSettingsShortcut(event)) {
+                event.preventDefault();
+                useSettingsStore.getState().requestOpen("general");
+                return;
+            }
+            if (!isShortcutsHelpShortcut(event)) return;
+            if (isEditableElement(event.target)) return;
+            if (shortcutsOpen) {
+                event.preventDefault();
+                setShortcutsOpen(false);
+                return;
+            }
+            // Another modal owns the keyboard while it is open.
+            if (document.querySelector('[role="dialog"]')) return;
+            event.preventDefault();
+            setShortcutsOpen(true);
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [conversations, viewport, shortcutsOpen]);
 
     useEffect(() => {
         agentSelection.reloadAgents(activeWorkspace);
@@ -310,6 +353,7 @@ export function NovaAppShell() {
                                 useSettingsStore.getState().requestOpen(section)
                             }
                             onToggleTheme={() => cycleThemeMode()}
+                            onOpenShortcuts={() => setShortcutsOpen(true)}
                             onFocusComposer={() => {
                                 requestAnimationFrame(() =>
                                     conversations.composerRef.current?.focus({
@@ -317,6 +361,14 @@ export function NovaAppShell() {
                                     }),
                                 );
                             }}
+                        />
+                    </Suspense>
+                ) : null}
+
+                {shortcutsOpen ? (
+                    <Suspense fallback={null}>
+                        <ShortcutsHelpDialog
+                            onOpenChange={setShortcutsOpen}
                         />
                     </Suspense>
                 ) : null}

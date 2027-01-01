@@ -36,6 +36,7 @@ export interface CommandPaletteProps {
     onNewThread: () => void;
     onOpenSettings: (section: SettingsSectionId) => void;
     onToggleTheme: () => void;
+    onOpenShortcuts: () => void;
     /** Focus the composer; also used to return focus after Esc-close. */
     onFocusComposer: () => void;
     /** Mount with the dialog open so the shell can lazy-load it on first shortcut. */
@@ -167,6 +168,13 @@ export function CommandPalette({ initialOpen = false, ...props }: CommandPalette
                 keywords: "focus composer input 输入框 聚焦",
                 group: "actions",
                 run: () => latest.current.onFocusComposer(),
+            },
+            {
+                id: "keyboard-shortcuts",
+                label: t("commandPalette.shortcutsHelp"),
+                keywords: "shortcuts keys help 快捷键 帮助",
+                group: "actions",
+                run: () => latest.current.onOpenShortcuts(),
             },
         ];
         const projectById = new Map(
