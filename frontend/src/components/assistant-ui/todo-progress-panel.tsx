@@ -66,7 +66,8 @@ const TodoProgressPanelImpl = () => {
         .find((t) => t.status === "completed");
     const allDone = total > 0 && completedCount + cancelledCount === total;
 
-    if (!active || total === 0) return null;
+    // A finished list is done work, not a live progress: hide it.
+    if (!active || total === 0 || allDone) return null;
 
     const summaryText =
         inProgress?.content ??
@@ -74,13 +75,14 @@ const TodoProgressPanelImpl = () => {
         t("tools.todoProgress");
 
     return (
-        // Root is intentionally tucked 1px under the Composer below (-mb-px); keep border-b-0 + rounded-b-none so the Composer's top border is the single divider and squared corners don't peek at the sides.
-        <div className="pointer-events-auto pb-0 -mb-5">
-            <div className="relative pb-5 -mb-px w-full rounded-t-lg rounded-b-none border border-b-0 border-border bg-card shadow-[0_1px_2px_rgba(20,20,18,0.04),0_8px_20px_rgba(20,20,18,0.05)]">
+        // A standalone card above the composer shell; the shell now has its own
+        // context strip, so the old docked (negative-margin) treatment covered it.
+        <div className="pointer-events-auto mb-2">
+            <div className="relative w-full overflow-hidden rounded-lg border border-border bg-card shadow-[0_1px_2px_rgba(20,20,18,0.04),0_8px_20px_rgba(20,20,18,0.05)]">
                 <button
                     type="button"
                     onClick={() => setOpen((value) => !value)}
-                    className="flex w-full items-center gap-2.5 rounded-t-lg bg-card px-4 py-2.5 text-sm hover:bg-muted/50"
+                    className="flex w-full items-center gap-2.5 bg-card px-4 py-2.5 text-sm hover:bg-muted/50"
                 >
                     {inProgress && !allDone ? (
                         <Loader2Icon className="size-4 shrink-0 animate-spin text-sky-500" />

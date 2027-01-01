@@ -27,6 +27,8 @@ type DiffState =
     | { status: "result"; result: NovaGitDiff }
     | { status: "error"; error: string };
 
+type SettledDiff = Exclude<DiffState, { status: "loading" }>;
+
 function errorText(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
@@ -60,9 +62,12 @@ export function ChangesDialog() {
         key: string;
         state: Exclude<StatusState, { status: "loading" }>;
     } | null>(null);
-    const [diffState, setDiffState] = useState<{
+    // Per-file cache so switching back is instant; the last settled diff
+    // stays on screen (dimmed) while the next file loads instead of blanking.
+    const [diffCache, setDiffCache] = useState<Record<string, SettledDiff>>({});
+    const [lastDiff, setLastDiff] = useState<{
         key: string;
-        state: Exclude<DiffState, { status: "loading" }>;
+        state: SettledDiff;
     } | null>(null);
 
     const open = sessionId !== null;
@@ -114,30 +119,38 @@ export function ChangesDialog() {
         let cancelled = false;
         getGitDiff(sessionId, selectedPath)
             .then((result) => {
-                if (!cancelled) {
-                    setDiffState({
-                        key: diffKey,
-                        state: { status: "result", result },
-                    });
-                }
+                if (cancelled) return;
+                const settled: SettledDiff = { status: "result", result };
+                setDiffCache((current) => ({ ...current, [diffKey]: settled }));
+                setLastDiff({ key: diffKey, state: settled });
             })
             .catch((error: unknown) => {
-                if (!cancelled) {
-                    setDiffState({
-                        key: diffKey,
-                        state: { status: "error", error: errorText(error) },
-                    });
-                }
+                if (cancelled) return;
+                const settled: SettledDiff = {
+                    status: "error",
+                    error: errorText(error),
+                };
+                setDiffCache((current) => ({ ...current, [diffKey]: settled }));
+                setLastDiff({ key: diffKey, state: settled });
             });
         return () => {
             cancelled = true;
         };
     }, [open, diffKey, sessionId, selectedPath, filesReady]);
 
+    useEffect(() => {
+        if (!open) {
+            setDiffCache({});
+            setLastDiff(null);
+        }
+    }, [open]);
+
+    const cachedDiff = diffKey ? diffCache[diffKey] : undefined;
+    const staleDiff = cachedDiff === undefined && open;
     const diff: DiffState =
-        diffState !== null && diffState.key === diffKey
-            ? diffState.state
-            : { status: "loading" };
+        cachedDiff ?? (staleDiff && lastDiff ? lastDiff.state : undefined) ?? {
+            status: "loading",
+        };
 
     if (!open) return null;
 
@@ -154,7 +167,7 @@ export function ChangesDialog() {
                 if (!nextOpen) close();
             }}
         >
-            <DialogContent className="sm:max-w-3xl">
+            <DialogContent className="min-w-0 overflow-hidden sm:max-w-3xl">
                 <DialogHeader>
                     <DialogTitle className="pr-8">{title}</DialogTitle>
                     <DialogDescription className="sr-only">
@@ -183,7 +196,7 @@ export function ChangesDialog() {
                         {t("changes.empty")}
                     </div>
                 ) : (
-                    <div className="flex max-h-[60vh] flex-col gap-4 md:flex-row">
+                    <div className="flex max-h-[60vh] min-w-0 flex-col gap-4 md:flex-row">
                         <ul className="shrink-0 space-y-1 overflow-y-auto md:w-56">
                             {status.result.files.map((file) => (
                                 <li key={file.path}>
@@ -218,7 +231,7 @@ export function ChangesDialog() {
                                 </li>
                             ))}
                         </ul>
-                        <div className="min-w-0 flex-1 overflow-auto">
+                        <div className={`min-w-0 flex-1 overflow-auto transition-opacity ${staleDiff && lastDiff ? "opacity-40" : ""}`}>
                             {diff.status === "loading" ? (
                                 <span className="text-sm text-muted-foreground">
                                     {t("changes.loading")}
@@ -229,7 +242,7 @@ export function ChangesDialog() {
                                 </span>
                             ) : diff.result.diff ? (
                                 <>
-                                    <pre className="font-mono text-xs leading-5">
+                                    <pre className="w-max min-w-full font-mono text-xs leading-5">
                                         <code>
                                             {diff.result.diff
                                                 .split("\n")

@@ -27,6 +27,7 @@ import {
 import { usePermissionStore } from "../../stores/permission-store";
 import { useQueueStore } from "../../stores/queue-store";
 import { useTodoStore } from "../../stores/todo-store";
+import { lastTodoWriteArgs } from "../../lib/todo-history";
 import type {
     NovaAttachmentData,
     NovaSessionRoute,
@@ -241,7 +242,14 @@ export function useConversations(deps: ConversationDeps): Conversations {
             const page = await listMessagesPage(threadId, {
                 limit: HISTORY_PAGE_LIMIT,
             });
-            useTodoStore.getState().clear();
+            // The live panel is fed by stream side effects; seed it from the
+            // persisted todo_write call so reopening a session still shows it.
+            const todoArgs = lastTodoWriteArgs(page.items);
+            if (todoArgs != null) {
+                useTodoStore.getState().setActive(todoArgs);
+            } else {
+                useTodoStore.getState().clear();
+            }
             const previousCursor = page.cursor?.previous ?? null;
             startTransition(() => {
                 setCurrentThreadId(threadId);
