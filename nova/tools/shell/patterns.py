@@ -324,29 +324,6 @@ DANGEROUS_PATTERNS: list[tuple[re.Pattern, str]] = [
         ),
         "recursive delete through a relative path",
     ),
-    # The same deletions without -r. The two rules above read only recursive
-    # rm, so `rm ../outside.txt` declined the exemption (the path leaves the
-    # workspace), matched nothing here, and ran unattended. Absolute and
-    # traversal operands are asked about at any recursion level; the bounded
-    # exemption above has already allowed the ones that stay inside, so what
-    # reaches these rules is outside by construction. `./../` is the same
-    # traversal spelled with a redundant leading `./`.
-    (
-        re.compile(
-            _CMDPOS + r"(?:rm(?:dir)?|unlink)\s+(?:[^\s;&|]+\s+)*?"
-            r"[\"']?(?:/|~|\$HOME|\$\{HOME\})",
-            re.IGNORECASE,
-        ),
-        "delete of absolute path",
-    ),
-    (
-        re.compile(
-            _CMDPOS + r"(?:rm(?:dir)?|unlink)\s+(?:[^\s;&|]+\s+)*?"
-            r"[\"']?(?:\./)?\.\.(?:/[^\s;&|]*)?[\"']?" + r"(?=\s|$|[;&|)])",
-            re.IGNORECASE,
-        ),
-        "delete through a relative path",
-    ),
     # mkfs that is not aimed at a raw block device: formatting an image or a
     # loop file is routine work, but a mistyped device name is unrecoverable,
     # so it asks rather than being blocked outright.
@@ -663,6 +640,26 @@ DANGEROUS_PATTERNS: list[tuple[re.Pattern, str]] = [
     ),
     # xargs rm
     (re.compile(r"\bxargs\s+.*\brm\b", re.IGNORECASE), "xargs rm"),
+    # The same deletions without -r. The recursive rules read only -r flags,
+    # so `rm ../outside.txt` declined the exemption (the path leaves the
+    # workspace), matched nothing, and ran unattended. These sit at the end of
+    # the ask list so the existing sudo/other rule attribution keeps priority.
+    (
+        re.compile(
+            _CMDPOS + r"(?:rm(?:dir)?|unlink)\s+(?:[^\s;&|]+\s+)*?"
+            r"[\"']?(?:/|~|\$HOME|\$\{HOME\})",
+            re.IGNORECASE,
+        ),
+        "delete of absolute path",
+    ),
+    (
+        re.compile(
+            _CMDPOS + r"(?:rm(?:dir)?|unlink)\s+(?:[^\s;&|]+\s+)*?"
+            r"[\"']?(?:\./)?\.\.(?:/[^\s;&|]*)?[\"']?" + r"(?=\s|$|[;&|)])",
+            re.IGNORECASE,
+        ),
+        "delete through a relative path",
+    ),
 ]
 
 # ── Fallback patterns (only when the grammar cannot read the line) ───

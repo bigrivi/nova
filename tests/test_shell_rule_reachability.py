@@ -44,6 +44,8 @@ WITNESSES: list[tuple[str, str]] = [
     # starts with `..`, and the workspace exemption declines the command
     # because its paths leave the workspace.
     ("recursive delete through a relative path", "rm -rf ../outside"),
+    ("delete of absolute path", "rm /tmp/outside.txt"),
+    ("delete through a relative path", "rm ../outside.txt"),
     ("format filesystem (mkfs)", "mkfs.ext4 disk.img"),
     ("set world-writable permissions", "chmod 777 run.sh"),
     ("grant write to other/all via chmod", "chmod o+w notes.txt"),
