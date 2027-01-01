@@ -2,7 +2,10 @@ import { ApprovalDialog } from "@/components/assistant-ui/approval-dialog";
 import { AskUserTool } from "@/components/assistant-ui/ask-user-tool";
 import { useZoom } from "@/lib/use-zoom";
 import { useApprovalStore } from "@/stores/approval-store";
-import { useAskUserStore } from "@/stores/ask-user-store";
+import {
+    useAskUserStore,
+    type ActiveAskUser,
+} from "@/stores/ask-user-store";
 import type { ModelOption } from "./elements/model-selector";
 import type { NovaAgent, NovaModelRecord } from "@/types/nova";
 import { AuiIf, ThreadPrimitive } from "@assistant-ui/react";
@@ -62,7 +65,6 @@ export const Thread: FC<ThreadProps> = ({
     contextUsage = null,
     workspaceDir = null,
 }) => {
-    const { t } = useTranslation();
     const zoomTargetRef = useZoom();
     const activeCall = useAskUserStore((s) => s.active);
     const pendingApproval = useApprovalStore((s) => s.pending);
@@ -178,53 +180,11 @@ export const Thread: FC<ThreadProps> = ({
                                     </div>
                                 </div>
                             ) : activeCall ? (
-                                <div className="pb-2 pt-3">
-                                    <div className="max-h-[70vh] overflow-y-auto">
-                                        <ComposerShell
-                                            stripLeft={
-                                                <ComposerContextBar
-                                                    isNewChat={
-                                                        contextBar.isNewChat
-                                                    }
-                                                    agents={
-                                                        agentSelection.agents
-                                                    }
-                                                    selectedAgentKey={
-                                                        agentSelection.selectedAgentKey
-                                                    }
-                                                    onSelectAgent={
-                                                        agentSelection.onSelect
-                                                    }
-                                                    sessionAgentKey={
-                                                        contextBar.sessionAgentKey
-                                                    }
-                                                    draftProjectName={
-                                                        contextBar.draftProjectName
-                                                    }
-                                                    sessionProjectName={
-                                                        contextBar.sessionProjectName
-                                                    }
-                                                    onRemoveProject={
-                                                        contextBar.onRemoveProject
-                                                    }
-                                                />
-                                            }
-                                            stripRight={
-                                                <span className="text-sm text-muted-foreground">
-                                                    {t(
-                                                        "tools.waitingForAnswer",
-                                                    )}
-                                                </span>
-                                            }
-                                        >
-                                            <AskUserTool
-                                                {...(activeCall as React.ComponentProps<
-                                                    typeof AskUserTool
-                                                >)}
-                                            />
-                                        </ComposerShell>
-                                    </div>
-                                </div>
+                                <AskUserFooter
+                                    activeCall={activeCall}
+                                    contextBar={contextBar}
+                                    agentSelection={agentSelection}
+                                />
                             ) : (
                                 composerNodeWithDisclaimer
                             )}
@@ -235,3 +195,53 @@ export const Thread: FC<ThreadProps> = ({
         </ThreadPrimitive.Root>
     );
 };
+
+/**
+ * The ask_user footer: the shared composer shell with the context strip on
+ * top and the question tool as its card. Extracted so Thread's footer swap
+ * stays a flat three-way choice (approval / ask / composer).
+ */
+function AskUserFooter({
+    activeCall,
+    contextBar,
+    agentSelection,
+}: {
+    activeCall: ActiveAskUser;
+    contextBar: ThreadProps["contextBar"];
+    agentSelection: ThreadProps["agentSelection"];
+}) {
+    const { t } = useTranslation();
+    return (
+        <div className="pb-2 pt-3">
+            <div className="max-h-[70vh] overflow-y-auto">
+                <ComposerShell
+                    stripLeft={
+                        <ComposerContextBar
+                            isNewChat={contextBar.isNewChat}
+                            agents={agentSelection.agents}
+                            selectedAgentKey={
+                                agentSelection.selectedAgentKey
+                            }
+                            onSelectAgent={agentSelection.onSelect}
+                            sessionAgentKey={contextBar.sessionAgentKey}
+                            draftProjectName={contextBar.draftProjectName}
+                            sessionProjectName={contextBar.sessionProjectName}
+                            onRemoveProject={contextBar.onRemoveProject}
+                        />
+                    }
+                    stripRight={
+                        <span className="text-sm text-muted-foreground">
+                            {t("tools.waitingForAnswer")}
+                        </span>
+                    }
+                >
+                    <AskUserTool
+                        {...(activeCall as React.ComponentProps<
+                            typeof AskUserTool
+                        >)}
+                    />
+                </ComposerShell>
+            </div>
+        </div>
+    );
+}
