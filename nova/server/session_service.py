@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import re
 import shutil
 import time
 
@@ -20,6 +21,8 @@ from nova.server.schemas import (
     MessageListResponse,
     MessageRecord,
     SessionListResponse,
+    SessionSearchHit,
+    SessionSearchResponse,
     SessionSummary,
 )
 from nova.server.stream_buffer import StreamBuffer
@@ -95,6 +98,29 @@ def normalize_workspace_dir(workspace_dir: str | None) -> str | None:
         return str(Path(workspace_dir.strip()).expanduser().resolve())
     except OSError:
         return workspace_dir.strip()
+
+
+def _fts_match_query(query: str) -> str:
+    """Build a sanitized FTS5 MATCH expression from raw user *query* text.
+
+    Semantics: AND of double-quoted phrases, one per term. A term is a
+    maximal run of unicode alphanumerics (``[^\\W_]+``); every other
+    character (FTS operators, quotes, punctuation) is a separator, so raw
+    input can never break or steer the MATCH syntax. A CJK query without
+    spaces is a single term whose quoted phrase is the per-character token
+    sequence unicode61 produces, so it matches the characters occurring
+    consecutively. Joining terms with AND rather than OR keeps multi-word
+    queries precise; recall-first callers pass a single term.
+
+    Args:
+        query: Raw user search text.
+
+    Returns:
+        A MATCH expression such as ``"csv" AND "sales"``, or ``""`` when
+        the query holds no alphanumeric term at all.
+    """
+    terms = re.findall(r"[^\W_]+", query, flags=re.UNICODE)
+    return " AND ".join(f'"{term.replace(chr(34), chr(34) * 2)}"' for term in terms)
 
 
 def _content_with_attachments(original: str, text: str) -> str:
@@ -216,6 +242,57 @@ class SessionService:
             for session in sessions
         ]
         return SessionListResponse(items=items)
+
+    async def search_sessions(
+        self, query: str, limit: int = 20
+    ) -> SessionSearchResponse:
+        """Full-text search indexed session text, best hit per session.
+
+        ``search_session_text`` returns rows best-first (FTS5 ``bm25``
+        ascending), so the first row per session is its best-ranked hit and
+        later rows for the same session are dropped. Rows are over-fetched
+        so de-duplication can still fill *limit* distinct sessions. Hits
+        whose session row is gone (stale index rows), archived, or a
+        delegated child are skipped, mirroring ``list_sessions``.
+
+        Args:
+            query: Raw user search text; sanitized into quoted AND terms.
+            limit: Maximum number of distinct sessions to return.
+
+        Returns:
+            One hit per session, best-ranked first, joined with the
+            session's title and timestamps; empty when nothing matches.
+        """
+        match = _fts_match_query(query)
+        if not match or limit <= 0:
+            return SessionSearchResponse(items=[])
+        data_source = await self._get_data_source()
+        rows = await data_source.search_session_text(match, limit * 5)
+        seen: set[str] = set()
+        items: list[SessionSearchHit] = []
+        for row in rows:
+            session_id = str(row["session_id"])
+            if session_id in seen:
+                continue
+            seen.add(session_id)
+            record = await data_source.get_session(session_id)
+            if record is None or self._is_subagent_session(record):
+                continue
+            if bool(record.get("archived", 0)):
+                continue
+            items.append(
+                SessionSearchHit(
+                    session_id=session_id,
+                    title=record.get("title"),
+                    updated_at=int(record.get("updated_at") or 0),
+                    snippet=str(row["snippet"]),
+                    workspace_dir=record.get("workspace_dir"),
+                    project_id=record.get("project_id"),
+                )
+            )
+            if len(items) >= limit:
+                break
+        return SessionSearchResponse(items=items)
 
     @staticmethod
     def _is_subagent_session(session: dict) -> bool:

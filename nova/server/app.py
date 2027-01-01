@@ -43,6 +43,7 @@ from nova.server.routers import (
     system,
     tasks,
     tts,
+    workspace,
 )
 from nova.settings import Settings, get_settings
 from nova.tasks.manager import shutdown_background_task_manager
@@ -244,6 +245,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         goal,
         loop,
         slash_commands,
+        workspace,
     ):
         app.include_router(module.router)
 

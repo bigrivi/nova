@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from nova.db.repository import LearningStore
+
+_QUOTED_TERMS = re.compile(r'"((?:[^"]|"")+)"')
 
 
 class InMemoryLearningMixin(LearningStore):
@@ -30,18 +33,29 @@ class InMemoryLearningMixin(LearningStore):
     async def search_session_text(
         self, query: str, limit: int = 5
     ) -> list[dict[str, Any]]:
-        """Case-insensitive substring search; ``[]`` for a blank query."""
-        needle = query.strip().lower()
-        if not needle or limit <= 0:
+        """Case-insensitive substring search; ``[]`` for a blank query.
+
+        A quoted-AND MATCH expression (``"a" AND "b"``, the form the HTTP
+        search endpoint builds) requires every quoted term to appear;
+        anything else is matched as one literal needle, as before.
+        """
+        quoted = [term.replace('""', '"') for term in _QUOTED_TERMS.findall(query)]
+        needles = (
+            [term.lower() for term in quoted]
+            if quoted
+            else [query.strip().lower()] if query.strip() else []
+        )
+        if not needles or any(not needle for needle in needles) or limit <= 0:
             return []
         hits: list[dict[str, Any]] = []
         for row in self._session_fts:
             content = row["content"]
-            index = content.lower().find(needle)
-            if index < 0:
+            lowered = content.lower()
+            if any(needle not in lowered for needle in needles):
                 continue
+            index = lowered.find(needles[0])
             start = max(0, index - 20)
-            snippet = content[start : index + len(needle) + 20]
+            snippet = content[start : index + len(needles[0]) + 20]
             hits.append(
                 {"session_id": row["session_id"], "snippet": snippet, "rank": 0.0}
             )

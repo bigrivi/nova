@@ -109,6 +109,25 @@ class SessionListResponse(BaseModel):
     items: list[SessionSummary]
 
 
+class SessionSearchHit(BaseModel):
+    """One full-text session hit: session row fields plus the FTS snippet."""
+
+    session_id: str
+    title: str | None = None
+    updated_at: int
+    snippet: str
+    workspace_dir: str | None = None
+    project_id: str | None = None
+
+
+class SessionSearchResponse(BaseModel):
+    items: list[SessionSearchHit]
+
+
+class WorkspaceFilesResponse(BaseModel):
+    items: list[str]
+
+
 class RenameSessionRequest(BaseModel):
     title: str = Field(min_length=1, max_length=200)
 

@@ -31,6 +31,7 @@ from nova.server.schemas import (
     SessionActionResponse,
     SessionListResponse,
     SessionRouteResponse,
+    SessionSearchResponse,
     UpdateSessionPinnedRequest,
     UpdateSessionProjectRequest,
     UpdateSessionRouteRequest,
@@ -134,6 +135,36 @@ async def sessions(
         agent_key=agent_key,
         workspace_dir=workspace_dir,
     )
+
+
+@router.get("/api/sessions/search", response_model=SessionSearchResponse)
+async def search_sessions(
+    sessions: SessionService = Depends(get_session_service),
+    q: str = "",
+    limit: int = Query(default=20, ge=1, le=50),
+) -> SessionSearchResponse:
+    """Full-text search over indexed session text, best hit per session.
+
+    Registered before the ``/{session_id}`` routes so ``search`` can never
+    be captured as a session id. The index is built incrementally by the
+    learning loop, so older history may be missing from results.
+
+    Args:
+        q: Raw search text. It is sanitized server-side into quoted AND
+            terms (FTS operators and punctuation become separators), so
+            arbitrary input cannot break the MATCH expression.
+        limit: Maximum number of distinct sessions (1-50).
+
+    Returns:
+        Hits ranked best first, each with the session's title, updated
+        timestamp, and an FTS snippet; empty for a blank or term-less
+        query.
+
+    Raises:
+        HTTPException: 422 (FastAPI validation) when *limit* is outside
+            1-50.
+    """
+    return await sessions.search_sessions(q, limit=limit)
 
 
 @router.get("/api/sessions/{session_id}/messages", response_model=MessageListResponse)
