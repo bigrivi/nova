@@ -129,7 +129,9 @@ def register(ctx):
 各 Spec 的形状：
 
 - `AgentSpec(key, name, description, posture="full" | "read_only",`
-  `tools=None | list, identity_md)`
+  `tools=None | list, identity_md, mode="subagent" | "primary")`：
+  `mode` 默认为 `subagent`；`primary` 会生成另一个可选的主 agent 定义文件，
+  不会改动 Nova 自带的 `main`。
 - `SkillSpec(name, source_dir=None, skill_md="")`
 - `PromptSection(slot="after_identity", markdown, order)`：`slot` 目前保留未使用，
   插件 section 统一追加到主 agent 的 `## Orchestration` 块，按 `order` 排序。

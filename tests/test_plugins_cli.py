@@ -472,3 +472,63 @@ async def test_validate_reports_malformed_bundle_hooks(_plugin_env: Path) -> Non
     assert code != 0
     assert "FAIL brokenbundle" in out.getvalue()
     assert "content_replace" in out.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_install_and_remove_leave_existing_user_agents_untouched(
+    _plugin_env: Path,
+) -> None:
+    settings = get_settings()
+    plugin_py = """\
+from nova.plugins import AgentSpec, PluginContext
+
+def register(ctx: PluginContext) -> None:
+    ctx.register_agent(AgentSpec(
+        key="cli-helper", name="Plugin Helper", identity_md="plugin",
+    ))
+    ctx.register_agent(AgentSpec(
+        key="seeded-only", name="Seeded Only", identity_md="seeded",
+    ))
+"""
+    src = _plugin_env / "agents-src"
+    src.mkdir()
+    (src / "plugin.toml").write_text(
+        MANIFEST.replace("NAME", "agents"), encoding="utf-8"
+    )
+    (src / "plugin.py").write_text(plugin_py, encoding="utf-8")
+
+    user_agent = settings.home / "agents" / "cli-helper" / "IDENTITY.md"
+    user_agent.parent.mkdir(parents=True, exist_ok=True)
+    user_agent.write_text("---\nname: Mine\n---\n\nmy user agent\n", encoding="utf-8")
+    main_agent = settings.home / "agents" / "main" / "IDENTITY.md"
+    main_agent.parent.mkdir(parents=True, exist_ok=True)
+    main_agent.write_text("---\nname: Nova\n---\n\nmain agent\n", encoding="utf-8")
+    main_before = main_agent.read_text(encoding="utf-8")
+
+    assert (
+        await plugins_cli.install_plugin(
+            str(src), settings, False, out=io.StringIO(), err=io.StringIO()
+        )
+        == 0
+    )
+    await plugin_manager.reload_plugins()
+    assert user_agent.read_text(encoding="utf-8").strip().endswith("my user agent")
+    assert main_agent.read_text(encoding="utf-8") == main_before
+    assert (settings.home / "agents" / "seeded-only" / "IDENTITY.md").is_file()
+
+    sidecar = json.loads(
+        (settings.home / "plugins" / ".seeded" / "agents.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert sidecar["agents"] == ["seeded-only"]
+
+    assert (
+        await plugins_cli.remove_plugin(
+            "agents", settings, False, out=io.StringIO(), err=io.StringIO()
+        )
+        == 0
+    )
+    assert user_agent.read_text(encoding="utf-8").strip().endswith("my user agent")
+    assert main_agent.read_text(encoding="utf-8") == main_before
+    assert not (settings.home / "agents" / "seeded-only").exists()

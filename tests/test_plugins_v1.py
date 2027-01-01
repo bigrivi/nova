@@ -286,3 +286,33 @@ async def test_orchestration_only_in_main_prompt(_plugin_env: Path) -> None:
     sub = build_agent_dependencies(agent_key="specialist", is_sub_agent=True)
     sub_prompt = sub.prompt_builder.build(available_skills=[])
     assert "## Orchestration" not in sub_prompt
+
+
+@pytest.mark.asyncio
+async def test_primary_agent_spec_seeds_a_primary_definition(
+    _plugin_env: Path,
+) -> None:
+    plugin_py = """\
+from nova.plugins import AgentSpec, PluginContext
+
+def register(ctx: PluginContext) -> None:
+    ctx.register_agent(AgentSpec(
+        key="orchestrator",
+        name="Orchestrator",
+        description="Coordinates specialists",
+        posture="full",
+        identity_md="# Orchestrator\\nYou coordinate.\\n",
+        mode="primary",
+    ))
+"""
+    _write_plugin(_plugin_env, "primary", plugin_py=plugin_py)
+    await plugin_manager.ensure_plugins_loaded()
+
+    from nova.agent.catalog import get_agent_definition, primary_definitions
+
+    definition = get_agent_definition("orchestrator")
+    assert definition is not None
+    assert definition.mode == "primary"
+    assert definition.posture == "full"
+    assert any(item.key == "orchestrator" for item in primary_definitions())
+    assert (get_settings().home / "agents" / "orchestrator" / "IDENTITY.md").is_file()

@@ -489,13 +489,15 @@ async def remove_plugin(
         return EXIT_ERROR
     agents: list[str] = []
     agent_files: list[str] = []
+    payload: dict[str, object] = {}
     sidecar = root / ".seeded" / f"{name}.json"
     if sidecar.is_file():
         try:
-            payload = json.loads(sidecar.read_text(encoding="utf-8"))
+            parsed = json.loads(sidecar.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            payload = {}
-        if isinstance(payload, dict):
+            parsed = None
+        if isinstance(parsed, dict):
+            payload = parsed
             raw = payload.get("agents")
             if isinstance(raw, list):
                 agents = [str(key) for key in raw if str(key).strip()]
@@ -506,22 +508,27 @@ async def remove_plugin(
     if not keep_agents:
         from nova.agent.catalog import invalidate_catalog
 
-        # New sidecars record definition file paths; old ones record agent
-        # keys. Both shapes delete the seeded user-scope definition.
+        # New sidecars record only the definition files this plugin actually
+        # created. Old sidecars have no `agent_files` and only list keys, so
+        # they keep the legacy key-based cleanup as a fallback.
         targets: list[Path] = []
-        for entry in agent_files:
-            file_path = Path(entry)
-            targets.append(
-                file_path.parent if file_path.name == "IDENTITY.md" else file_path
-            )
-        for key in agents:
-            if "/" in key or key.endswith(".md"):
-                file_path = Path(key)
+        if "agent_files" in payload:
+            for entry in agent_files:
+                file_path = Path(entry)
                 targets.append(
                     file_path.parent if file_path.name == "IDENTITY.md" else file_path
                 )
-            else:
-                targets.append(settings.home / "agents" / key)
+        else:
+            for key in agents:
+                if "/" in key or key.endswith(".md"):
+                    file_path = Path(key)
+                    targets.append(
+                        file_path.parent
+                        if file_path.name == "IDENTITY.md"
+                        else file_path
+                    )
+                else:
+                    targets.append(settings.home / "agents" / key)
         for directory in targets:
             shutil.rmtree(directory, ignore_errors=True)
             removed.append(directory.name)
@@ -756,6 +763,13 @@ def _validate_plugin_dir(path: Path) -> tuple[str, list[tuple[str, str]]]:
                         (
                             "error",
                             f"agent {agent.key!r}: posture must be full|read_only",
+                        )
+                    )
+                if agent.mode not in ("primary", "subagent"):
+                    issues.append(
+                        (
+                            "error",
+                            f"agent {agent.key!r}: mode must be primary|subagent",
                         )
                     )
             for tool in ctx.tools:

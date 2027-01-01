@@ -130,7 +130,10 @@ def register(ctx):
 Spec shapes:
 
 - `AgentSpec(key, name, description, posture="full" | "read_only",`
-  `tools=None | list, identity_md)`
+  `tools=None | list, identity_md, mode="subagent" | "primary")` --
+  `mode` defaults to `subagent`; a `primary` agent becomes another
+  selectable main-surface agent (its own definition file, no change to
+  `main`).
 - `SkillSpec(name, source_dir=None, skill_md="")`
 - `PromptSection(slot="after_identity", markdown, order)` -- `slot` is
   reserved; plugin sections are currently appended to the main agent's

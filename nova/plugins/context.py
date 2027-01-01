@@ -16,6 +16,7 @@ class AgentSpec:
     posture: str = "full"
     tools: list[str] | None = None
     identity_md: str = ""
+    mode: str = "subagent"
 
 
 @dataclass

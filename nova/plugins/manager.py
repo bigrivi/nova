@@ -347,7 +347,6 @@ class PluginManager:
         self, plugin_name: str, ctx: PluginContext, bundle: bool = False
     ) -> None:
         from nova.agent.catalog import (
-            agent_paths,
             get_agent_definition,
             write_agent_definition,
         )
@@ -356,23 +355,33 @@ class PluginManager:
         settings = get_settings()
         home = settings.home
         seeded_files: list[str] = []
+        seeded_agents: list[str] = []
         for spec in ctx.agents:
             if not spec.key.strip() or not AGENT_KEY_RE.match(spec.key):
                 continue
-            if get_agent_definition(spec.key) is None:
-                path = write_agent_definition(
+            if get_agent_definition(spec.key) is not None:
+                # Seeding is fill-in only: an existing user/agent definition is
+                # never overwritten and must not be rolled back on removal.
+                continue
+            mode = spec.mode if spec.mode in {"primary", "subagent"} else "subagent"
+            if mode != spec.mode:
+                log.warning(
+                    "Plugin '%s': agent '%s' has invalid mode %r; using subagent",
+                    plugin_name,
                     spec.key,
-                    name=spec.name or spec.key,
-                    description=spec.description,
-                    mode="subagent",
-                    tools=spec.tools,
-                    posture=normalize_posture(spec.posture),
-                    body=spec.identity_md,
+                    spec.mode,
                 )
-                seeded_files.append(str(path))
-            else:
-                _directory, path = agent_paths(spec.key)
-                seeded_files.append(str(path))
+            path = write_agent_definition(
+                spec.key,
+                name=spec.name or spec.key,
+                description=spec.description,
+                mode=mode,
+                tools=spec.tools,
+                posture=normalize_posture(spec.posture),
+                body=spec.identity_md,
+            )
+            seeded_files.append(str(path))
+            seeded_agents.append(spec.key)
         roots: list[Path] = []
         for skill in ctx.skills:
             if skill.source_dir is not None:
@@ -424,7 +433,7 @@ class PluginManager:
                 (sidecar_dir / f"{plugin_name}.json").write_text,
                 json.dumps(
                     {
-                        "agents": [a.key for a in ctx.agents],
+                        "agents": seeded_agents,
                         "agent_files": seeded_files,
                         "skills": [s.name for s in ctx.skills],
                     },
