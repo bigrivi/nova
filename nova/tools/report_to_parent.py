@@ -15,6 +15,21 @@ from novakit.tools.registry import tool
 log = logging.getLogger(__name__)
 
 
+def _find_task_title(session_id: str) -> str:
+    """Return the whitespace-collapsed task title for *session_id*, or ""."""
+    try:
+        from nova.tasks.manager import get_background_task_manager
+
+        for record in get_background_task_manager().list_all():
+            metadata = getattr(record, "metadata", None) or {}
+            if metadata.get("child_session_id") == session_id:
+                title = metadata.get("task_title")
+                return " ".join(title.split()) if isinstance(title, str) else ""
+    except Exception as exc:
+        log.warning("task title lookup failed for %s: %s", session_id, exc)
+    return ""
+
+
 @tool(
     name="report_to_parent",
     description=(
@@ -57,7 +72,14 @@ async def report_to_parent(message: str) -> ToolResult:
         return ToolResult(
             success=False, content="cannot reach the parent: no chat service"
         )
-    tagged = f"[subagent-report {current.id[:8]}]: {text}"
+    target_value = getattr(current, "agent_key", None)
+    target = target_value if isinstance(target_value, str) and target_value else ""
+    header_tokens = f"{target} {current.id[:8]}" if target else current.id[:8]
+    header = f"[subagent-report {header_tokens}]"
+    title = _find_task_title(current.id)
+    if title:
+        header = f"{header} {title}"
+    tagged = f"{header}\n{text}"
     try:
         await service.steer(
             current.parent_id, SteerItem(message=tagged, display_text=tagged)

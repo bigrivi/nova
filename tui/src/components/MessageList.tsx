@@ -3,7 +3,8 @@ import type { ScrollBoxRenderable } from "@opentui/core";
 import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useTheme } from "../context/theme.tsx";
 import { loadOlderMessages } from "../lib/open-session.ts";
-import { useChatStore } from "../stores/chat-store.ts";
+import { parseSubagentReport } from "../lib/subagent.ts";
+import { useChatStore, type TuiMessage } from "../stores/chat-store.ts";
 import { AssistantMessage } from "./AssistantMessage.tsx";
 import { Banner } from "./Banner.tsx";
 import { CompactionBanner } from "./parts/CompactionBanner.tsx";
@@ -97,6 +98,13 @@ function JumpToLatest({
 /** Rows from the top that count as "at the top" for loading an older page. */
 const NEAR_TOP_ROWS = 5;
 
+function isSubagentReportMessage(message: TuiMessage): boolean {
+    if (message.variant !== "steer") return false;
+    const text =
+        message.parts[0]?.type === "text" ? message.parts[0].text : "";
+    return parseSubagentReport(text) !== null;
+}
+
 export const MessageList = memo(function MessageList() {
     const messages = useChatStore((state) => state.messages);
     const sessionId = useChatStore((state) => state.sessionId);
@@ -183,7 +191,8 @@ export const MessageList = memo(function MessageList() {
                 </box>
                 {messages.map((msg) =>
                     msg.role === "user" ? (
-                        msg.variant === "subagent" ? (
+                        msg.variant === "subagent" ||
+                        isSubagentReportMessage(msg) ? (
                             <SubagentNotice key={msg.id} message={msg} />
                         ) : (
                             <UserMessage key={msg.id} message={msg} />

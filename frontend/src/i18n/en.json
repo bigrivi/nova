@@ -277,6 +277,7 @@
     "thread.subagentFrom": "from sub-agent {{target}}",
     "thread.subagentDone": "Finished",
     "thread.subagentError": "error",
+    "thread.subagentReport": "Report",
     "thread.subagentShowDetails": "Show details",
     "thread.interruptUnreachable": "Cancel could not reach the server; this turn may still be running.",
     "thread.connectionLost": "The connection was lost before this reply finished. Send again to retry.",

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseSubagentNotice } from "./subagent.ts";
+import { parseSubagentNotice, parseSubagentReport } from "./subagent.ts";
 
 describe("parseSubagentNotice", () => {
     test("parses a done report", () => {
@@ -112,6 +112,78 @@ describe("parseSubagentNotice", () => {
             parseSubagentNotice(
                 "prefix [subagent:explorer status=done] Map requests\nbody",
             ),
+        ).toBeNull();
+    });
+});
+
+describe("parseSubagentReport", () => {
+    test("parses the legacy colon form", () => {
+        expect(
+            parseSubagentReport("[subagent-report 6b21cf8a]: Milestone reached\nbody"),
+        ).toEqual({ target: "", reportId: "6b21cf8a", title: "" });
+    });
+
+    test("parses the new form with a title", () => {
+        expect(
+            parseSubagentReport(
+                "[subagent-report explorer 6b21cf8a] Map requests\nbody",
+            ),
+        ).toEqual({
+            target: "explorer",
+            reportId: "6b21cf8a",
+            title: "Map requests",
+        });
+    });
+
+    test("parses the new form with a Chinese title", () => {
+        expect(
+            parseSubagentReport(
+                "[subagent-report explorer 6b21cf8a] 架构与请求链路地图\nbody",
+            ),
+        ).toEqual({
+            target: "explorer",
+            reportId: "6b21cf8a",
+            title: "架构与请求链路地图",
+        });
+    });
+
+    test("parses the new form without a title", () => {
+        expect(
+            parseSubagentReport("[subagent-report explorer 6b21cf8a]\nbody"),
+        ).toEqual({ target: "explorer", reportId: "6b21cf8a", title: "" });
+    });
+
+    test("single hex token is the report id only", () => {
+        expect(
+            parseSubagentReport("[subagent-report 6b21cf8a] Map requests\nbody"),
+        ).toEqual({
+            target: "",
+            reportId: "6b21cf8a",
+            title: "Map requests",
+        });
+    });
+
+    test("single non-hex token is the target only", () => {
+        expect(
+            parseSubagentReport("[subagent-report explorer] Map requests\nbody"),
+        ).toEqual({ target: "explorer", reportId: "", title: "Map requests" });
+    });
+
+    test("rejects ordinary text", () => {
+        expect(parseSubagentReport("hello")).toBeNull();
+        expect(
+            parseSubagentReport("[subagent:explorer status=done]\nbody"),
+        ).toBeNull();
+    });
+
+    test("rejects a header that is not at the start", () => {
+        expect(
+            parseSubagentReport(
+                "prefix [subagent-report explorer 6b21cf8a] Map requests\nbody",
+            ),
+        ).toBeNull();
+        expect(
+            parseSubagentReport("prefix [subagent-report 6b21cf8a]: body"),
         ).toBeNull();
     });
 });

@@ -6,7 +6,7 @@
 import { memo } from "react";
 import { useTheme } from "../context/theme.tsx";
 import { truncateEnd } from "../lib/display-width.ts";
-import { parseSubagentNotice } from "../lib/subagent.ts";
+import { parseSubagentNotice, parseSubagentReport } from "../lib/subagent.ts";
 import type { TuiMessage } from "../stores/chat-store.ts";
 
 export const SubagentNotice = memo(function SubagentNotice({
@@ -18,25 +18,40 @@ export const SubagentNotice = memo(function SubagentNotice({
     const text =
         message.parts[0]?.type === "text" ? message.parts[0].text : "";
     const notice = parseSubagentNotice(text);
+    const report = notice ? null : parseSubagentReport(text);
     const failed = notice?.status === "error";
-    const status = notice ? (failed ? "Error" : "Finished") : "Update";
+    const status = notice
+        ? failed
+            ? "Error"
+            : "Finished"
+        : report
+          ? "Report"
+          : "Update";
+    const target = notice?.target ?? report?.target ?? "";
+    const title = notice?.task ?? report?.title ?? "";
 
     return (
         <box flexDirection="row" gap={1} paddingX={2} marginTop={1}>
             <text fg={theme.text.muted} content="↩" flexShrink={0} />
             <text fg={theme.text.muted} content="Subagent" flexShrink={0} />
-            {notice ? (
-                <text fg={theme.text.base} content={notice.target} flexShrink={0} />
+            {target ? (
+                <text fg={theme.text.base} content={target} flexShrink={0} />
             ) : null}
-            {notice?.task ? (
+            {title ? (
                 <text
                     fg={theme.text.muted}
-                    content={`— ${truncateEnd(notice.task, 60)}`}
+                    content={`— ${truncateEnd(title, 60)}`}
                     flexShrink={1}
                 />
             ) : null}
             <text
-                fg={failed ? theme.feedback.error : theme.feedback.success}
+                fg={
+                    report
+                        ? theme.text.muted
+                        : failed
+                          ? theme.feedback.error
+                          : theme.feedback.success
+                }
                 content={status}
                 flexShrink={0}
             />

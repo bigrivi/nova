@@ -27,7 +27,9 @@ import { editMessage } from "@/lib/nova-api";
 import { DRAFT_THREAD_ID } from "@/lib/nova-constants";
 import {
     parseSubagentNotice,
+    parseSubagentReport,
     type SubagentNotice,
+    type SubagentReport,
 } from "@/lib/subagent-notice";
 import { readToolOutcome } from "@/lib/tool-outcome";
 import { useBackgroundTaskStore } from "@/stores/background-task-store";
@@ -175,6 +177,65 @@ const SubagentChip: FC<SubagentNotice & { body: string }> = ({
                         {/* A sub-agent answers in markdown, so the details pane
                             parses it. Plain pre-wrapped text rendered its
                             bullets, tables and fences as literal characters. */}
+                        <MarkdownBody
+                            text={body}
+                            className="text-sm leading-relaxed text-foreground"
+                        />
+                    </div>
+                </CollapsibleContent>
+            ) : null}
+        </Collapsible>
+    );
+};
+
+const SubagentReportChip: FC<SubagentReport> = ({ target, title, body }) => {
+    const { t } = useTranslation();
+    const [open, setOpen] = useState(false);
+    return (
+        <Collapsible
+            open={open}
+            onOpenChange={setOpen}
+            className="max-w-full overflow-hidden rounded-xl border mb-4 border-border bg-muted/40"
+        >
+            <CollapsibleTrigger asChild>
+                <button
+                    type="button"
+                    className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 focus-visible:ring-inset"
+                >
+                    <span aria-hidden="true">{"\u21A9"}</span>
+                    {target ? (
+                        <span className="truncate font-medium">
+                            {t("thread.subagentFrom", { target })}
+                        </span>
+                    ) : null}
+                    {title ? (
+                        <span className="min-w-0 truncate" title={title}>
+                            {"— "}
+                            {title}
+                        </span>
+                    ) : null}
+                    <span className="shrink-0 rounded-full bg-sky-100 px-2 py-0.5 font-medium text-sky-800">
+                        {t("thread.subagentReport")}
+                    </span>
+                    <span className="ml-auto flex shrink-0 items-center gap-1">
+                        <span className="hidden sm:inline">
+                            {open
+                                ? t("thread.subagentHideDetails")
+                                : t("thread.subagentShowDetails")}
+                        </span>
+                        <ChevronDownIcon
+                            className={cn(
+                                "size-3.5 transition-transform duration-200 motion-reduce:transition-none",
+                                open && "rotate-180",
+                            )}
+                            aria-hidden="true"
+                        />
+                    </span>
+                </button>
+            </CollapsibleTrigger>
+            {body ? (
+                <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down motion-reduce:data-[state=closed]:animate-none motion-reduce:data-[state=open]:animate-none">
+                    <div className="border-t border-border px-3 py-2.5">
                         <MarkdownBody
                             text={body}
                             className="text-sm leading-relaxed text-foreground"
@@ -711,6 +772,19 @@ export const ThreadMessage = memo(function ThreadMessage({
                     />
                 </div>
             );
+        }
+        if (variant === "steer") {
+            const report = parseSubagentReport(userText);
+            if (report) {
+                return (
+                    <div
+                        data-role="subagent-report"
+                        className="fade-in slide-in-from-bottom-1 animate-in duration-150"
+                    >
+                        <SubagentReportChip {...report} />
+                    </div>
+                );
+            }
         }
         return <UserMessage />;
     }

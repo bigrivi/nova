@@ -276,6 +276,7 @@
     "thread.subagentFrom": "来自子智能体{{target}}",
     "thread.subagentDone": "已完成",
     "thread.subagentError": "出错",
+    "thread.subagentReport": "中途报告",
     "thread.subagentShowDetails": "展开详情",
     "thread.interruptUnreachable": "取消请求未能送达服务器，该回合可能仍在运行。",
     "thread.connectionLost": "连接在回复完成前断开，请重新发送重试。",

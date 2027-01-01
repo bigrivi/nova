@@ -28,3 +28,56 @@ export function parseSubagentNotice(text: string): SubagentNotice | null {
         task: (match[3] ?? "").trim(),
     };
 }
+
+/** A mid-run report a sub-agent steers back to its parent. */
+export type SubagentReport = {
+    target: string;
+    reportId: string;
+    title: string;
+    body: string;
+};
+
+const REPORT_HEADER = /^\[subagent-report(?:\s+([^\]]*))?\]/;
+const SHORT_ID = /^[0-9a-fA-F]{8}$/;
+
+/**
+ * Read a mid-run sub-agent report header, anchored at the start of the text.
+ *
+ * Legacy persisted form puts the body right after `]:` on the same line;
+ * the current form puts an optional single-line title there instead and the
+ * body on the following lines. Bracket tokens are `[target, shortId]` or a
+ * single token: an 8-hex-char id, else a target name. An empty body still
+ * parses, as long as the bracket header is present.
+ */
+export function parseSubagentReport(text: string): SubagentReport | null {
+    const match = REPORT_HEADER.exec(text);
+    if (!match) return null;
+    const tokens = (match[1] ?? "").trim().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return null;
+    let target = "";
+    let reportId = "";
+    if (tokens.length >= 2) {
+        target = tokens[0] as string;
+        reportId = tokens[1] as string;
+    } else if (SHORT_ID.test(tokens[0] as string)) {
+        reportId = tokens[0] as string;
+    } else {
+        target = tokens[0] as string;
+    }
+    const rest = text.slice(match[0].length);
+    if (rest.startsWith(":")) {
+        let body = rest.slice(1);
+        if (body.startsWith(" ")) body = body.slice(1);
+        return { target, reportId, title: "", body };
+    }
+    const newline = rest.indexOf("\n");
+    if (newline === -1) {
+        return { target, reportId, title: rest.trim(), body: "" };
+    }
+    return {
+        target,
+        reportId,
+        title: rest.slice(0, newline).trim(),
+        body: rest.slice(newline + 1).replace(/^(?:[ \t]*\r?\n)+/, ""),
+    };
+}
