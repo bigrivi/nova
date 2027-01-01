@@ -21,7 +21,6 @@ import { CompactingPanel } from "./CompactingPanel.tsx";
 import { ContextPanel } from "./ContextPanel.tsx";
 import { GoalPanel } from "./GoalPanel.tsx";
 import { McpPanel } from "./McpPanel.tsx";
-import { PlanPanel } from "./PlanPanel.tsx";
 import { SIDEBAR_WIDTH } from "./layout.ts";
 import { TodoPanel } from "./TodoPanel.tsx";
 
@@ -105,7 +104,6 @@ export function Sidebar({
                 <box flexDirection="column" gap={1}  paddingBottom={1}>
                     <ContextPanel />
                     <GoalPanel />
-                    <PlanPanel />
                     <TodoPanel />
                     <CompactingPanel />
                     <McpPanel />

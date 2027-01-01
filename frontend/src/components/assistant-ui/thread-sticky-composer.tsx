@@ -49,7 +49,6 @@ import { ComposerShell } from "./composer-shell";
 import { ModelSelector } from "./model-selector";
 import { SlashCommandPicker } from "./slash-command-picker";
 import { SubagentMentionPicker } from "./subagent-mention-picker";
-import { PlanProgressPanel } from "./plan-progress-panel";
 import { TodoProgressPanel } from "./todo-progress-panel";
 import { VoiceErrorHint, VoiceInputButton } from "./voice-input-button";
 
@@ -356,7 +355,6 @@ export function ThreadStickyComposer({
         <div className="pointer-events-none relative overflow-x-clip pb-2 pt-3">
             <div className="pointer-events-none absolute inset-0 z-0 bg-gradient-to-t from-background via-background to-transparent" />
             <div className="relative z-10 w-full">
-                <PlanProgressPanel />
                 <TodoProgressPanel />
                 <QueuedPromptsStrip />
                 <ComposerShell
