@@ -61,6 +61,8 @@ class PromptConfig:
     subagent_roster: str = ""
     workspace_dir: str = ""
     orchestration: str = ""
+    system_prompt_mode: str = ""
+    system_prompt_text: str = ""
 
     @classmethod
     def from_agent_dir(cls, agent_dir: str | Path) -> PromptConfig:
@@ -203,6 +205,12 @@ class PromptBuilder:
         for them twice. For the same reason there is no "output JSON only"
         instruction - tool calls arrive as structured events, never as text.
         """
+        if (
+            self.config.system_prompt_mode == "override"
+            and self.config.system_prompt_text
+        ):
+            return self.config.system_prompt_text
+
         parts = []
         settings = get_settings()
 
@@ -302,6 +310,12 @@ class PromptBuilder:
 
         if nudge_reminder:
             parts.append(nudge_reminder)
+
+        if (
+            self.config.system_prompt_mode == "append"
+            and self.config.system_prompt_text
+        ):
+            parts.append(self.config.system_prompt_text)
 
         return join_sections(*parts)
 

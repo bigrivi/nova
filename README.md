@@ -156,8 +156,9 @@ elicitation when the client advertises it (text fallback otherwise), and
 Client `fs/read_text_file` + `fs/write_text_file` callbacks for Nova's
 read/edit/write tools when advertised (otherwise local workspace fallback),
 Client `terminal/*` callbacks for the shell tool (create/output/
-wait_for_exit/kill/release), and session-scoped ACP `mcpServers` over
-stdio or HTTP (SSE and ACP-managed MCP transports remain unsupported).
+wait_for_exit/kill/release), session-scoped ACP `mcpServers` over
+stdio or HTTP, and ACP `systemPrompt` in append/override modes (SSE and
+ACP-managed MCP transports remain unsupported).
 
 ## Why Nova
 

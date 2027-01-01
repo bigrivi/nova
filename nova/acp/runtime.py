@@ -9,6 +9,7 @@ from acp import run_agent
 from nova.acp.agent import NovaAcpAgent
 from nova.logging_setup import configure_logging
 from nova.mcp.session import shutdown_session_mcp_servers
+from nova.prompt.session_prompts import shutdown_session_system_prompts
 from nova.session.manager import close_session_manager
 from nova.settings import Settings, get_settings
 
@@ -47,6 +48,10 @@ async def run_acp(
     try:
         await run_agent(agent, use_unstable_protocol=True)
     finally:
+        try:
+            shutdown_session_system_prompts()
+        except Exception:
+            log.debug("ACP session prompt cleanup failed", exc_info=True)
         try:
             await shutdown_session_mcp_servers()
         except Exception:

@@ -24,9 +24,14 @@ from nova.acp.base import AcpAgentBase
 from nova.acp.config import apply_config_options
 from nova.acp.mcp_bridge import convert_mcp_servers
 from nova.acp.state import AcpSession
+from nova.acp.system_prompt import parse_system_prompt
 from nova.mcp.session import (
     remove_session_mcp_servers,
     replace_session_mcp_servers,
+)
+from nova.prompt.session_prompts import (
+    clear_session_system_prompt,
+    set_session_system_prompt,
 )
 from nova.session.manager import get_session_manager
 
@@ -61,10 +66,13 @@ class SessionsMixin(AcpAgentBase):
         del kwargs
         workspace = str(Path(cwd).expanduser().resolve())
         directories = _normalize_directories(workspace, additional_directories)
+        parsed_prompt = parse_system_prompt(system_prompt)
         session = await get_session_manager().create_session(
             workspace_dir=workspace,
             agent_key=self._agent_key,
         )
+        if parsed_prompt is not None:
+            set_session_system_prompt(session.id, *parsed_prompt)
         configs = convert_mcp_servers(mcp_servers)
         await replace_session_mcp_servers(session.id, configs)
         if configs:
@@ -81,7 +89,7 @@ class SessionsMixin(AcpAgentBase):
             reasoning_effort=self._reasoning_effort,
             additional_directories=directories,
             mcp_servers=tuple(mcp_servers or ()),
-            system_prompt=system_prompt,
+            system_prompt=parsed_prompt,
         )
         apply_config_options(state, config_options)
         self._ensure_model_selection(state)
@@ -110,6 +118,9 @@ class SessionsMixin(AcpAgentBase):
             raise RequestError.session_not_found(session_id)
         workspace = str(Path(cwd).expanduser().resolve())
         directories = _normalize_directories(workspace, additional_directories)
+        parsed_prompt = parse_system_prompt(system_prompt)
+        if parsed_prompt is not None:
+            set_session_system_prompt(session_id, *parsed_prompt)
         if mcp_servers is not None:
             await replace_session_mcp_servers(
                 session_id, convert_mcp_servers(mcp_servers)
@@ -124,7 +135,7 @@ class SessionsMixin(AcpAgentBase):
                 reasoning_effort=self._reasoning_effort,
                 additional_directories=directories,
                 mcp_servers=tuple(mcp_servers or ()),
-                system_prompt=system_prompt,
+                system_prompt=parsed_prompt,
             )
             apply_config_options(existing, config_options)
             self._sessions[session_id] = existing
@@ -134,7 +145,7 @@ class SessionsMixin(AcpAgentBase):
             if mcp_servers is not None:
                 existing.mcp_servers = tuple(mcp_servers)
             if system_prompt is not None:
-                existing.system_prompt = system_prompt
+                existing.system_prompt = parsed_prompt
         self._ensure_model_selection(existing)
         await self._emit_history(session_id, existing.cwd)
         await self._emit_plan(session_id)
@@ -220,6 +231,7 @@ class SessionsMixin(AcpAgentBase):
         """Delete a persisted Nova session and forget adapter state."""
         del kwargs
         self._sessions.pop(session_id, None)
+        clear_session_system_prompt(session_id)
         await remove_session_mcp_servers(session_id)
         await self._session_service().delete_session(session_id)
         return DeleteSessionResponse()
@@ -272,6 +284,12 @@ class SessionsMixin(AcpAgentBase):
             if mcp_servers is not None
             else (source.mcp_servers if source else ())
         )
+        parsed_prompt = parse_system_prompt(system_prompt)
+        resolved_prompt = (
+            parsed_prompt
+            if parsed_prompt is not None
+            else (source.system_prompt if source else None)
+        )
         state = AcpSession(
             cwd=workspace,
             agent_key=source.agent_key if source else self._agent_key,
@@ -283,15 +301,13 @@ class SessionsMixin(AcpAgentBase):
             else self._reasoning_effort,
             additional_directories=directories,
             mcp_servers=raw_mcp_servers,
-            system_prompt=(
-                system_prompt
-                if system_prompt is not None
-                else getattr(source, "system_prompt", None)
-            ),
+            system_prompt=resolved_prompt,
         )
         apply_config_options(state, config_options)
         self._ensure_model_selection(state)
         self._sessions[new_id] = state
+        if resolved_prompt is not None:
+            set_session_system_prompt(new_id, *resolved_prompt)
         await replace_session_mcp_servers(
             new_id, convert_mcp_servers(list(raw_mcp_servers))
         )
@@ -309,5 +325,6 @@ class SessionsMixin(AcpAgentBase):
         """Release adapter state for one session."""
         del kwargs
         self._sessions.pop(session_id, None)
+        clear_session_system_prompt(session_id)
         await remove_session_mcp_servers(session_id)
         return CloseSessionResponse()

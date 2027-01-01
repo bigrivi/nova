@@ -18,6 +18,9 @@ from acp.schema import (
     SessionListCapabilities,
     SessionOptionsCapabilities,
     SessionResumeCapabilities,
+    SessionSystemPromptCapabilities,
+    SessionSystemPromptModeCapabilities,
+    SessionSystemPromptOverrideCapabilities,
     SessionTitleCapabilities,
 )
 
@@ -63,6 +66,11 @@ class LifecycleMixin(AcpAgentBase):
                     close=SessionCloseCapabilities(),
                     fork=SessionForkCapabilities(),
                     resume=SessionResumeCapabilities(),
+                    system_prompt=SessionSystemPromptCapabilities(
+                        mode=SessionSystemPromptModeCapabilities(
+                            override=SessionSystemPromptOverrideCapabilities()
+                        )
+                    ),
                     title=SessionTitleCapabilities(),
                 ),
             ),
