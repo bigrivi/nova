@@ -7,6 +7,7 @@ import { readBackgroundTaskReference } from "@/lib/background-task";
 import { usePrismLanguage } from "@/lib/prism-languages";
 import { useBackgroundTaskStore } from "@/stores/background-task-store";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
+import { CheckIcon, CopyIcon } from "lucide-react";
 import Prism from "prismjs";
 import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,10 +18,13 @@ import {
     ToolFallbackRoot,
     ToolFallbackTrigger,
 } from "./tool-fallback";
+import { useCopyToClipboard } from "./markdown-text";
+import { TooltipIconButton } from "./tooltip-icon-button";
 
 const CodeRunToolImpl: ToolCallMessagePartComponent = (props) => {
     const { argsText, result, status, isError } = props;
     const { t } = useTranslation();
+    const { isCopied, copyToClipboard } = useCopyToClipboard();
     let code = "";
     let description = "";
     try {
@@ -84,7 +88,18 @@ const CodeRunToolImpl: ToolCallMessagePartComponent = (props) => {
                                 {description}
                             </p>
                         )}
-                        <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-card p-3 font-mono text-sm leading-relaxed [tab-size:4]">
+                        <div className="relative">
+                        <TooltipIconButton
+                            tooltip={t("common.copy")}
+                            aria-label={t("common.copy")}
+                            onClick={() => {
+                                if (code && !isCopied) copyToClipboard(code);
+                            }}
+                            className="absolute top-2 right-2 z-10 bg-card/80"
+                        >
+                            {isCopied ? <CheckIcon /> : <CopyIcon />}
+                        </TooltipIconButton>
+                        <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-card p-3 pr-10 font-mono text-sm leading-relaxed [tab-size:4]">
                             {highlightedHtml ? (
                                 <code
                                     className="language-python font-mono! [tab-size:4]! bg-transparent! whitespace-pre-wrap! break-words!"
@@ -96,6 +111,7 @@ const CodeRunToolImpl: ToolCallMessagePartComponent = (props) => {
                                 <code>{code}</code>
                             )}
                         </pre>
+                        </div>
                     </div>
                 )}
                 {!isCancelled && !errored && (

@@ -152,7 +152,7 @@ function legacyCopy(value: string): boolean {
     }
 }
 
-const useCopyToClipboard = ({
+export const useCopyToClipboard = ({
     copiedDuration = 3000,
 }: {
     copiedDuration?: number;

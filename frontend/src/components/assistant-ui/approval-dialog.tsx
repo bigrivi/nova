@@ -105,16 +105,16 @@ export const ApprovalDialog = () => {
             data-dangerous={isDangerous ? "true" : undefined}
             className={
                 isDangerous
-                    ? "rounded-2xl border border-red-300 bg-red-50/80 px-4 py-4 text-sm text-red-950"
-                    : "rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-4 text-sm text-amber-950"
+                    ? "rounded-2xl border border-danger/40 bg-danger-soft px-4 py-4 text-sm text-foreground"
+                    : "rounded-2xl border border-warning/50 bg-warning-soft px-4 py-4 text-sm text-foreground"
             }
         >
             <div className="flex items-start gap-3">
                 <div
                     className={
                         isDangerous
-                            ? "mt-0.5 rounded-full bg-red-100 p-2 text-red-700"
-                            : "mt-0.5 rounded-full bg-amber-100 p-2 text-amber-700"
+                            ? "mt-0.5 rounded-full bg-danger/10 p-2 text-danger"
+                            : "mt-0.5 rounded-full bg-warning/15 p-2 text-warning"
                     }
                 >
                     <ShieldAlertIcon className="size-4" />
@@ -123,8 +123,8 @@ export const ApprovalDialog = () => {
                     <div
                         className={
                             isDangerous
-                                ? "text-sm font-bold text-red-950"
-                                : "text-sm font-bold text-amber-950"
+                                ? "text-sm font-bold text-danger"
+                                : "text-sm font-bold text-warning"
                         }
                     >
                         {title}
@@ -144,8 +144,8 @@ export const ApprovalDialog = () => {
                         <pre
                             className={
                                 isDangerous
-                                    ? "overflow-x-auto rounded-xl border border-red-200 bg-red-100/70 px-3 py-2 font-mono text-xs whitespace-pre-wrap break-all text-red-950"
-                                    : "overflow-x-auto rounded-xl border border-amber-200 bg-amber-100/70 px-3 py-2 font-mono text-xs whitespace-pre-wrap break-all text-amber-950"
+                                    ? "overflow-x-auto rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 font-mono text-xs whitespace-pre-wrap break-all text-foreground"
+                                    : "overflow-x-auto rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 font-mono text-xs whitespace-pre-wrap break-all text-foreground"
                             }
                         >
                             {block}
@@ -155,8 +155,8 @@ export const ApprovalDialog = () => {
                         <div
                             className={
                                 isDangerous
-                                    ? "text-xs leading-5 text-red-800"
-                                    : "text-xs leading-5 text-amber-800"
+                                    ? "text-xs leading-5 text-danger"
+                                    : "text-xs leading-5 text-warning"
                             }
                         >
                             {isShell
@@ -170,8 +170,8 @@ export const ApprovalDialog = () => {
                             onClick={() => handleApprove(false)}
                             className={
                                 isDangerous
-                                    ? "rounded-xl bg-red-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-800"
-                                    : "rounded-xl bg-amber-950 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-amber-900"
+                                    ? "rounded-xl bg-danger px-4 py-2 text-sm font-medium text-danger-soft transition-opacity hover:opacity-90"
+                                    : "rounded-xl bg-warning px-4 py-2 text-sm font-medium text-warning-soft transition-opacity hover:opacity-90"
                             }
                         >
                             {t("approval.approve")}
@@ -182,8 +182,8 @@ export const ApprovalDialog = () => {
                                 onClick={() => handleApprove(true)}
                                 className={
                                     isDangerous
-                                        ? "rounded-xl border border-red-800 bg-transparent px-4 py-2 text-sm font-medium text-red-950 transition-colors hover:bg-red-100"
-                                        : "rounded-xl border border-amber-800 bg-transparent px-4 py-2 text-sm font-medium text-amber-950 transition-colors hover:bg-amber-100"
+                                        ? "rounded-xl border border-danger bg-transparent px-4 py-2 text-sm font-medium text-danger transition-colors hover:bg-danger/10"
+                                        : "rounded-xl border border-warning bg-transparent px-4 py-2 text-sm font-medium text-warning transition-colors hover:bg-warning/10"
                                 }
                             >
                                 {t("approval.remember")}
@@ -192,7 +192,7 @@ export const ApprovalDialog = () => {
                         <button
                             type="button"
                             onClick={handleReject}
-                            className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100"
+                            className="rounded-xl border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
                         >
                             {t("approval.reject")}
                         </button>

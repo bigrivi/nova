@@ -61,6 +61,8 @@
     /* Destructive actions. */
     --color-danger: var(--danger);
     --color-danger-soft: var(--danger-soft);
+    --color-warning: var(--warning);
+    --color-warning-soft: var(--warning-soft);
     --color-success: var(--success);
     --color-popover-foreground: var(--popover-foreground);
     --color-popover: var(--popover);
@@ -108,6 +110,8 @@
     --code-fg: #201F1C;
     --danger: #B23B2E;
     --danger-soft: #FBEDEA;
+    --warning: #8A5D00;
+    --warning-soft: #FBF3DE;
     --success: #17703F;
     --destructive: #B23B2E;
     --border: #E4E3DF;
@@ -182,6 +186,8 @@
     --code-fg: #D9D5CF;
     --danger: #E8A0A0;
     --danger-soft: #3A2320;
+    --warning: #E8C47A;
+    --warning-soft: #3A2E18;
     --success: #6FCF97;
     --destructive: #E8A0A0;
     --border: #2E2C2A;

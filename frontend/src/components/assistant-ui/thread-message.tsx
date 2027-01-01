@@ -3,6 +3,7 @@ import { CodeRunTool } from "@/components/assistant-ui/code-run-tool";
 import {
     MarkdownBody,
     MarkdownText,
+    useCopyToClipboard,
 } from "@/components/assistant-ui/markdown-text";
 import {
     Reasoning,
@@ -28,7 +29,13 @@ import { useConversationStore } from "@/stores/conversation-store";
 import { useNoticeStore } from "@/stores/notice-store";
 import type { NovaBackgroundTaskStatus } from "@/types/nova";
 import { MessagePrimitive, useAui, useAuiState } from "@assistant-ui/react";
-import { ChevronDownIcon, FileText, PencilIcon } from "lucide-react";
+import {
+    CheckIcon,
+    ChevronDownIcon,
+    CopyIcon,
+    FileText,
+    PencilIcon,
+} from "lucide-react";
 import { memo, useMemo, useState, type FC } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/shallow";
@@ -232,6 +239,7 @@ const UserMessage: FC = () => {
     const [draft, setDraft] = useState("");
     const [error, setError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
+    const { isCopied, copyToClipboard } = useCopyToClipboard();
 
     const canEdit =
         !isRunning && !!messageId && currentThreadId !== DRAFT_THREAD_ID;
@@ -357,15 +365,36 @@ const UserMessage: FC = () => {
                                 }}
                             />
                         </div>
-                        {canEdit ? (
-                            <div className="mt-1 flex justify-end opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-                                <TooltipIconButton
-                                    tooltip={t("composer.editMessage")}
-                                    aria-label={t("composer.editMessage")}
-                                    onClick={startEdit}
-                                >
-                                    <PencilIcon />
-                                </TooltipIconButton>
+                        {canEdit || currentText.trim() ? (
+                            <div className="mt-1 flex justify-end gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                                {currentText.trim() ? (
+                                    <TooltipIconButton
+                                        tooltip={t("common.copy")}
+                                        aria-label={t("common.copy")}
+                                        onClick={() => {
+                                            if (!isCopied)
+                                                copyToClipboard(
+                                                    parseAttachment(currentText)
+                                                        ?.text ?? currentText,
+                                                );
+                                        }}
+                                    >
+                                        {isCopied ? (
+                                            <CheckIcon />
+                                        ) : (
+                                            <CopyIcon />
+                                        )}
+                                    </TooltipIconButton>
+                                ) : null}
+                                {canEdit ? (
+                                    <TooltipIconButton
+                                        tooltip={t("composer.editMessage")}
+                                        aria-label={t("composer.editMessage")}
+                                        onClick={startEdit}
+                                    >
+                                        <PencilIcon />
+                                    </TooltipIconButton>
+                                ) : null}
                             </div>
                         ) : null}
                     </>

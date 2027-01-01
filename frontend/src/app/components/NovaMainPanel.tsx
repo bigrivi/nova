@@ -1,13 +1,22 @@
-import { MenuIcon } from "lucide-react";
+import {
+    FileDiff,
+    GitPullRequest,
+    MenuIcon,
+    MessageCircleQuestionMark,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Thread } from "../../components/assistant-ui/thread";
+import { TooltipIconButton } from "../../components/assistant-ui/tooltip-icon-button";
 import { Button } from "../../components/ui/button";
 import { useMacHiddenTitlebar } from "../../lib/desktop-chrome";
 import { DRAFT_THREAD_ID } from "../../lib/nova-constants";
 import { readSendShortcut, shouldSendOnKeyDown } from "../../lib/ui-prefs";
 import { useApprovalStore } from "../../stores/approval-store";
+import { useChangesStore } from "../../stores/changes-store";
+import { useComposerStore } from "../../stores/composer-store";
+import { usePrCommentsStore } from "../../stores/pr-comments-store";
 import { useAskUserStore } from "../../stores/ask-user-store";
 import { useContextUsageStore } from "../../stores/context-usage-store";
 import {
@@ -89,6 +98,51 @@ export function NovaMainPanel({
             ? undefined
             : state.bySession[currentThreadId],
     );
+    // /diff, /pr-comments and /btw need a saved session; drafts have none.
+    const hasSession =
+        !isNewChat &&
+        !!currentThreadId &&
+        currentThreadId !== DRAFT_THREAD_ID;
+    const sessionId = hasSession ? currentThreadId : null;
+    const openBtwInComposer = useCallback(() => {
+        const { text, setText } = useComposerStore.getState();
+        const next = text.trim() ? `/btw ${text}` : "/btw ";
+        setText(next);
+        requestAnimationFrame(() => {
+            composerRef.current?.focus();
+            composerRef.current?.setSelectionRange(next.length, next.length);
+        });
+    }, [composerRef]);
+    const headerActions = sessionId ? (
+        <div className="flex shrink-0 items-center gap-1">
+            <TooltipIconButton
+                tooltip={t("composer.openDiff")}
+                aria-label={t("composer.openDiff")}
+                title={t("composer.openDiff")}
+                onClick={() => useChangesStore.getState().open(sessionId)}
+            >
+                <FileDiff />
+            </TooltipIconButton>
+            <TooltipIconButton
+                tooltip={t("composer.openPrComments")}
+                aria-label={t("composer.openPrComments")}
+                title={t("composer.openPrComments")}
+                onClick={() =>
+                    usePrCommentsStore.getState().open(sessionId)
+                }
+            >
+                <GitPullRequest />
+            </TooltipIconButton>
+            <TooltipIconButton
+                tooltip={t("composer.openBtw")}
+                aria-label={t("composer.openBtw")}
+                title={t("composer.openBtw")}
+                onClick={openBtwInComposer}
+            >
+                <MessageCircleQuestionMark />
+            </TooltipIconButton>
+        </div>
+    ) : null;
 
     // Esc cancels the running turn. Bubble-phase on window so inner
     // handlers that already claimed the key (picker Esc preventDefaults)
@@ -185,6 +239,20 @@ export function NovaMainPanel({
                     <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.01em]">
                         {mainTitle}
                     </h1>
+                    {headerActions}
+                </div>
+            ) : hasSession ? (
+                <div
+                    className={
+                        sidebarCollapsed
+                            ? "flex h-10 w-full shrink-0 items-center gap-2 pl-[60px] pr-4"
+                            : "flex h-10 w-full shrink-0 items-center gap-2 px-4"
+                    }
+                >
+                    <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.01em]">
+                        {mainTitle}
+                    </h1>
+                    {headerActions}
                 </div>
             ) : null}
             {sidebarCollapsed ? (
