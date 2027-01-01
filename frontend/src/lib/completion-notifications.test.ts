@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from "vitest";
 
 import {
     completionNotifyMode,
@@ -50,5 +51,34 @@ describe("completionNotifyMode", () => {
         expect(completionNotifyMode("default")).toBe("title-flash");
         expect(completionNotifyMode("denied")).toBe("title-flash");
         expect(completionNotifyMode(undefined)).toBe("title-flash");
+    });
+});
+
+describe("requestCompletionNotificationPermission", () => {
+    it("asks once and stays quiet after the prompt was shown", async () => {
+        const original = window.Notification;
+        const request = vi.fn(async () => "default" as NotificationPermission);
+        function FakeNotification() {}
+        Object.defineProperty(FakeNotification, "permission", {
+            value: "default",
+            configurable: true,
+        });
+        Object.defineProperty(FakeNotification, "requestPermission", {
+            value: request,
+            configurable: true,
+        });
+        window.Notification = FakeNotification as unknown as typeof Notification;
+        window.localStorage.clear();
+        try {
+            const { requestCompletionNotificationPermission } = await import(
+                "./completion-notifications"
+            );
+            requestCompletionNotificationPermission();
+            requestCompletionNotificationPermission();
+            expect(request).toHaveBeenCalledTimes(1);
+        } finally {
+            window.Notification = original;
+            window.localStorage.clear();
+        }
     });
 });

@@ -411,12 +411,12 @@ export function useNovaRuntime(deps: NovaRuntimeDeps) {
         if (!rawPrompt) {
             return;
         }
-        requestCompletionNotificationPermission();
         const builtin = parseBuiltinSlash(rawPrompt);
         if (builtin) {
             await handleBuiltinSlash(builtin);
             return;
         }
+        requestCompletionNotificationPermission();
         let prompt = rawPrompt;
         let titlePrompt: string | undefined;
         if (rawPrompt.startsWith("/")) {

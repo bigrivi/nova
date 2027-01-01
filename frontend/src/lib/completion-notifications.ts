@@ -24,17 +24,23 @@ export function shouldNotifyCompletion(input: {
 
 export type CompletionNotifyMode = "notification" | "title-flash";
 
+/** Set once the prompt was shown, so dismissing it does not re-ask every message. */
+const ASKED_KEY = "nova:notifications-asked";
+
 /**
  * Ask for notification permission from a user gesture (sending a message).
  * Fire-and-forget and fully guarded: no Notification API, an already-decided
- * permission, or a rejected prompt all leave the title-flash path in charge.
+ * permission, a dismissed prompt (remembered across sends), or a rejected
+ * prompt all leave the title-flash path in charge.
  */
 export function requestCompletionNotificationPermission(): void {
     try {
         if (
             "Notification" in window &&
-            Notification.permission === "default"
+            Notification.permission === "default" &&
+            localStorage.getItem(ASKED_KEY) === null
         ) {
+            localStorage.setItem(ASKED_KEY, "1");
             void Notification.requestPermission().catch(() => {});
         }
     } catch {
