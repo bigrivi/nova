@@ -6,8 +6,13 @@
 import { memo } from "react";
 import { useTheme } from "../context/theme.tsx";
 import { truncateEnd } from "../lib/display-width.ts";
-import { parseSubagentNotice, parseSubagentReport } from "../lib/subagent.ts";
+import {
+    parseSubagentNotice,
+    parseSubagentReport,
+    resolveReportIdentity,
+} from "../lib/subagent.ts";
 import type { TuiMessage } from "../stores/chat-store.ts";
+import { useTaskStore } from "../stores/task-store.ts";
 
 export const SubagentNotice = memo(function SubagentNotice({
     message,
@@ -15,6 +20,7 @@ export const SubagentNotice = memo(function SubagentNotice({
     message: TuiMessage;
 }) {
     const theme = useTheme();
+    const tasksById = useTaskStore((s) => s.tasksById);
     const text =
         message.parts[0]?.type === "text" ? message.parts[0].text : "";
     const notice = parseSubagentNotice(text);
@@ -27,8 +33,12 @@ export const SubagentNotice = memo(function SubagentNotice({
         : report
           ? "Report"
           : "Update";
-    const target = notice?.target ?? report?.target ?? "";
-    const title = notice?.task ?? report?.title ?? "";
+    const resolved = report
+        ? resolveReportIdentity(report, Object.values(tasksById))
+        : null;
+    const target =
+        notice?.target ?? (resolved?.target || report?.reportId || "");
+    const title = notice?.task ?? resolved?.title ?? "";
 
     return (
         <box flexDirection="row" gap={1} paddingX={2} marginTop={1}>

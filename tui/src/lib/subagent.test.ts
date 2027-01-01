@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { parseSubagentNotice, parseSubagentReport } from "./subagent.ts";
+import {
+    parseSubagentNotice,
+    parseSubagentReport,
+    resolveReportIdentity,
+} from "./subagent.ts";
 
 describe("parseSubagentNotice", () => {
     test("parses a done report", () => {
@@ -185,5 +189,93 @@ describe("parseSubagentReport", () => {
         expect(
             parseSubagentReport("prefix [subagent-report 6b21cf8a]: body"),
         ).toBeNull();
+    });
+});
+
+describe("resolveReportIdentity", () => {
+    const legacy = { target: "", reportId: "6b21cf8a", title: "" };
+
+    test("fills target and title from a matching child_session_id prefix", () => {
+        expect(
+            resolveReportIdentity(legacy, [
+                {
+                    metadata: {
+                        child_session_id: "6b21cf8a-rest",
+                        target: "explorer",
+                        task_title: "Map requests",
+                    },
+                },
+            ]),
+        ).toEqual({ target: "explorer", title: "Map requests" });
+    });
+
+    test("does not override parsed target or title", () => {
+        expect(
+            resolveReportIdentity(
+                { target: "coder", reportId: "6b21cf8a", title: "Parsed" },
+                [
+                    {
+                        metadata: {
+                            child_session_id: "6b21cf8a-rest",
+                            target: "explorer",
+                            task_title: "Stored",
+                        },
+                    },
+                ],
+            ),
+        ).toEqual({ target: "coder", title: "Parsed" });
+    });
+
+    test("passes through unchanged when no task matches", () => {
+        expect(
+            resolveReportIdentity(legacy, [
+                {
+                    metadata: {
+                        child_session_id: "deadbeef-rest",
+                        target: "explorer",
+                        task_title: "Map requests",
+                    },
+                },
+                {},
+            ]),
+        ).toEqual({ target: "", title: "" });
+    });
+
+    test("is a no-op for an empty report id", () => {
+        expect(
+            resolveReportIdentity(
+                { target: "", reportId: "", title: "" },
+                [
+                    {
+                        metadata: {
+                            child_session_id: "anything",
+                            target: "explorer",
+                            task_title: "Map requests",
+                        },
+                    },
+                ],
+            ),
+        ).toEqual({ target: "", title: "" });
+    });
+
+    test("ignores non-string metadata", () => {
+        expect(
+            resolveReportIdentity(legacy, [
+                {
+                    metadata: {
+                        child_session_id: "6b21cf8a-rest",
+                        target: 42,
+                        task_title: true,
+                    },
+                },
+                {
+                    metadata: {
+                        child_session_id: 123,
+                        target: "explorer",
+                        task_title: "Map requests",
+                    },
+                },
+            ]),
+        ).toEqual({ target: "", title: "" });
     });
 });

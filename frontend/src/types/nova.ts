@@ -493,6 +493,7 @@ export type NovaBackgroundTask = {
     progress: number | null;
     progress_message: string | null;
     last_activity_at_ms: number | null;
+    metadata?: Record<string, unknown>;
 };
 
 export type NovaMemoryRecord = {

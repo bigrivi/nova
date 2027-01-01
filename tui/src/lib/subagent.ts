@@ -71,3 +71,34 @@ export function parseSubagentReport(text: string): SubagentReport | null {
         newline === -1 ? rest.trim() : rest.slice(0, newline).trim();
     return { target, reportId, title };
 }
+
+/**
+ * Fill a report's missing target/title from the task whose child session id
+ * starts with the report id (the legacy form carries only the short id).
+ */
+export function resolveReportIdentity(
+    report: SubagentReport,
+    tasks: readonly {
+        metadata?: {
+            target?: unknown;
+            task_title?: unknown;
+            child_session_id?: unknown;
+        };
+    }[],
+): { target: string; title: string } {
+    let { target, title } = report;
+    if (!report.reportId) return { target, title };
+    const task = tasks.find((candidate) => {
+        const childId = candidate.metadata?.child_session_id;
+        return typeof childId === "string" && childId.startsWith(report.reportId);
+    });
+    const metadata = task?.metadata;
+    if (!metadata) return { target, title };
+    if (!target && typeof metadata.target === "string") {
+        target = metadata.target;
+    }
+    if (!title && typeof metadata.task_title === "string") {
+        title = metadata.task_title;
+    }
+    return { target, title };
+}

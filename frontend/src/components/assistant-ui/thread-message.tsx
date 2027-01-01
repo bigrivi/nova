@@ -28,6 +28,7 @@ import { DRAFT_THREAD_ID } from "@/lib/nova-constants";
 import {
     parseSubagentNotice,
     parseSubagentReport,
+    resolveReportIdentity,
     type SubagentNotice,
     type SubagentReport,
 } from "@/lib/subagent-notice";
@@ -188,9 +189,20 @@ const SubagentChip: FC<SubagentNotice & { body: string }> = ({
     );
 };
 
-const SubagentReportChip: FC<SubagentReport> = ({ target, title, body }) => {
+const SubagentReportChip: FC<SubagentReport> = ({
+    target,
+    reportId,
+    title,
+    body,
+}) => {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
+    const tasksById = useBackgroundTaskStore((state) => state.tasksById);
+    const resolved = resolveReportIdentity(
+        { target, reportId, title },
+        tasksById,
+    );
+    const identity = resolved.target || reportId;
     return (
         <Collapsible
             open={open}
@@ -203,15 +215,18 @@ const SubagentReportChip: FC<SubagentReport> = ({ target, title, body }) => {
                     className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 focus-visible:ring-inset"
                 >
                     <span aria-hidden="true">{"\u21A9"}</span>
-                    {target ? (
+                    {identity ? (
                         <span className="truncate font-medium">
-                            {t("thread.subagentFrom", { target })}
+                            {t("thread.subagentFrom", { target: identity })}
                         </span>
                     ) : null}
-                    {title ? (
-                        <span className="min-w-0 truncate" title={title}>
+                    {resolved.title ? (
+                        <span
+                            className="min-w-0 truncate"
+                            title={resolved.title}
+                        >
                             {"— "}
-                            {title}
+                            {resolved.title}
                         </span>
                     ) : null}
                     <span className="shrink-0 rounded-full bg-sky-100 px-2 py-0.5 font-medium text-sky-800">

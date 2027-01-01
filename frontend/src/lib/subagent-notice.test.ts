@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { parseSubagentNotice, parseSubagentReport } from "./subagent-notice";
+import {
+    parseSubagentNotice,
+    parseSubagentReport,
+    resolveReportIdentity,
+} from "./subagent-notice";
 
 describe("parseSubagentNotice", () => {
     it("parses a legacy done report without a task title", () => {
@@ -152,5 +156,89 @@ describe("parseSubagentReport", () => {
         expect(report?.title).toBe("Title Here");
         expect(report?.title).not.toContain("\n");
         expect(report?.body).toBe("first body line\nsecond line");
+    });
+});
+
+describe("resolveReportIdentity", () => {
+    const tasksById = {
+        task1: {
+            metadata: {
+                child_session_id: "6b21cf8a-1234-5678",
+                target: "explorer",
+                task_title: "Map the request chain",
+            },
+        },
+        task2: {
+            metadata: {
+                child_session_id: "deadbeef-9999",
+                target: "coder",
+                task_title: "Fix it",
+            },
+        },
+    };
+
+    it("fills target and title from a matching child_session_id prefix", () => {
+        expect(
+            resolveReportIdentity(
+                { target: "", reportId: "6b21cf8a", title: "" },
+                tasksById,
+            ),
+        ).toEqual({ target: "explorer", title: "Map the request chain" });
+    });
+
+    it("does not override parsed target or title", () => {
+        expect(
+            resolveReportIdentity(
+                { target: "coder", reportId: "6b21cf8a", title: "Parsed" },
+                tasksById,
+            ),
+        ).toEqual({ target: "coder", title: "Parsed" });
+        expect(
+            resolveReportIdentity(
+                { target: "coder", reportId: "6b21cf8a", title: "" },
+                tasksById,
+            ),
+        ).toEqual({ target: "coder", title: "Map the request chain" });
+    });
+
+    it("returns inputs unchanged when no task matches", () => {
+        expect(
+            resolveReportIdentity(
+                { target: "", reportId: "00000000", title: "" },
+                tasksById,
+            ),
+        ).toEqual({ target: "", title: "" });
+        expect(resolveReportIdentity({ target: "x", reportId: "nope", title: "y" }, {})).toEqual({
+            target: "x",
+            title: "y",
+        });
+    });
+
+    it("is a no-op without a report id", () => {
+        expect(
+            resolveReportIdentity(
+                { target: "", reportId: "", title: "" },
+                tasksById,
+            ),
+        ).toEqual({ target: "", title: "" });
+    });
+
+    it("ignores non-string metadata values", () => {
+        expect(
+            resolveReportIdentity(
+                { target: "", reportId: "6b21cf8a", title: "" },
+                {
+                    task1: {
+                        metadata: {
+                            child_session_id: "6b21cf8a-1234",
+                            target: 42,
+                            task_title: null,
+                        },
+                    },
+                    task2: { metadata: { child_session_id: 123 } },
+                    task3: {},
+                },
+            ),
+        ).toEqual({ target: "", title: "" });
     });
 });

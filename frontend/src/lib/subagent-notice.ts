@@ -81,3 +81,35 @@ export function parseSubagentReport(text: string): SubagentReport | null {
         body: rest.slice(newline + 1).replace(/^(?:[ \t]*\r?\n)+/, ""),
     };
 }
+
+/** Minimal structural view of a background task, for identity lookup. */
+export type ReportTaskLike = {
+    metadata?: Record<string, unknown>;
+};
+
+/**
+ * Fill missing target/title from the background task whose child session id
+ * starts with the report's short id. Parsed non-empty values win; without a
+ * matching task the parsed values are returned unchanged.
+ */
+export function resolveReportIdentity(
+    report: { target: string; reportId: string; title: string },
+    tasksById: Record<string, ReportTaskLike>,
+): { target: string; title: string } {
+    const { target, reportId, title } = report;
+    if (!reportId || (target && title)) return { target, title };
+    for (const task of Object.values(tasksById)) {
+        const childSessionId = task.metadata?.child_session_id;
+        if (typeof childSessionId !== "string") continue;
+        if (!childSessionId.startsWith(reportId)) continue;
+        const metadataTarget = task.metadata?.target;
+        const metadataTitle = task.metadata?.task_title;
+        return {
+            target:
+                target || (typeof metadataTarget === "string" ? metadataTarget : ""),
+            title:
+                title || (typeof metadataTitle === "string" ? metadataTitle : ""),
+        };
+    }
+    return { target, title };
+}
