@@ -61,6 +61,21 @@ class _RecordingContext:
         self.metadata[key] = value
 
 
+@pytest.fixture(autouse=True)
+def _parent_route_rows(monkeypatch):
+    rows: dict[str, dict[str, object] | None] = {}
+
+    class _Source:
+        async def get_session(self, session_id: str):
+            return rows.get(session_id)
+
+    async def _get_source():
+        return _Source()
+
+    monkeypatch.setattr("nova.db.get_default_data_source", _get_source)
+    return rows
+
+
 def _wire(monkeypatch, agent, session_manager):
     import nova.app.runtime as runtime_mod
     import nova.server.service_ref as service_ref_mod
@@ -182,6 +197,25 @@ async def test_child_agent_is_built_as_a_sub_agent(monkeypatch) -> None:
         "depth": 3,
         "workspace_dir": "/tmp/ws",
     }
+
+
+@pytest.mark.asyncio
+async def test_direct_path_inherits_parent_route(
+    monkeypatch, _parent_route_rows
+) -> None:
+    _parent_route_rows["parent-1"] = {
+        "provider": "opencode-go",
+        "model": "deepseek-v4.1-flash",
+        "reasoning_effort": "high",
+    }
+    agent = _FakeAgent([(AgentEvent.DONE, {"reason": "completed", "content": "ok"})])
+    build_agent = _wire(monkeypatch, agent, _FakeSessionManager())
+
+    await SubagentExecutor().execute(_args(), _RecordingContext())
+
+    assert build_agent.kwargs["provider"] == "opencode-go"
+    assert build_agent.kwargs["model"] == "deepseek-v4.1-flash"
+    assert build_agent.kwargs["reasoning_effort"] == "high"
 
 
 @pytest.mark.asyncio
@@ -309,6 +343,34 @@ async def test_chat_service_path_streams_text_to_result(monkeypatch) -> None:
     assert request.agent_key == "coder"
     assert request.workspace_dir == "/tmp/ws"
     assert request.message == "do the thing"
+
+
+@pytest.mark.asyncio
+async def test_chat_service_path_inherits_parent_route(
+    monkeypatch, _parent_route_rows
+) -> None:
+    import nova.server.service_ref as service_ref_mod
+    import nova.session.manager as session_mod
+
+    _parent_route_rows["parent-1"] = {
+        "provider": "opencode-go",
+        "model": "deepseek-v4.1-flash",
+        "reasoning_effort": "high",
+    }
+    frames = _frames({"type": "text-delta", "delta": "ok"}, {"type": "finish"})
+    fake = _FakeChatService(frames)
+    monkeypatch.setattr(
+        session_mod, "get_session_manager", lambda: _FakeSessionManager()
+    )
+    monkeypatch.setattr(service_ref_mod, "_provider", lambda: fake)
+
+    result = await SubagentExecutor().execute(_args(), _RecordingContext())
+
+    assert result.success is True
+    request = fake.calls[0]["request"]
+    assert request.provider == "opencode-go"
+    assert request.model == "deepseek-v4.1-flash"
+    assert request.reasoning_effort == "high"
 
 
 @pytest.mark.asyncio

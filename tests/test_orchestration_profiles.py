@@ -43,14 +43,10 @@ def settings_factory(monkeypatch, tmp_path):
     return build
 
 
-def _with_profiles(
-    settings: Settings, active: str, profiles: dict
-) -> Settings:
+def _with_profiles(settings: Settings, active: str, profiles: dict) -> Settings:
     return dataclasses.replace(
         settings,
-        orchestration_profiles=OrchestrationProfiles(
-            active=active, profiles=profiles
-        ),
+        orchestration_profiles=OrchestrationProfiles(active=active, profiles=profiles),
     )
 
 
@@ -99,9 +95,7 @@ def test_profile_route_exact_and_wildcard(settings_factory):
 
 
 def test_profile_route_missing_slash(settings_factory):
-    settings = _with_profiles(
-        settings_factory("first"), "p", {"p": {"*": "noslash"}}
-    )
+    settings = _with_profiles(settings_factory("first"), "p", {"p": {"*": "noslash"}})
     assert profile_route(settings, "plan") == (None, None, None)
 
 
@@ -152,11 +146,7 @@ def _prepare_main_profile(settings_factory, *, with_profile: bool) -> None:
         "orchestration_profiles",
         OrchestrationProfiles(
             active="p" if with_profile else "",
-            profiles={
-                "p": {"main": "second/second-model"}
-            }
-            if with_profile
-            else {},
+            profiles={"p": {"main": "second/second-model"}} if with_profile else {},
         ),
     )
 
@@ -169,9 +159,7 @@ async def test_main_profile_beats_echoed_session_route(settings_factory):
         provider="first",
         model="first-model",
         session_id="s1",
-        data_source=_SessionSource(
-            {"provider": "first", "model": "first-model"}
-        ),
+        data_source=_SessionSource({"provider": "first", "model": "first-model"}),
     )
     assert (agent.config.provider, agent.config.model) == (
         "second",
@@ -189,9 +177,7 @@ async def test_main_explicit_request_beats_profile_and_session(
         provider="third",
         model="third-model",
         session_id="s1",
-        data_source=_SessionSource(
-            {"provider": "first", "model": "first-model"}
-        ),
+        data_source=_SessionSource({"provider": "first", "model": "first-model"}),
     )
     assert (agent.config.provider, agent.config.model) == (
         "third",
@@ -207,9 +193,7 @@ async def test_main_echoed_session_wins_without_profile(settings_factory):
         provider="first",
         model="first-model",
         session_id="s1",
-        data_source=_SessionSource(
-            {"provider": "first", "model": "first-model"}
-        ),
+        data_source=_SessionSource({"provider": "first", "model": "first-model"}),
     )
     assert (agent.config.provider, agent.config.model) == (
         "first",
@@ -225,9 +209,7 @@ async def test_main_empty_request_lets_profile_beat_session(settings_factory):
         provider=None,
         model=None,
         session_id="s1",
-        data_source=_SessionSource(
-            {"provider": "first", "model": "first-model"}
-        ),
+        data_source=_SessionSource({"provider": "first", "model": "first-model"}),
     )
     assert (agent.config.provider, agent.config.model) == (
         "second",
@@ -248,3 +230,45 @@ async def test_sub_agent_profile_precedence_unchanged(settings_factory):
         "second",
         "second-model",
     )
+
+
+@pytest.mark.asyncio
+async def test_sub_agent_effort_inherits_parent_unless_defined(
+    settings_factory,
+):
+    from nova.agent.catalog import invalidate_catalog, write_agent_definition
+
+    _prepare_main_profile(settings_factory, with_profile=False)
+    settings = get_settings()
+    settings.providers["first"].models["first-model"]["reasoning_effort_levels"] = [
+        "low",
+        "high",
+    ]
+    write_agent_definition(
+        "effort-bot",
+        name="Effort Bot",
+        mode="subagent",
+        provider="first",
+        model="first-model",
+        reasoning_effort="low",
+        body="Help.",
+    )
+    invalidate_catalog()
+
+    inherited = await build_agent(
+        agent_key="main",
+        is_sub_agent=True,
+        provider="first",
+        model="first-model",
+        reasoning_effort="high",
+    )
+    defined = await build_agent(
+        agent_key="effort-bot",
+        is_sub_agent=True,
+        provider="first",
+        model="first-model",
+        reasoning_effort="high",
+    )
+
+    assert inherited.config.reasoning_effort == "high"
+    assert defined.config.reasoning_effort == "low"

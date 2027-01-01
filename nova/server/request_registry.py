@@ -214,6 +214,23 @@ class RequestRegistry:
             self._mark_active_locked(session_id)
             self._enforce_cap_locked()
 
+    async def acquire_user_slot(self, session_id: str) -> bool:
+        """Reserve *session_id* for a user turn, preempting a headless turn.
+
+        A user message wins over an auto-wake/scheduled/goal headless turn
+        nobody is watching; a colliding user turn is refused so the caller can
+        surface its own busy response.
+
+        Returns:
+            True when the slot is reserved for the user turn.
+        """
+        if await self.try_register(session_id, _RESERVED, origin="user"):
+            return True
+        if not await self.interrupt_if_headless(session_id):
+            return False
+        await self.wait_free(session_id)
+        return await self.try_register(session_id, _RESERVED, origin="user")
+
     async def try_register(
         self, session_id: str, agent: object, origin: str = "user"
     ) -> bool:
@@ -320,15 +337,15 @@ class RequestRegistry:
         this way and still gets the 409 path.
 
         Returns:
-            True when the slot's origin is "headless" (the interrupt was
-            attempted), False otherwise -- including when there is no slot.
+            True when the headless slot was interrupted, False otherwise --
+                including when there is no slot or the owner has no
+                interruptible hook.
         """
         async with self._map_lock:
             slot = self._slots.get(session_id)
             if slot is None or slot.origin != "headless":
                 return False
-        await self.interrupt(session_id)
-        return True
+        return await self.interrupt(session_id)
 
     async def _interrupt_owner(self, session_id: str, owner: object) -> bool:
         """Call an owner's interrupt hook, reporting False when it has none.
@@ -462,11 +479,7 @@ class RequestRegistry:
             True when the session holds an ACTIVE headless slot.
         """
         slot = self._slots.get(session_id)
-        return (
-            slot is not None
-            and slot.state == ACTIVE
-            and slot.origin == "headless"
-        )
+        return slot is not None and slot.state == ACTIVE and slot.origin == "headless"
 
     # ── TTL eviction + reaper ──
 

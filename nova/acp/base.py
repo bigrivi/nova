@@ -15,6 +15,8 @@ from nova.tools.approval import ApprovalManager, get_approval_manager
 if TYPE_CHECKING:
     from acp.schema import SessionModeState
 
+    from nova.acp.events import AcpEventTranslator
+
 
 class AcpAgentBase:
     """Shared state and lazily-resolved Nova services for ACP mixins."""
@@ -54,6 +56,7 @@ class AcpAgentBase:
         self._client_fs_write = False
         self._client_terminal = False
         self._sessions: dict[str, AcpSession] = {}
+        self._background_translators: dict[str, AcpEventTranslator] = {}
 
     def _resolved_settings(self) -> Settings:
         if self._settings is None:

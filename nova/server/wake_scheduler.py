@@ -74,6 +74,23 @@ class WakeScheduler:
         if not bucket:
             self._pending.pop(parent_id, None)
 
+    async def close(self) -> None:
+        """Cancel pending drains and clear queued completions."""
+        self._pending.clear()
+        tasks = list(self._drains.values())
+        self._drains.clear()
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def discard_parent(self, parent_id: str) -> None:
+        """Drop queued wakes for *parent_id* and cancel its drain task."""
+        self._pending.pop(parent_id, None)
+        task = self._drains.pop(parent_id, None)
+        if task is not None and not task.done():
+            task.cancel()
+
     async def _drain(self, parent_id: str) -> None:
         try:
             while self._pending.get(parent_id):

@@ -397,6 +397,7 @@ class SessionsMixin(AcpAgentBase):
     async def _close_session_state(self, session_id: str) -> None:
         """Cancel active work and drop adapter-owned resources for one session."""
         state = self._sessions.pop(session_id, None)
+        self._background_translators.pop(session_id, None)
         if state is not None:
             state.cancel.set()
             try:

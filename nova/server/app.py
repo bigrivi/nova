@@ -202,6 +202,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             catalog_task.cancel()
             if scheduler is not None:
                 await scheduler.stop()
+            if context.auto_wake is not None:
+                await context.auto_wake.close()
             await shutdown_background_task_manager()
             try:
                 from nova.plugins.manager import shutdown_plugins

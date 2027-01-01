@@ -270,6 +270,29 @@ metadata and no wire-level `initialize` handshake. Tools are namespaced as
 `mcp__<server>__<tool>` and cleaned up on close/delete. MCP server definitions
 registered by the client are not written to Nova's user config.
 
+### Background tasks and sub-agent auto-wake
+
+Detached background work (sub-agents, background shell commands, `code_run`) is
+tracked by Nova's shared background task runtime. When a task finishes, Nova
+wakes the owning parent session with a coalesced headless turn containing the
+task result.
+
+For an open ACP session, updates from that auto-woken turn are forwarded as
+ordinary `session/update` notifications even after the original
+`session/prompt` returned `end_turn`; keep the ACP connection open to receive
+them. A new user prompt preempts an in-flight headless wake turn, and queued
+wakes wait until the session is free.
+
+- Tool approvals during a background turn are sent through
+  `session/request_permission` as usual.
+- `ask_user` during a background turn is rendered as text rather than opening
+  an elicitation follow-up loop; reply with a new prompt to continue.
+- Closing, deleting, or archiving a session cancels its active turn and drops
+  adapter-side background state; queued wakes for sessions no longer open on
+  the ACP connection are skipped.
+- ACP does not emit `subagent_update` or child-session progress frames; only
+  the parent session's wake turn is streamed.
+
 ### Known boundaries
 
 - Nova speaks ACP over stdio only; ACP remote/HTTP transports are not built in.

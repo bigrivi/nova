@@ -97,16 +97,77 @@ class PromptMixin(AcpAgentBase):
             reset_active_client_terminal(terminal_token)
             reset_active_client_fs(token)
 
+    async def handle_background_part(
+        self, session_id: str, part: dict[str, Any]
+    ) -> None:
+        """Forward one part of an auto-woken headless turn to the ACP client.
+
+        This is the generic ``TaskAutoWake`` part observer; it never drives a
+        turn itself, only translates Nova's stream parts into ACP updates for
+        sessions still open on this connection.
+        """
+        state = self._sessions.get(session_id)
+        if state is None or state.lock.locked():
+            return
+        kind = str(part.get("type") or "")
+        if kind == "start":
+            state.cancel.clear()
+            translator = AcpEventTranslator(state.cwd)
+            self._background_translators[session_id] = translator
+        else:
+            cached = self._background_translators.get(session_id)
+            if cached is None:
+                cached = AcpEventTranslator(state.cwd)
+                self._background_translators[session_id] = cached
+            translator = cached
+        try:
+            await self._publish_stream_part(
+                state, session_id, translator, part, foreground=False
+            )
+        finally:
+            if kind in ("finish", "abort", "error"):
+                self._background_translators.pop(session_id, None)
+
+    async def _publish_stream_part(
+        self,
+        state: AcpSession,
+        session_id: str,
+        translator: AcpEventTranslator,
+        part: dict[str, Any],
+        *,
+        foreground: bool,
+        questions: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Apply side effects and ACP updates for one Nova stream part."""
+        kind = str(part.get("type") or "")
+        if kind == "data-nova-approval-required":
+            await self._handle_approval(state, session_id, part)
+            return
+        if kind == "data-nova-input-required":
+            if not foreground or not self._elicitation_form:
+                await self._send_input_fallback(session_id, part, questions)
+            return
+        for update in translator.translate(part):
+            await self._send_update(session_id, update)
+        if kind == "tool-output-available":
+            tool_call_id = str(part.get("toolCallId") or "")
+            if translator.tool_name(tool_call_id) in ("plan_write", "plan_update"):
+                await self._emit_plan(session_id)
+
     async def _run_prompt_turns(
         self,
         state: AcpSession,
         session_id: str,
         text: str,
         attachments: list[AttachmentData],
+        *,
+        origin: str = "user",
+        metadata: dict[str, Any] | None = None,
     ) -> PromptResponse:
         """Run one or more Nova turns while streaming ACP updates."""
         async with state.lock:
             state.cancel.clear()
+            self._background_translators.pop(session_id, None)
             turn_text = text
             turn_attachments = attachments
             while True:
@@ -114,7 +175,7 @@ class PromptMixin(AcpAgentBase):
                 request = ChatRequest(
                     session_id=session_id,
                     message=turn_text,
-                    display_text=turn_text,
+                    display_text=turn_text if origin == "user" else None,
                     agent_key=state.agent_key,
                     provider=state.provider,
                     model=state.model,
@@ -122,8 +183,18 @@ class PromptMixin(AcpAgentBase):
                     workspace_dir=state.cwd,
                     permission_mode=state.mode,
                     attachments=turn_attachments,
+                    metadata=dict(metadata or {}),
                 )
-                stream = self._service().chat_stream_ai_sdk(request, origin="user")
+                service = self._service()
+                registry = getattr(service, "request_registry", None)
+                reserved = False
+                if origin == "user" and registry is not None:
+                    if not await registry.acquire_user_slot(session_id):
+                        raise RequestError.internal_error(
+                            {"message": "Session already has a live turn"}
+                        )
+                    reserved = True
+                stream = service.chat_stream_ai_sdk(request, origin=origin)
                 stop_reason: Literal[
                     "end_turn",
                     "max_tokens",
@@ -138,9 +209,6 @@ class PromptMixin(AcpAgentBase):
                 try:
                     async for part in iter_parts(stream):
                         kind = str(part.get("type") or "")
-                        if kind == "data-nova-approval-required":
-                            await self._handle_approval(state, session_id, part)
-                            continue
                         if kind == "data-nova-input-required":
                             data = part.get("data")
                             message = (
@@ -150,10 +218,14 @@ class PromptMixin(AcpAgentBase):
                                 questions_from_payload(message) or ask_user_questions
                             )
                             pending_input = (part, questions)
-                            if not self._elicitation_form:
-                                await self._send_input_fallback(
-                                    session_id, part, questions
-                                )
+                            await self._publish_stream_part(
+                                state,
+                                session_id,
+                                translator,
+                                part,
+                                foreground=True,
+                                questions=questions,
+                            )
                             continue
                         if (
                             kind == "tool-input-available"
@@ -162,19 +234,15 @@ class PromptMixin(AcpAgentBase):
                             questions = questions_from_payload(part.get("input"))
                             if questions:
                                 ask_user_questions = questions
-                        for update in translator.translate(part):
-                            await self._send_update(session_id, update)
+                        await self._publish_stream_part(
+                            state, session_id, translator, part, foreground=True
+                        )
                         if kind == "tool-output-available":
                             tool_call_id = str(part.get("toolCallId") or "")
                             if translator.tool_name(tool_call_id) == "ask_user":
                                 questions = questions_from_payload(part.get("output"))
                                 if questions:
                                     ask_user_questions = questions
-                            if translator.tool_name(tool_call_id) in (
-                                "plan_write",
-                                "plan_update",
-                            ):
-                                await self._emit_plan(session_id)
                         if kind == "finish":
                             stop_reason = "end_turn"
                         elif kind == "abort":
@@ -184,6 +252,8 @@ class PromptMixin(AcpAgentBase):
                             raise RequestError(-32603, message)
                 finally:
                     await stream.aclose()
+                    if reserved and registry is not None:
+                        await registry.mark_done(session_id)
                 if state.cancel.is_set():
                     return PromptResponse(stop_reason="cancelled")
                 if pending_input is not None and self._elicitation_form:

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from novakit.agent.protocol import ChatAgent
@@ -14,6 +16,43 @@ from nova.tasks.models import (
     TaskExecutionResult,
     TaskExecutor,
 )
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _ChildTurn:
+    """Everything needed to run one delegated child turn."""
+
+    target: str
+    task_message: str
+    workspace: str | None
+    depth: int
+    provider: str | None = None
+    model: str | None = None
+    reasoning_effort: str | None = None
+
+
+async def _parent_route(
+    parent_session_id: str | None,
+) -> tuple[str | None, str | None, str | None]:
+    """Return the parent's persisted provider, model and reasoning effort."""
+    if not parent_session_id:
+        return None, None, None
+    try:
+        from nova.db import get_default_data_source
+
+        source = await get_default_data_source()
+        row = await source.get_session(parent_session_id)
+    except Exception:
+        log.debug("sub-agent could not read parent route", exc_info=True)
+        return None, None, None
+    if not isinstance(row, Mapping):
+        return None, None, None
+    provider = str(row.get("provider") or "").strip() or None
+    model = str(row.get("model") or "").strip() or None
+    effort = str(row.get("reasoning_effort") or "").strip() or None
+    return provider, model, effort
 
 
 class SubagentExecutor(TaskExecutor):
@@ -95,31 +134,48 @@ class SubagentExecutor(TaskExecutor):
             )
         context.set_metadata("child_session_id", session.id)
         context.set_metadata("task_title", task_title)
+        provider, model, effort = await _parent_route(parent_session_id)
+        turn = _ChildTurn(
+            target=target,
+            task_message=task_message,
+            workspace=workspace,
+            depth=depth,
+            provider=provider,
+            model=model,
+            reasoning_effort=effort,
+        )
 
         chat_service = get_chat_service()
         if chat_service is not None:
-            return await _execute_via_chat_service(
-                chat_service, session, target, task_message, workspace, depth
-            )
-        return await _execute_direct(session, target, task_message, workspace, depth)
+            return await _execute_via_chat_service(chat_service, session, turn)
+        return await _execute_direct(session, turn)
 
 
 async def _execute_direct(
     session: Any,
-    target: str,
-    task_message: str,
-    workspace: str | None,
-    depth: int,
+    turn: _ChildTurn,
 ) -> TaskExecutionResult:
     """Run the child without the ChatService turn path (unbound fallback)."""
     from nova.app.runtime import build_agent
 
-    sub_agent: ChatAgent = await build_agent(
-        agent_key=target, is_sub_agent=True, depth=depth, workspace_dir=workspace
-    )
+    agent_kwargs: dict[str, Any] = {
+        "agent_key": turn.target,
+        "is_sub_agent": True,
+        "depth": turn.depth,
+        "workspace_dir": turn.workspace,
+    }
+    if turn.provider:
+        agent_kwargs["provider"] = turn.provider
+    if turn.model:
+        agent_kwargs["model"] = turn.model
+    if turn.reasoning_effort:
+        agent_kwargs["reasoning_effort"] = turn.reasoning_effort
+    sub_agent: ChatAgent = await build_agent(**agent_kwargs)
     result = ""
     async for event, data in sub_agent.chat_stream(
-        user_input=task_message, session_id=session.id, workspace_dir=workspace
+        user_input=turn.task_message,
+        session_id=session.id,
+        workspace_dir=turn.workspace,
     ):
         if event.value == "done":
             if isinstance(data, dict):
@@ -144,20 +200,14 @@ async def _execute_direct(
 async def _execute_via_chat_service(
     chat_service: Any,
     session: Any,
-    target: str,
-    task_message: str,
-    workspace: str | None,
-    depth: int,
+    turn: _ChildTurn,
 ) -> TaskExecutionResult:
     """Run the child as a normal ChatService turn so resume works on it.
 
     Args:
         chat_service: The process ChatService (registry, buffer, event bus).
         session: The child session created for this task.
-        target: Agent key the child runs as.
-        task_message: User message starting the child turn.
-        workspace: Workspace directory for the turn, if any.
-        depth: Spawn depth the child delegates under.
+        turn: Child turn arguments and inherited parent route.
 
     Returns:
         The terminal task result with accumulated text as the result.
@@ -173,9 +223,12 @@ async def _execute_via_chat_service(
         )
     request = ChatRequest(
         session_id=session.id,
-        message=task_message,
-        agent_key=target,
-        workspace_dir=workspace,
+        message=turn.task_message,
+        agent_key=turn.target,
+        workspace_dir=turn.workspace,
+        provider=turn.provider,
+        model=turn.model,
+        reasoning_effort=turn.reasoning_effort,
     )
     result = ""
     saw_input_required = False
@@ -183,7 +236,7 @@ async def _execute_via_chat_service(
     try:
         async for part in iter_parts(
             chat_service.chat_stream_ai_sdk(
-                request, is_sub_agent=True, spawn_depth=depth
+                request, is_sub_agent=True, spawn_depth=turn.depth
             )
         ):
             kind = part.get("type")

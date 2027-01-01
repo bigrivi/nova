@@ -236,6 +236,24 @@ ACP-managed 服务器使用带逐请求元数据的无状态 MCP 2026-07-28 请�
 `initialize` 握手。工具命名为 `mcp__<server>__<tool>`，在 close/delete 时清理。客户端注册的
 MCP 定义不会写入 Nova 用户配置。
 
+### 后台任务与子 Agent 自动唤醒 {#protocol-auto-wake}
+
+分离运行的后台任务（子 Agent、后台 shell 命令、`code_run`）由 Nova 共享的后台任务运行时
+统一跟踪。任务结束后，Nova 会向所属父会话注入合并后的 headless 唤醒轮次，并把任务结果带回
+父会话。
+
+对于仍处于打开状态的 ACP 会话，即使最初的 `session/prompt` 已经返回 `end_turn`，自动唤醒
+轮次中的更新仍会通过普通 `session/update` 通知推送给客户端；保持 ACP 连接打开即可接收。
+用户在后台唤醒 turn 执行期间发送新 prompt 时，用户 prompt 会抢占该 headless turn；排队中的
+唤醒会等待会话空闲并合并处理。
+
+- 后台 turn 中的工具审批仍通过 `session/request_permission` 发送。
+- 后台 turn 中的 `ask_user` 会以文本形式显示，不会进入 elicitation 追问循环；用户可再发送
+  一条 prompt 继续会话。
+- 会话关闭、删除或归档时会取消其活跃 turn，并清理 ACP 适配层中的后台状态；不再处于当前
+  ACP 连接打开状态的会话，其排队唤醒会被跳过。
+- ACP 暂不发送 `subagent_update` 或子会话过程更新，只转发父会话自动唤醒轮次的更新。
+
 ### 已知边界 {#protocol-boundaries}
 
 - Nova 只实现 ACP stdio 传输，不内置 ACP remote/HTTP 传输。

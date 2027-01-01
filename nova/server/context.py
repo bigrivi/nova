@@ -27,6 +27,7 @@ from nova.tasks.manager import BackgroundTaskManager, get_background_task_manage
 if TYPE_CHECKING:
     from nova.db import DataSourceProtocol
     from nova.scheduler.service import SchedulerService
+    from nova.server.auto_wake import TaskAutoWake
     from nova.speech.service import SpeechService
     from nova.tasks.models import TaskRecord
     from nova.tts.service import TTSService
@@ -60,7 +61,7 @@ class AppContext:
         chat_service: The turn path; owns the session service.
         speech_service: Speech endpoints, rebuilt inputs on reload.
         scheduler: The cron-like tick loop, or None when it failed to start.
-        wake_scheduler: Wakes a session when its background task finishes.
+        auto_wake: Wakes a session when its background task finishes.
         uvicorn_server: The server object, set by whoever serves the app.
     """
 
@@ -76,7 +77,7 @@ class AppContext:
     data_source: DataSourceProtocol | None = None
     scheduler: SchedulerService | None = None
     loop_handler: object | None = None
-    wake_scheduler: object | None = None
+    auto_wake: TaskAutoWake | None = None
     uvicorn_server: object | None = None
 
     @property
@@ -137,66 +138,13 @@ def build_context(settings: Settings) -> AppContext:
     )
     # Push task lifecycle instead of letting the client poll /api/tasks.
     task_manager.set_listener(context.publish_task)
-    _wire_task_autowake(context)
+    from nova.server.auto_wake import TaskAutoWake
+
+    auto_wake = TaskAutoWake(chat_service, task_manager=task_manager)
+    auto_wake.start()
+    context.auto_wake = auto_wake
 
     from nova.server.service_ref import set_chat_service_provider
 
     set_chat_service_provider(lambda: context.chat_service)
     return context
-
-
-def _wire_task_autowake(context: AppContext) -> None:
-    """Wake a session when one of its background tasks finishes.
-
-    Every background task (sub-agent, shell, code_run) routes its terminal result
-    back into the owning conversation as a coalesced headless turn, so the model
-    is notified instead of having to poll.
-    """
-    from nova.server.headless_turn import start_headless_turn
-    from nova.server.wake_scheduler import WakeScheduler
-    from nova.tasks.models import TERMINAL_STATUSES
-
-    async def _start_turn(parent_id: str, text: str, metadata: dict) -> bool:
-        return await start_headless_turn(
-            context.chat_service, parent_id, text, metadata
-        )
-
-    async def _wait_free(parent_id: str) -> None:
-        await context.request_registry.wait_free(parent_id)
-
-    scheduler = WakeScheduler(start_turn=_start_turn, wait_free=_wait_free)
-    context.wake_scheduler = scheduler
-
-    def _wrap(record: TaskRecord) -> str:
-        done = record.status == "succeeded"
-        body = (
-            (record.output_tail or record.result or "").strip()
-            if done
-            else (record.error or "")
-        )
-        if record.kind == "subagent":
-            target = record.metadata.get("target", "?")
-            return f"[subagent:{target} status={'done' if done else 'error'}]\n{body}"
-        exit_note = f" exit={record.exit_code}" if record.exit_code is not None else ""
-        if record.metadata.get("monitor"):
-            return (
-                f"[monitor task_id={record.task_id} label={record.label} "
-                f"status={record.status}{exit_note}]\n{body}"
-            )
-        return f"[background {record.label} status={record.status}{exit_note}]\n{body}"
-
-    def _on_complete(record: TaskRecord) -> None:
-        # Foreground results already returned to the model synchronously; only
-        # detached (background) tasks need a wake.
-        if not record.background or record.status not in TERMINAL_STATUSES:
-            return
-        if not record.session_id:
-            return
-        if record.kind == "scheduled_run":
-            # A scheduled turn already ran inside its session via
-            # start_headless_turn; waking it again would inject a second,
-            # redundant turn narrating its own result.
-            return
-        scheduler.enqueue(record.session_id, record.task_id, _wrap(record))
-
-    context.background_task_manager.set_completion_listener(_on_complete)

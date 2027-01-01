@@ -647,17 +647,26 @@ async def build_agent(
             "Set one via /create-agent or the agent's IDENTITY.md frontmatter."
         )
 
-    resolved_effort = _resolve_effort(
-        settings=settings,
-        provider=resolved_provider,
-        model=resolved_model,
-        requested=reasoning_effort,
-        session_effort=session_route.get("reasoning_effort"),
-        # A sub-agent inherits the caller's level rather than the agent's
-        # default: it was not chosen with this agent in mind.
-        agent_effort=profile_effort
-        or (None if is_sub_agent else definition.reasoning_effort),
-    )
+    if is_sub_agent:
+        # Explicit profile / definition effort wins; otherwise inherit the
+        # caller's (parent session) effort, then the model's configured default.
+        resolved_effort = _resolve_effort(
+            settings=settings,
+            provider=resolved_provider,
+            model=resolved_model,
+            requested=profile_effort or definition.reasoning_effort or reasoning_effort,
+            session_effort=None,
+            agent_effort=None,
+        )
+    else:
+        resolved_effort = _resolve_effort(
+            settings=settings,
+            provider=resolved_provider,
+            model=resolved_model,
+            requested=reasoning_effort,
+            session_effort=session_route.get("reasoning_effort"),
+            agent_effort=profile_effort or definition.reasoning_effort,
+        )
 
     allowed_tools = resolve_allowed_tools(definition)
     # A read-only agent may still be given the shell for inspection. The flag

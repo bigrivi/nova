@@ -116,22 +116,6 @@ _extract_session_id = extract_session_id_from_chunk
 _normalize_session_chunk = normalize_session_chunk_for_session
 
 
-async def _take_over_headless(registry: RequestRegistry, session_id: str) -> bool:
-    """Steal *session_id* from a headless turn for an arriving user message.
-
-    A user message wins over a background turn (auto-wake, scheduled, goal
-    resume) nobody is watching; a colliding user turn is not touched and the
-    caller keeps its 409 path.
-
-    Returns:
-        True when the slot is now reserved for the user turn.
-    """
-    if not await registry.interrupt_if_headless(session_id):
-        return False
-    await registry.wait_free(session_id)
-    return await registry.try_register(session_id, _RESERVED)
-
-
 async def park_detached_stream_session(
     registry: RequestRegistry | None, session_id: str | None
 ) -> None:
@@ -373,9 +357,7 @@ class ChatStreamOrchestrator:
                     raise HTTPException(status_code=429, detail=str(error)) from error
 
         if chat_request.session_id and registry is not None:
-            taken = await registry.try_register(chat_request.session_id, _RESERVED)
-            if not taken:
-                taken = await _take_over_headless(registry, chat_request.session_id)
+            taken = await registry.acquire_user_slot(chat_request.session_id)
             if not taken:
                 raise HTTPException(
                     status_code=409,
