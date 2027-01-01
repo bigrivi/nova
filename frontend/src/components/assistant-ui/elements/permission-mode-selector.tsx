@@ -4,7 +4,7 @@ import {
     Ban,
     Check,
     ChevronDown,
-    Hand,
+    CircleHelp,
     PencilLine,
     type LucideIcon,
 } from "lucide-react";
@@ -25,9 +25,9 @@ import {
     type PermissionMode,
 } from "@/stores/permission-store";
 
-/** One verb per mode: stop-and-ask, let edits through, refuse outright. */
+/** One verb per mode: ask first, let edits through, refuse outright. */
 const MODE_ICONS: Record<PermissionMode, LucideIcon> = {
-    ask: Hand,
+    ask: CircleHelp,
     acceptEdits: PencilLine,
     dontAsk: Ban,
 };
