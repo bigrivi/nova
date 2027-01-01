@@ -140,6 +140,32 @@ class UpdateSessionPinnedRequest(BaseModel):
     pinned: bool
 
 
+class SessionArchiveRequest(BaseModel):
+    archived: bool
+
+
+class PlanStep(BaseModel):
+    """One execution-plan step as stored for a root session."""
+
+    id: str
+    content: str = ""
+    status: str = "pending"
+    deps: list[str] = Field(default_factory=list)
+    owner: str | None = None
+    write_scope: list[str] = Field(default_factory=list)
+    verify: str | None = None
+    note: str | None = None
+    updated_at: int | None = None
+
+
+class SessionPlanResponse(BaseModel):
+    """The root session's plan, resolved from any session in its tree."""
+
+    root_session_id: str
+    goal: str = ""
+    steps: list[PlanStep] = Field(default_factory=list)
+
+
 class DirectoryEntry(BaseModel):
     name: str
     path: str

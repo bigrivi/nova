@@ -20,7 +20,9 @@ from nova.server.schemas import (
     MessageCursor,
     MessageListResponse,
     MessageRecord,
+    PlanStep,
     SessionListResponse,
+    SessionPlanResponse,
     SessionSearchHit,
     SessionSearchResponse,
     SessionSummary,
@@ -835,6 +837,44 @@ class SessionService:
         data_source = await self._get_data_source()
         return await data_source.set_session_route(
             session_id, provider, model, reasoning_effort
+        )
+
+    async def plan(self, session_id: str) -> SessionPlanResponse:
+        """The stored plan for the root session *session_id* belongs to.
+
+        Plans live on the root session, so a subagent id walks its
+        ``parent_id`` chain to the root. A missing parent link or a cycle
+        stops the walk at the last known session, matching the plan tools.
+
+        Args:
+            session_id: Any session in the tree, root or subagent.
+
+        Returns:
+            ``{"root_session_id", "goal", "steps"}``; an empty plan when the
+            root has never written one.
+
+        Raises:
+            FileNotFoundError: when *session_id* does not exist.
+        """
+        data_source = await self._get_data_source()
+        record = await data_source.get_session(session_id)
+        if record is None:
+            raise FileNotFoundError(f"Session {session_id} not found")
+        root_id = str(record["id"])
+        seen = {root_id}
+        parent_id = record.get("parent_id")
+        while parent_id and parent_id not in seen:
+            seen.add(str(parent_id))
+            row = await data_source.get_session(parent_id)
+            if row is None:
+                break
+            root_id = str(row["id"])
+            parent_id = row.get("parent_id")
+        plan = await data_source.get_plan(root_id)
+        return SessionPlanResponse(
+            root_session_id=root_id,
+            goal=str(plan.get("goal", "")),
+            steps=[PlanStep.model_validate(step) for step in plan.get("steps", [])],
         )
 
     async def get_context(

@@ -48,12 +48,14 @@ ROUTES = {
     "GET /api/pending",
     # sessions
     "GET /api/sessions",
+    "GET /api/sessions/search",
     "PATCH /api/sessions/{session_id}",
     "DELETE /api/sessions/{session_id}",
     "GET /api/sessions/{session_id}/messages",
     "GET /api/sessions/{session_id}/export",
     "POST /api/sessions/{session_id}/messages/{message_id}/edit",
     "GET /api/sessions/{session_id}/context",
+    "GET /api/sessions/{session_id}/plan",
     "GET /api/stats",
     "POST /api/sessions/{session_id}/fork",
     "POST /api/sessions/{session_id}/btw",
@@ -61,6 +63,7 @@ ROUTES = {
     "GET /api/sessions/{session_id}/checkpoints",
     "POST /api/sessions/{session_id}/checkpoints/{checkpoint_id}/restore",
     "PUT /api/sessions/{session_id}/pinned",
+    "PUT /api/sessions/{session_id}/archived",
     "PUT /api/sessions/{session_id}/project",
     "PUT /api/sessions/{session_id}/workspace",
     "GET /api/sessions/{session_id}/goal",
@@ -71,6 +74,7 @@ ROUTES = {
     "GET /api/sessions/{session_id}/route",
     "PUT /api/sessions/{session_id}/route",
     "GET /api/sessions/{session_id}/pending",
+    "GET /api/workspace/files",
     # projects
     "GET /api/projects",
     "POST /api/projects",
@@ -236,6 +240,7 @@ def test_the_chat_surface_keeps_its_wire_contract(schema):
         "POST /api/chat/interrupt",
         "GET /api/chat/stream/status",
         "GET /api/sessions",
+    "GET /api/sessions/search",
         "GET /api/sessions/{session_id}/messages",
     ):
         assert route in operations, route

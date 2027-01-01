@@ -616,6 +616,11 @@
         false
       ],
       [
+        "archived",
+        "query",
+        false
+      ],
+      [
         "workspace_dir",
         "query",
         false
@@ -627,6 +632,35 @@
         [
           "application/json",
           "#/components/schemas/SessionListResponse"
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
+        ]
+      ]
+    }
+  },
+  "GET /api/sessions/search": {
+    "parameters": [
+      [
+        "limit",
+        "query",
+        false
+      ],
+      [
+        "q",
+        "query",
+        false
+      ]
+    ],
+    "request": [],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "#/components/schemas/SessionSearchResponse"
         ]
       ],
       "422": [
@@ -838,6 +872,30 @@
       ]
     }
   },
+  "GET /api/sessions/{session_id}/plan": {
+    "parameters": [
+      [
+        "session_id",
+        "path",
+        true
+      ]
+    ],
+    "request": [],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "#/components/schemas/SessionPlanResponse"
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
+        ]
+      ]
+    }
+  },
   "GET /api/sessions/{session_id}/route": {
     "parameters": [
       [
@@ -1034,6 +1092,40 @@
         [
           "application/json",
           "array"
+        ]
+      ]
+    }
+  },
+  "GET /api/workspace/files": {
+    "parameters": [
+      [
+        "limit",
+        "query",
+        false
+      ],
+      [
+        "q",
+        "query",
+        false
+      ],
+      [
+        "workspace_dir",
+        "query",
+        false
+      ]
+    ],
+    "request": [],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "#/components/schemas/WorkspaceFilesResponse"
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
         ]
       ]
     }
@@ -2071,6 +2163,32 @@
         [
           "application/json",
           null
+        ]
+      ]
+    }
+  },
+  "PUT /api/sessions/{session_id}/archived": {
+    "parameters": [
+      [
+        "session_id",
+        "path",
+        true
+      ]
+    ],
+    "request": [
+      "application/json"
+    ],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          "#/components/schemas/SessionActionResponse"
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
         ]
       ]
     }

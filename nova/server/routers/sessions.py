@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -29,7 +30,9 @@ from nova.server.schemas import (
     MessageRecord,
     RenameSessionRequest,
     SessionActionResponse,
+    SessionArchiveRequest,
     SessionListResponse,
+    SessionPlanResponse,
     SessionRouteResponse,
     SessionSearchResponse,
     UpdateSessionPinnedRequest,
@@ -130,10 +133,23 @@ async def sessions(
     sessions: SessionService = Depends(get_session_service),
     agent_key: str | None = None,
     workspace_dir: str | None = None,
+    archived: Literal["exclude", "include", "only"] = "exclude",
 ) -> SessionListResponse:
+    """List sessions, excluding archived ones by default.
+
+    Args:
+        agent_key: Restrict to sessions of this agent.
+        workspace_dir: Restrict to sessions working in this directory.
+        archived: ``exclude`` (default) hides archived sessions, ``only``
+            returns just archived ones, ``include`` returns both.
+
+    Returns:
+        Session summaries ordered newest first.
+    """
     return await sessions.list_sessions(
         agent_key=agent_key,
         workspace_dir=workspace_dir,
+        archived=archived,
     )
 
 
@@ -398,6 +414,30 @@ async def stats(
         raise HTTPException(status_code=404, detail=str(error)) from error
 
 
+@router.get("/api/sessions/{session_id}/plan", response_model=SessionPlanResponse)
+async def session_plan(
+    session_id: str,
+    sessions: SessionService = Depends(get_session_service),
+) -> SessionPlanResponse:
+    """Read the execution plan of this session's root.
+
+    A subagent session id resolves to its root's plan.
+
+    Args:
+        session_id: Root or subagent session id.
+
+    Returns:
+        The root session id, goal, and steps (empty when no plan exists).
+
+    Raises:
+        HTTPException: 404 when the session does not exist.
+    """
+    try:
+        return await sessions.plan(session_id)
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
 @router.get("/api/sessions/{session_id}/context")
 async def session_context(
     session_id: str,
@@ -469,6 +509,30 @@ async def set_session_pinned(
     if not updated:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
     return SessionActionResponse(status="pinned_updated", session_id=session_id)
+
+
+@router.put("/api/sessions/{session_id}/archived", response_model=SessionActionResponse)
+async def set_session_archived(
+    session_id: str,
+    body: SessionArchiveRequest,
+    sessions: SessionService = Depends(get_session_service),
+) -> SessionActionResponse:
+    """Archive or unarchive a session.
+
+    Args:
+        session_id: Session to update.
+        body: Desired archived state.
+
+    Returns:
+        Action response with status ``archived_updated``.
+
+    Raises:
+        HTTPException: 404 when the session does not exist.
+    """
+    updated = await sessions.set_session_archived(session_id, body.archived)
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
+    return SessionActionResponse(status="archived_updated", session_id=session_id)
 
 
 @router.put("/api/sessions/{session_id}/project", response_model=SessionActionResponse)
