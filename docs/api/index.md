@@ -677,6 +677,9 @@ Response (`MemoryActionResponse`):
 
 ## ACP Agent (`nova acp`)
 
+See [ACP Agent](../acp/index.md) for the full setup guide, VS Code ACP Client
+configuration, and complete protocol coverage.
+
 Nova can also run as an **Agent Client Protocol** agent over JSON-RPC stdio
 instead of HTTP:
 

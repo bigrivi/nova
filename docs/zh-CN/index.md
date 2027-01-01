@@ -23,6 +23,10 @@ Nova 是一个跑在本地的个人 AI Agent。它运行在你的机器上，用
 
 - [快速上手](getting-started/quickstart.md) ：用 `nova web` 启动 Web 界面
 
+## ACP Agent
+
+- [ACP Agent](acp/index.md) ：通过 Agent Client Protocol 运行 Nova，并在 VS Code ACP Client 中使用
+
 ## API
 
 - [服务端 API](api/index.md) ：HTTP API、SSE 流式协议，以及前端是如何托管的

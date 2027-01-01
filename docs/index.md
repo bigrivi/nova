@@ -24,6 +24,10 @@ execute code, browse the web, search files, run shell commands, and more.
 
 - [Quickstart](getting-started/quickstart.md) -- start the web UI with `nova web`
 
+## ACP Agent
+
+- [ACP Agent](acp/index.md) -- run Nova over Agent Client Protocol and use it from VS Code ACP Client
+
 ## API
 
 - [Server API](api/index.md) -- HTTP API, SSE streaming contract, and how the frontend is served

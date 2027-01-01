@@ -709,6 +709,8 @@ builtin Agent 不能删除（`400`）；只存在于 project 作用域的 Agent 
 
 ## ACP Agent（`nova acp`）
 
+完整用法、VS Code ACP Client 配置和协议覆盖见 [ACP Agent](../acp/index.md)。
+
 Nova 也可以作为 **Agent Client Protocol** Agent 通过 JSON-RPC stdio 运行，而不只是 HTTP：
 
 ```bash
