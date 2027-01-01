@@ -23,8 +23,21 @@ export type QueuedItem = {
     steerId?: string;
 };
 
+/**
+ * Steer deliveries that arrived before their bubble was enqueued: the POST
+ * response (which mints the bubble) can lose the race against the very next
+ * step boundary draining the inbox. A delivery leaves credit here, and an
+ * enqueue that matches the credit is swallowed instead of drawing a bubble
+ * that would never be reconciled.
+ */
+type SteerCredit = {
+    ids: string[];
+    count: number;
+};
+
 type QueueStore = {
     byThread: Record<string, QueuedItem[]>;
+    steerCredits: Record<string, SteerCredit>;
     enqueue: (
         threadId: string,
         item: Omit<QueuedItem, "id">,
@@ -39,6 +52,29 @@ type QueueStore = {
     clearThread: (threadId: string) => void;
     clearAll: () => void;
 };
+
+const MAX_CREDITED_IDS = 64;
+
+function withCredit(
+    credits: Record<string, SteerCredit>,
+    threadId: string,
+    patch: SteerCredit,
+): Record<string, SteerCredit> {
+    const next = { ...credits };
+    if (patch.ids.length > 0 || patch.count > 0) {
+        next[threadId] = patch;
+    } else {
+        delete next[threadId];
+    }
+    return next;
+}
+
+function lastCredit(
+    credits: Record<string, SteerCredit>,
+    threadId: string,
+): SteerCredit {
+    return credits[threadId] ?? { ids: [], count: 0 };
+}
 
 /** Replace one thread's queue, deleting the key when it drains to empty. */
 function withQueue(
@@ -63,8 +99,40 @@ function withQueue(
  */
 export const useQueueStore = create<QueueStore>()((set, get) => ({
     byThread: {},
+    steerCredits: {},
     enqueue: (threadId, item) => {
         const id = randomId();
+        if (item.steer) {
+            const credits = get().steerCredits;
+            const credit = credits[threadId];
+            if (credit) {
+                const byId =
+                    item.steerId !== undefined
+                        ? credit.ids.indexOf(item.steerId)
+                        : -1;
+                if (byId !== -1) {
+                    const ids = credit.ids.filter((_, at) => at !== byId);
+                    set((state) => ({
+                        steerCredits: withCredit(
+                            state.steerCredits,
+                            threadId,
+                            { ids, count: credit.count },
+                        ),
+                    }));
+                    return id;
+                }
+                if (credit.count > 0) {
+                    set((state) => ({
+                        steerCredits: withCredit(
+                            state.steerCredits,
+                            threadId,
+                            { ids: credit.ids, count: credit.count - 1 },
+                        ),
+                    }));
+                    return id;
+                }
+            }
+        }
         const queued: QueuedItem = { ...item, id };
         set((state) => ({
             byThread: {
@@ -114,21 +182,39 @@ export const useQueueStore = create<QueueStore>()((set, get) => ({
                     ),
             );
             let byThread = state.byThread;
+            const matched = new Set<string>();
             for (const key of targets) {
                 const queue = byThread[key] ?? [];
-                byThread = withQueue(
-                    byThread,
-                    key,
-                    queue.filter(
-                        (item) =>
-                            item.steerId === undefined ||
-                            !doomed.has(item.steerId),
-                    ),
-                );
+                const kept = queue.filter((item) => {
+                    if (item.steerId !== undefined && doomed.has(item.steerId)) {
+                        matched.add(item.steerId);
+                        return false;
+                    }
+                    return true;
+                });
+                if (kept.length !== queue.length) {
+                    byThread = withQueue(byThread, key, kept);
+                }
             }
-            return byThread === state.byThread
-                ? state
-                : { byThread };
+            // A delivery with no bubble yet leaves credit for its enqueue.
+            const unmatched = ids.filter((id) => !matched.has(id));
+            let steerCredits = state.steerCredits;
+            if (unmatched.length > 0) {
+                const credit = lastCredit(state.steerCredits, threadId);
+                steerCredits = withCredit(state.steerCredits, threadId, {
+                    ids: [...credit.ids, ...unmatched].slice(
+                        -MAX_CREDITED_IDS,
+                    ),
+                    count: credit.count,
+                });
+            }
+            if (
+                byThread === state.byThread &&
+                steerCredits === state.steerCredits
+            ) {
+                return state;
+            }
+            return { byThread, steerCredits };
         });
     },
     dropSteerPending: (threadId, count) => {
@@ -146,22 +232,38 @@ export const useQueueStore = create<QueueStore>()((set, get) => ({
                 : Object.keys(state.byThread).find((candidate) =>
                       hasSteer(state.byThread[candidate] ?? []),
                   );
-            if (!key) {
-                return state;
-            }
-            const queue = state.byThread[key] ?? [];
-            let remaining = count;
-            const kept = queue.filter((item) => {
-                if (item.steer && remaining > 0) {
-                    remaining -= 1;
-                    return false;
+            let byThread = state.byThread;
+            let dropped = 0;
+            if (key) {
+                const queue = state.byThread[key] ?? [];
+                const kept = queue.filter((item) => {
+                    if (item.steer && dropped < count) {
+                        dropped += 1;
+                        return false;
+                    }
+                    return true;
+                });
+                if (dropped > 0) {
+                    byThread = withQueue(byThread, key, kept);
                 }
-                return true;
-            });
-            if (kept.length === queue.length) {
+            }
+            // Deliveries without a bubble yet become credit for later enqueues.
+            let steerCredits = state.steerCredits;
+            const leftover = count - dropped;
+            if (leftover > 0) {
+                const credit = lastCredit(state.steerCredits, threadId);
+                steerCredits = withCredit(state.steerCredits, threadId, {
+                    ids: credit.ids,
+                    count: credit.count + leftover,
+                });
+            }
+            if (
+                byThread === state.byThread &&
+                steerCredits === state.steerCredits
+            ) {
                 return state;
             }
-            return { byThread: withQueue(state.byThread, key, kept) };
+            return { byThread, steerCredits };
         });
     },
     removeItem: (threadId, id) =>
@@ -181,12 +283,17 @@ export const useQueueStore = create<QueueStore>()((set, get) => ({
         }),
     clearThread: (threadId) =>
         set((state) => {
-            if (!(threadId in state.byThread)) {
+            if (
+                !(threadId in state.byThread) &&
+                !(threadId in state.steerCredits)
+            ) {
                 return state;
             }
             const next = { ...state.byThread };
             delete next[threadId];
-            return { byThread: next };
+            const credits = { ...state.steerCredits };
+            delete credits[threadId];
+            return { byThread: next, steerCredits: credits };
         }),
-    clearAll: () => set({ byThread: {} }),
+    clearAll: () => set({ byThread: {}, steerCredits: {} }),
 }));

@@ -145,6 +145,35 @@ describe("queue store", () => {
         );
     });
 
+    it("swallows a steer bubble whose delivery arrived before it was enqueued", () => {
+        const store = useQueueStore.getState();
+        // Frame beats the POST response: count-based delivery first.
+        store.dropSteerPending("t1", 1);
+        store.enqueue("t1", { text: "late", steer: true, steerId: "srv-1" });
+        expect(useQueueStore.getState().byThread.t1).toBeUndefined();
+        // Credit is spent; the next steer badge renders normally.
+        store.enqueue("t1", { text: "next", steer: true, steerId: "srv-2" });
+        expect(useQueueStore.getState().byThread.t1?.map((i) => i.text)).toEqual(
+            ["next"],
+        );
+
+        // Same race along the id path (wake frames carry inbox ids).
+        store.dropSteerByIds("t1", ["srv-9"]);
+        store.enqueue("t1", { text: "late-id", steer: true, steerId: "srv-9" });
+        expect(useQueueStore.getState().byThread.t1?.map((i) => i.text)).toEqual(
+            ["next"],
+        );
+        // Existing steer bubble is dropped by a count delivery, no credit left.
+        store.dropSteerPending("t1", 1);
+        expect(useQueueStore.getState().byThread.t1).toBeUndefined();
+        // Credit only affects steer enqueues, never plain queued messages.
+        store.dropSteerPending("t1", 1);
+        store.enqueue("t1", { text: "plain" });
+        expect(useQueueStore.getState().byThread.t1?.map((i) => i.text)).toEqual(
+            ["plain"],
+        );
+    });
+
     it("clearAll empties every thread", () => {
         const store = useQueueStore.getState();
         store.enqueue("t1", { text: "one" });
