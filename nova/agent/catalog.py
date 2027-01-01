@@ -339,7 +339,7 @@ def _parse_definition(
         fields = parsed.fields
         if "name" in fields and parsed.name:
             name = parsed.name
-        if "description" in fields:
+        if "description" in fields and parsed.description:
             description = parsed.description
         if "mode" in fields:
             mode = parsed.mode
