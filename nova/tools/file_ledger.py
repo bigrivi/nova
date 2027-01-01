@@ -148,6 +148,18 @@ def _stale_error(path: Path) -> str:
     )
 
 
+def _check_overwrite_entry(path: Path, current: LedgerEntry) -> str | None:
+    entry = _ledger.get(_key(path))
+    if entry is not None and entry.sha256 != current.sha256:
+        return _stale_error(path)
+    if entry is None or not entry.complete:
+        return (
+            f"Refusing to overwrite {path} without reading it first. "
+            "Read the whole file with the read tool, then retry the write."
+        )
+    return None
+
+
 def check_overwrite(path: Path) -> str | None:
     """Decide whether ``write`` may overwrite ``path``.
 
@@ -169,15 +181,22 @@ def check_overwrite(path: Path) -> str | None:
     current = _current_entry(path)
     if current is None:
         return None
-    entry = _ledger.get(_key(path))
-    if entry is not None and entry.sha256 != current.sha256:
-        return _stale_error(path)
-    if entry is None or not entry.complete:
-        return (
-            f"Refusing to overwrite {path} without reading it first. "
-            "Read the whole file with the read tool, then retry the write."
-        )
-    return None
+    return _check_overwrite_entry(path, current)
+
+
+def check_overwrite_bytes(path: Path, data: bytes) -> str | None:
+    """Decide whether ``write`` may overwrite a host-provided file.
+
+    Args:
+        path: File the host bridge is about to overwrite.
+        data: Complete current contents read from the host.
+
+    Returns:
+        None when the overwrite may proceed, else an error message.
+    """
+    if len(data) > MAX_LEDGER_BYTES:
+        return None
+    return _check_overwrite_entry(path, _entry(data, True))
 
 
 def check_stale(path: Path) -> str | None:
@@ -200,6 +219,24 @@ def check_stale(path: Path) -> str | None:
     if current is None:
         return None
     if entry.sha256 != current.sha256:
+        return _stale_error(path)
+    return None
+
+
+def check_stale_bytes(path: Path, data: bytes) -> str | None:
+    """Decide whether ``edit`` may proceed on a host-provided file.
+
+    Args:
+        path: File ``edit`` is about to change.
+        data: Complete current contents read from the host.
+
+    Returns:
+        None when the edit may proceed, else a stale error message.
+    """
+    entry = _ledger.get(_key(path))
+    if entry is None:
+        return None
+    if entry.sha256 != _entry(data, True).sha256:
         return _stale_error(path)
     return None
 
@@ -240,7 +277,9 @@ __all__ = [
     "LedgerEntry",
     "atomic_write_text",
     "check_overwrite",
+    "check_overwrite_bytes",
     "check_stale",
+    "check_stale_bytes",
     "clear_for_tests",
     "ledger_entry",
     "record_read",

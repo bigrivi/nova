@@ -28,6 +28,18 @@ from nova.session.manager import get_session_manager
 log = logging.getLogger(__name__)
 
 
+def _normalize_directories(
+    workspace: str, directories: list[str] | None
+) -> tuple[str, ...]:
+    resolved: list[str] = []
+    for item in directories or []:
+        path = Path(item).expanduser()
+        if not path.is_absolute():
+            path = Path(workspace) / path
+        resolved.append(str(path.resolve()))
+    return tuple(resolved)
+
+
 class SessionsMixin(AcpAgentBase):
     """Implement ACP session management methods."""
 
@@ -41,8 +53,9 @@ class SessionsMixin(AcpAgentBase):
         **kwargs: Any,
     ) -> NewSessionResponse:
         """Create a Nova session bound to the ACP workspace."""
-        del additional_directories, system_prompt, kwargs
+        del kwargs
         workspace = str(Path(cwd).expanduser().resolve())
+        directories = _normalize_directories(workspace, additional_directories)
         if mcp_servers:
             log.warning(
                 "ACP client passed %d MCP server(s); ACP-supplied MCP wiring "
@@ -59,6 +72,9 @@ class SessionsMixin(AcpAgentBase):
             provider=self._provider,
             model=self._model,
             reasoning_effort=self._reasoning_effort,
+            additional_directories=directories,
+            mcp_servers=tuple(mcp_servers or ()),
+            system_prompt=system_prompt,
         )
         apply_config_options(state, config_options)
         self._ensure_model_selection(state)
@@ -81,11 +97,12 @@ class SessionsMixin(AcpAgentBase):
         **kwargs: Any,
     ) -> LoadSessionResponse:
         """Load an existing persisted Nova session into this ACP connection."""
-        del mcp_servers, additional_directories, system_prompt, kwargs
+        del kwargs
         session = await get_session_manager().load_session(session_id)
         if session is None:
             raise RequestError.session_not_found(session_id)
         workspace = str(Path(cwd).expanduser().resolve())
+        directories = _normalize_directories(workspace, additional_directories)
         existing = self._sessions.get(session_id)
         if existing is None:
             existing = AcpSession(
@@ -94,9 +111,19 @@ class SessionsMixin(AcpAgentBase):
                 provider=self._provider,
                 model=self._model,
                 reasoning_effort=self._reasoning_effort,
+                additional_directories=directories,
+                mcp_servers=tuple(mcp_servers or ()),
+                system_prompt=system_prompt,
             )
             apply_config_options(existing, config_options)
             self._sessions[session_id] = existing
+        else:
+            if additional_directories is not None:
+                existing.additional_directories = directories
+            if mcp_servers is not None:
+                existing.mcp_servers = tuple(mcp_servers)
+            if system_prompt is not None:
+                existing.system_prompt = system_prompt
         self._ensure_model_selection(existing)
         await self._emit_history(session_id, existing.cwd)
         await self._emit_plan(session_id)
@@ -211,7 +238,7 @@ class SessionsMixin(AcpAgentBase):
         **kwargs: Any,
     ) -> ForkSessionResponse:
         """Fork a Nova session and register the copy with this connection."""
-        del additional_directories, mcp_servers, system_prompt, kwargs
+        del kwargs
         try:
             result = await self._session_service().fork_session(
                 session_id, message_id=cursor_id
@@ -223,6 +250,11 @@ class SessionsMixin(AcpAgentBase):
         new_id = str(result["session_id"])
         source = self._sessions.get(session_id)
         workspace = str(Path(cwd).expanduser().resolve())
+        directories = (
+            _normalize_directories(workspace, additional_directories)
+            if additional_directories is not None
+            else (source.additional_directories if source else ())
+        )
         state = AcpSession(
             cwd=workspace,
             agent_key=source.agent_key if source else self._agent_key,
@@ -232,6 +264,17 @@ class SessionsMixin(AcpAgentBase):
             reasoning_effort=source.reasoning_effort
             if source
             else self._reasoning_effort,
+            additional_directories=directories,
+            mcp_servers=(
+                tuple(mcp_servers)
+                if mcp_servers is not None
+                else (source.mcp_servers if source else ())
+            ),
+            system_prompt=(
+                system_prompt
+                if system_prompt is not None
+                else getattr(source, "system_prompt", None)
+            ),
         )
         apply_config_options(state, config_options)
         self._ensure_model_selection(state)

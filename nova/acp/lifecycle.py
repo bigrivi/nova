@@ -16,11 +16,14 @@ from acp.schema import (
     SessionForkCapabilities,
     SessionListCapabilities,
     SessionOptionsCapabilities,
+    SessionResumeCapabilities,
     SessionTitleCapabilities,
 )
 
 from nova.acp.base import AcpAgentBase
 from nova.acp.elicitation import supports_form_elicitation
+from nova.acp.fs_bridge import client_fs_capabilities
+from nova.acp.terminal_bridge import client_terminal_capability
 from nova.version import __version__
 
 
@@ -41,6 +44,10 @@ class LifecycleMixin(AcpAgentBase):
         """
         del protocol_version, client_info, kwargs
         self._elicitation_form = supports_form_elicitation(client_capabilities)
+        self._client_fs_read, self._client_fs_write = client_fs_capabilities(
+            client_capabilities
+        )
+        self._client_terminal = client_terminal_capability(client_capabilities)
         return InitializeResponse(
             protocol_version=PROTOCOL_VERSION,
             agent_capabilities=AgentCapabilities(
@@ -54,6 +61,7 @@ class LifecycleMixin(AcpAgentBase):
                     options=SessionOptionsCapabilities(),
                     close=SessionCloseCapabilities(),
                     fork=SessionForkCapabilities(),
+                    resume=SessionResumeCapabilities(),
                     title=SessionTitleCapabilities(),
                 ),
             ),

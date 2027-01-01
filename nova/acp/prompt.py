@@ -23,10 +23,17 @@ from nova.acp.elicitation import (
     questions_from_payload,
 )
 from nova.acp.events import AcpEventTranslator
+from nova.acp.fs_bridge import AcpClientFileSystem
 from nova.acp.state import AcpSession
+from nova.acp.terminal_bridge import AcpClientTerminal
 from nova.server.ai_sdk_frames import iter_parts
 from nova.server.schemas import AttachmentData, ChatRequest
 from nova.settings import nova_home
+from nova.tools.client_fs import reset_active_client_fs, set_active_client_fs
+from nova.tools.client_terminal import (
+    reset_active_client_terminal,
+    set_active_client_terminal,
+)
 
 log = logging.getLogger(__name__)
 
@@ -54,7 +61,8 @@ class PromptMixin(AcpAgentBase):
         state = self._sessions.get(session_id)
         if state is None:
             raise RequestError.session_not_found(session_id)
-        if self._conn is None:
+        conn = self._conn
+        if conn is None:
             raise RequestError.internal_error(
                 {"message": "ACP connection not initialized"}
             )
@@ -62,6 +70,37 @@ class PromptMixin(AcpAgentBase):
         if not text.strip() and not attachments:
             raise RequestError.invalid_params({"prompt": "empty prompt"})
         text = expand_slash_command(text, Path(state.cwd), nova_home())
+        bridge = (
+            AcpClientFileSystem(
+                conn,
+                session_id,
+                can_read=self._client_fs_read,
+                can_write=self._client_fs_write,
+            )
+            if self._client_fs_read or self._client_fs_write
+            else None
+        )
+        token = set_active_client_fs(bridge)
+        terminal = (
+            AcpClientTerminal(conn, session_id, can_terminal=self._client_terminal)
+            if self._client_terminal
+            else None
+        )
+        terminal_token = set_active_client_terminal(terminal)
+        try:
+            return await self._run_prompt_turns(state, session_id, text, attachments)
+        finally:
+            reset_active_client_terminal(terminal_token)
+            reset_active_client_fs(token)
+
+    async def _run_prompt_turns(
+        self,
+        state: AcpSession,
+        session_id: str,
+        text: str,
+        attachments: list[AttachmentData],
+    ) -> PromptResponse:
+        """Run one or more Nova turns while streaming ACP updates."""
         async with state.lock:
             state.cancel.clear()
             turn_text = text

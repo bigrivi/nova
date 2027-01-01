@@ -15,6 +15,7 @@ from pathlib import Path
 from novakit.llm import ToolResult
 from novakit.tools.registry import tool
 
+from nova.tools.client_fs import active_client_fs
 from nova.tools.file_ledger import record_read
 from nova.tools.file_limits import MAX_TEXT_READ_BYTES
 from nova.tools.read_extract import (
@@ -100,68 +101,94 @@ async def read(
     filePath: str, offset: int | None = None, limit: int | None = None
 ) -> ToolResult:
     p = resolve_path(filePath)
-
-    if not p.exists():
-        return ToolResult(success=False, content=f"File not found: {filePath}")
-
-    if p.is_dir():
-        return ToolResult(success=False, content=f"Path is a directory: {filePath}")
-
     suffix = p.suffix.lower()
     complete = (offset is None or offset == 1) and limit is None
+    client_fs = active_client_fs()
+    use_client = (
+        client_fs is not None
+        and client_fs.can_read
+        and suffix not in BINARY_SUFFIXES
+        and suffix not in STRUCTURED_SUFFIXES
+    )
 
-    # stat + reads run in a thread: pulling a whole file into memory is
-    # blocking I/O that must not stall the event loop.
-    try:
-        size = await asyncio.to_thread(_file_size, p)
-    except OSError as e:
-        return ToolResult(success=False, content=f"Error reading file: {e}")
-
-    if suffix in BINARY_SUFFIXES:
-        return ToolResult(success=True, content=binary_line(suffix, size) + "\n")
-
-    if suffix in STRUCTURED_SUFFIXES:
-        if size > MAX_FORMAT_BYTES:
-            return ToolResult(
-                success=False,
-                content=(
-                    f"File too large to extract ({size} bytes; "
-                    f"limit {MAX_FORMAT_BYTES} bytes): {filePath}"
-                ),
-            )
+    if use_client and client_fs is not None:
         try:
-            data, lines = await asyncio.to_thread(_read_and_extract, p)
-        except ImportError:
-            return ToolResult(
-                success=True,
-                content=binary_line(
-                    suffix,
-                    size,
-                    missing_dep=missing_dep_name(suffix),
-                )
-                + "\n",
-            )
+            text = await client_fs.read_text_file(p)
+        except FileNotFoundError:
+            return ToolResult(success=False, content=f"File not found: {filePath}")
         except Exception as e:
             return ToolResult(success=False, content=f"Error reading file: {e}")
-        record_read(p, data, complete=complete)
-        start, chunk = _window(lines, offset, limit, cap=True)
-    else:
-        if size > MAX_TEXT_READ_BYTES:
+        data = text.encode("utf-8")
+        if len(data) > MAX_TEXT_READ_BYTES:
             return ToolResult(
                 success=False,
                 content=(
-                    f"File too large to read as text ({size} bytes; "
+                    f"File too large to read as text ({len(data)} bytes; "
                     f"limit {MAX_TEXT_READ_BYTES} bytes). "
                     f"Use grep or shell to inspect parts of it: {filePath}"
                 ),
             )
-        try:
-            data = await asyncio.to_thread(p.read_bytes)
-            lines = data.decode("utf-8", errors="replace").splitlines()
-        except Exception as e:
-            return ToolResult(success=False, content=f"Error reading file: {e}")
         record_read(p, data, complete=complete)
-        start, chunk = _window(lines, offset, limit, cap=False)
+        start, chunk = _window(text.splitlines(), offset, limit, cap=False)
+    else:
+        if not p.exists():
+            return ToolResult(success=False, content=f"File not found: {filePath}")
+
+        if p.is_dir():
+            return ToolResult(success=False, content=f"Path is a directory: {filePath}")
+
+        # stat + reads run in a thread: pulling a whole file into memory is
+        # blocking I/O that must not stall the event loop.
+        try:
+            size = await asyncio.to_thread(_file_size, p)
+        except OSError as e:
+            return ToolResult(success=False, content=f"Error reading file: {e}")
+
+        if suffix in BINARY_SUFFIXES:
+            return ToolResult(success=True, content=binary_line(suffix, size) + "\n")
+
+        if suffix in STRUCTURED_SUFFIXES:
+            if size > MAX_FORMAT_BYTES:
+                return ToolResult(
+                    success=False,
+                    content=(
+                        f"File too large to extract ({size} bytes; "
+                        f"limit {MAX_FORMAT_BYTES} bytes): {filePath}"
+                    ),
+                )
+            try:
+                data, lines = await asyncio.to_thread(_read_and_extract, p)
+            except ImportError:
+                return ToolResult(
+                    success=True,
+                    content=binary_line(
+                        suffix,
+                        size,
+                        missing_dep=missing_dep_name(suffix),
+                    )
+                    + "\n",
+                )
+            except Exception as e:
+                return ToolResult(success=False, content=f"Error reading file: {e}")
+            record_read(p, data, complete=complete)
+            start, chunk = _window(lines, offset, limit, cap=True)
+        else:
+            if size > MAX_TEXT_READ_BYTES:
+                return ToolResult(
+                    success=False,
+                    content=(
+                        f"File too large to read as text ({size} bytes; "
+                        f"limit {MAX_TEXT_READ_BYTES} bytes). "
+                        f"Use grep or shell to inspect parts of it: {filePath}"
+                    ),
+                )
+            try:
+                data = await asyncio.to_thread(p.read_bytes)
+                lines = data.decode("utf-8", errors="replace").splitlines()
+            except Exception as e:
+                return ToolResult(success=False, content=f"Error reading file: {e}")
+            record_read(p, data, complete=complete)
+            start, chunk = _window(lines, offset, limit, cap=False)
 
     if not chunk:
         return ToolResult(success=True, content="(empty file)")

@@ -10,7 +10,12 @@ from novakit.llm import ToolResult
 from novakit.tools.registry import tool
 
 from nova.tools.checkpoints import record_write
-from nova.tools.file_ledger import atomic_write_text, check_overwrite
+from nova.tools.client_fs import active_client_fs
+from nova.tools.file_ledger import (
+    atomic_write_text,
+    check_overwrite,
+    check_overwrite_bytes,
+)
 from nova.tools.file_ledger import record_write as ledger_record_write
 from nova.tools.file_limits import MAX_TEXT_READ_BYTES
 from nova.tools.file_locks import path_lock
@@ -76,34 +81,73 @@ def truncate_diff(diff_lines: list[str], limit: int = 80) -> tuple[list[str], in
 )
 async def write(content: str, filePath: str) -> ToolResult:
     p = resolve_path(filePath)
+    client_fs = active_client_fs()
+    use_client = client_fs is not None and client_fs.can_write
     async with path_lock(p):
         try:
-            is_new = not p.exists()
-
-            had_bom = False
-            if not is_new:
-                size = p.stat().st_size
-                if size > MAX_TEXT_READ_BYTES:
-                    return ToolResult(
-                        success=False,
-                        content=(
-                            f"Existing file too large to overwrite "
-                            f"({size} bytes; limit {MAX_TEXT_READ_BYTES} bytes). "
-                            "Use shell to modify it, or write in sections: "
-                            f"{filePath}"
-                        ),
-                    )
-                refusal = check_overwrite(p)
-                if refusal is not None:
-                    return ToolResult(success=False, content=refusal)
-                had_bom = (await asyncio.to_thread(p.read_bytes)).startswith(
-                    codecs.BOM_UTF8
-                )
-                old_content = await asyncio.to_thread(
-                    p.read_text, encoding="utf-8", errors="replace"
-                )
+            if use_client and client_fs is not None:
+                if client_fs.can_read:
+                    try:
+                        old_content = await client_fs.read_text_file(p)
+                        is_new = False
+                    except FileNotFoundError:
+                        old_content = ""
+                        is_new = True
+                    except Exception as e:
+                        return ToolResult(success=False, content=f"Error: {e}")
+                else:
+                    is_new = not p.exists()
+                    old_content = ""
+                    if not is_new:
+                        old_content = await asyncio.to_thread(
+                            p.read_text, encoding="utf-8", errors="replace"
+                        )
+                had_bom = (not is_new) and old_content.startswith("\ufeff")
+                if not is_new:
+                    size = len(old_content.encode("utf-8"))
+                    if size > MAX_TEXT_READ_BYTES:
+                        return ToolResult(
+                            success=False,
+                            content=(
+                                f"Existing file too large to overwrite "
+                                f"({size} bytes; limit {MAX_TEXT_READ_BYTES} bytes). "
+                                "Use shell to modify it, or write in sections: "
+                                f"{filePath}"
+                            ),
+                        )
+                    if client_fs.can_read:
+                        refusal = check_overwrite_bytes(p, old_content.encode("utf-8"))
+                    else:
+                        refusal = check_overwrite(p)
+                    if refusal is not None:
+                        return ToolResult(success=False, content=refusal)
             else:
-                old_content = ""
+                is_new = not p.exists()
+
+                had_bom = False
+                if not is_new:
+                    size = p.stat().st_size
+                    if size > MAX_TEXT_READ_BYTES:
+                        return ToolResult(
+                            success=False,
+                            content=(
+                                f"Existing file too large to overwrite "
+                                f"({size} bytes; limit {MAX_TEXT_READ_BYTES} bytes). "
+                                "Use shell to modify it, or write in sections: "
+                                f"{filePath}"
+                            ),
+                        )
+                    refusal = check_overwrite(p)
+                    if refusal is not None:
+                        return ToolResult(success=False, content=refusal)
+                    had_bom = (await asyncio.to_thread(p.read_bytes)).startswith(
+                        codecs.BOM_UTF8
+                    )
+                    old_content = await asyncio.to_thread(
+                        p.read_text, encoding="utf-8", errors="replace"
+                    )
+                else:
+                    old_content = ""
 
             # BOM survives an overwrite; the diff below still compares the
             # un-BOMMED texts so the marker cannot fake a first-line change.
@@ -111,9 +155,15 @@ async def write(content: str, filePath: str) -> ToolResult:
             if had_bom and not content.startswith("\ufeff"):
                 write_content = "\ufeff" + content
 
-            p.parent.mkdir(parents=True, exist_ok=True)
             record_write(p, None if is_new else old_content, write_content)
-            atomic_write_text(p, write_content, encoding="utf-8")
+            if use_client and client_fs is not None:
+                try:
+                    await client_fs.write_text_file(p, write_content)
+                except Exception as e:
+                    return ToolResult(success=False, content=f"Error: {e}")
+            else:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write_text(p, write_content, encoding="utf-8")
             ledger_record_write(p, write_content.encode("utf-8"))
 
             if is_new:

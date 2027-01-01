@@ -719,5 +719,7 @@ nova acp [--agent KEY] [--provider NAME] [--model NAME]
 - `initialize` 协商 ACP v1；`session/new` 创建绑定到客户端 `cwd` 的 Nova 会话；`session/prompt` 运行一轮 Nova 并向客户端流式发送 ACP `session/update`（消息块、思考块、工具调用及 edit diff）。支持文本、图片和嵌入式文本资源 prompt 内容块。
 - `session/request_permission` 桥接到 Nova 审批（allow once/always、reject）；`session/cancel` 中断当前轮次；Nova 权限模式映射为 ACP modes（`ask`、`acceptEdits`、`dontAsk`）；`configOptions` 通过 `session/set_config_option` 暴露并可切换 Nova 模型。
 - 客户端声明支持时，`ask_user` 使用 ACP form elicitation 收集答案并自动进入下一轮 Nova turn；不支持时以文本展示问题。
+- 客户端声明 `fs.readTextFile` / `fs.writeTextFile` 时，Nova 的 `read`、`edit`、`write` 工具通过 `fs/read_text_file`、`fs/write_text_file` 回调访问文件；否则使用本地 workspace。
+- 客户端声明 `terminal` 时，Nova 的 `shell` 工具通过 `terminal/create` 启动命令、`terminal/output` 轮询输出、`terminal/wait_for_exit` 等待退出，并在取消或完成后调用 `terminal/kill` 与 `terminal/release`。
 - `session/load` 与 `resume` 在返回前通过 `session/update` 回放持久化的用户/助手消息、图片、思考过程与工具调用；`list`、`close` 复用已持久化会话。日志写入 Nova 日志文件，不污染 stdout。
-- 暂不支持：ACP 客户端 `fs/*` / `terminal/*` 回调与 ACP 传入的 `mcpServers`；Nova 工具仍在服务端工作区执行。
+- 暂不支持：ACP 传入的 `mcpServers`。

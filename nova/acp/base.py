@@ -50,6 +50,9 @@ class AcpAgentBase:
         self._approval_manager = approval_manager
         self._conn: Client | None = None
         self._elicitation_form = False
+        self._client_fs_read = False
+        self._client_fs_write = False
+        self._client_terminal = False
         self._sessions: dict[str, AcpSession] = {}
 
     def _resolved_settings(self) -> Settings:

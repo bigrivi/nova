@@ -151,10 +151,12 @@ Implemented today: initialize/capabilities, session new/load/resume/list/close
 (load/resume replay persisted history), prompt streaming with message/thought/tool-call updates and edit diffs, image and
 embedded-resource prompt blocks, ACP permission prompts bridged to Nova approvals,
 `configOptions` model selection, cancel, Nova permission modes (`ask` /
-`acceptEdits` / `dontAsk`), and structured `ask_user` through ACP form
-elicitation when the client advertises it (text fallback otherwise). Not yet
-bridged: ACP client `fs/*` and `terminal/*` callbacks, and ACP-supplied
-`mcpServers`; tools run in Nova's server-side workspace.
+`acceptEdits` / `dontAsk`), structured `ask_user` through ACP form
+elicitation when the client advertises it (text fallback otherwise), and
+Client `fs/read_text_file` + `fs/write_text_file` callbacks for Nova's
+read/edit/write tools when advertised (otherwise local workspace fallback),
+and Client `terminal/*` callbacks for the shell tool (create/output/
+wait_for_exit/kill/release). Not yet bridged: ACP-supplied `mcpServers`.
 
 ## Why Nova
 

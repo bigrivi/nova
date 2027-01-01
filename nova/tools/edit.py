@@ -10,7 +10,8 @@ from novakit.llm import ToolResult
 from novakit.tools.registry import tool
 
 from nova.tools.checkpoints import record_write
-from nova.tools.file_ledger import atomic_write_text, check_stale
+from nova.tools.client_fs import active_client_fs
+from nova.tools.file_ledger import atomic_write_text, check_stale, check_stale_bytes
 from nova.tools.file_ledger import record_write as ledger_record_write
 from nova.tools.file_limits import MAX_TEXT_READ_BYTES
 from nova.tools.file_locks import path_lock
@@ -204,31 +205,55 @@ async def edit(
     filePath: str, oldString: str, newString: str, replaceAll: bool = False
 ) -> ToolResult:
     p = resolve_path(filePath)
+    client_fs = active_client_fs()
+    use_client = client_fs is not None and client_fs.can_write
     async with path_lock(p):
-        if not p.exists():
-            return ToolResult(success=False, content=f"File not found: {filePath}")
-
         try:
-            size = p.stat().st_size
-            if size > MAX_TEXT_READ_BYTES:
-                return ToolResult(
-                    success=False,
-                    content=(
-                        f"File too large to edit ({size} bytes; "
-                        f"limit {MAX_TEXT_READ_BYTES} bytes): {filePath}"
-                    ),
+            if use_client and client_fs is not None and client_fs.can_read:
+                try:
+                    content = await client_fs.read_text_file(p)
+                except FileNotFoundError:
+                    return ToolResult(
+                        success=False, content=f"File not found: {filePath}"
+                    )
+                except Exception as e:
+                    return ToolResult(success=False, content=f"Error: {e}")
+                if len(content.encode("utf-8")) > MAX_TEXT_READ_BYTES:
+                    return ToolResult(
+                        success=False,
+                        content=(
+                            f"File too large to edit ({len(content.encode('utf-8'))} "
+                            f"bytes; limit {MAX_TEXT_READ_BYTES} bytes): {filePath}"
+                        ),
+                    )
+                stale = check_stale_bytes(p, content.encode("utf-8"))
+                if stale is not None:
+                    return ToolResult(success=False, content=stale)
+            else:
+                if not p.exists():
+                    return ToolResult(
+                        success=False, content=f"File not found: {filePath}"
+                    )
+                size = p.stat().st_size
+                if size > MAX_TEXT_READ_BYTES:
+                    return ToolResult(
+                        success=False,
+                        content=(
+                            f"File too large to edit ({size} bytes; "
+                            f"limit {MAX_TEXT_READ_BYTES} bytes): {filePath}"
+                        ),
+                    )
+
+                # Decode bytes directly: read_text would translate CRLF to LF
+                # (universal newlines) and the CRLF detection below could
+                # never fire.
+                content = (await asyncio.to_thread(p.read_bytes)).decode(
+                    "utf-8", errors="replace"
                 )
 
-            # Decode bytes directly: read_text would translate CRLF to LF
-            # (universal newlines) and the CRLF detection below could
-            # never fire.
-            content = (await asyncio.to_thread(p.read_bytes)).decode(
-                "utf-8", errors="replace"
-            )
-
-            stale = check_stale(p)
-            if stale is not None:
-                return ToolResult(success=False, content=stale)
+                stale = check_stale(p)
+                if stale is not None:
+                    return ToolResult(success=False, content=stale)
 
             crlf_count = content.count("\r\n")
             lf_count = content.count("\n")
@@ -271,7 +296,13 @@ async def edit(
             # The raw file as it was read: `old_content_final` is line-ending
             # normalised, and restoring that would rewrite every CRLF in the file.
             record_write(p, content, final_content)
-            atomic_write_text(p, final_content, encoding="utf-8")
+            if use_client and client_fs is not None:
+                try:
+                    await client_fs.write_text_file(p, final_content)
+                except Exception as e:
+                    return ToolResult(success=False, content=f"Error: {e}")
+            else:
+                atomic_write_text(p, final_content, encoding="utf-8")
             ledger_record_write(p, final_content.encode("utf-8"))
 
             old_lines = old_content_final.splitlines(keepends=True)
