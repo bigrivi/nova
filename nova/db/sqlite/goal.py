@@ -35,15 +35,11 @@ def _row_to_goal(row: aiosqlite.Row) -> dict[str, Any]:
         "transport_failures": row["transport_failures"]
         if "transport_failures" in cols and row["transport_failures"] is not None
         else 0,
-        "gates": row["gates"]
-        if "gates" in cols and row["gates"] is not None
-        else "[]",
+        "gates": row["gates"] if "gates" in cols and row["gates"] is not None else "[]",
         "contract": row["contract"]
         if "contract" in cols and row["contract"] is not None
         else "{}",
-        "waiting_on_pid": row["waiting_on_pid"]
-        if "waiting_on_pid" in cols
-        else None,
+        "waiting_on_pid": row["waiting_on_pid"] if "waiting_on_pid" in cols else None,
         "waiting_on_session": row["waiting_on_session"]
         if "waiting_on_session" in cols and row["waiting_on_session"] is not None
         else "",
@@ -60,8 +56,7 @@ def _row_to_goal(row: aiosqlite.Row) -> dict[str, Any]:
         if "blocker_checks" in cols and row["blocker_checks"] is not None
         else 0,
         "next_blocker_check_at": row["next_blocker_check_at"]
-        if "next_blocker_check_at" in cols
-        and row["next_blocker_check_at"] is not None
+        if "next_blocker_check_at" in cols and row["next_blocker_check_at"] is not None
         else 0,
     }
 
