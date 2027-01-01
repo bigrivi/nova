@@ -61,6 +61,7 @@ function makeDepsWithStore(initial: ThreadMessageLike[] = []) {
             clearPendingForSession: vi.fn(),
         },
         todo: { setActive: vi.fn() },
+        plan: { setPlan: vi.fn(), updateStep: vi.fn() },
         contextUsage: { setForSession: vi.fn() },
         queue: { dropSteerByIds: vi.fn(), dropSteerPending: vi.fn() },
     } satisfies StreamEngineDeps;

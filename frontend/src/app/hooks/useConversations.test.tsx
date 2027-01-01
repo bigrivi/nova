@@ -6,9 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     deleteSession,
     fetchSessionContext,
+    getSessionPlan,
     getSessionRoute,
     getStreamStatus,
     listMessagesPage,
+    listSessions,
+    setSessionArchived,
 } from "../../lib/nova-api";
 import { DRAFT_THREAD_ID } from "../../lib/nova-constants";
 import { useConversationStore } from "../../stores/conversation-store";
@@ -32,10 +35,13 @@ vi.mock("../../lib/nova-api", () => ({
     deleteSession: vi.fn(),
     fetchSessionContext: vi.fn(),
     getLastSequence: vi.fn(),
+    getSessionPlan: vi.fn(),
     getSessionRoute: vi.fn(),
     getStreamStatus: vi.fn(),
     listMessagesPage: vi.fn(),
+    listSessions: vi.fn(),
     renameSession: vi.fn(),
+    setSessionArchived: vi.fn(),
     setSessionPinned: vi.fn(),
 }));
 
@@ -93,10 +99,16 @@ beforeEach(() => {
     vi.mocked(listMessagesPage).mockReset();
     vi.mocked(deleteSession).mockReset().mockResolvedValue(undefined);
     vi.mocked(fetchSessionContext).mockReset().mockResolvedValue(null);
+    vi.mocked(getSessionPlan).mockReset().mockResolvedValue({
+        goal: "",
+        steps: [],
+    });
     vi.mocked(getSessionRoute).mockReset().mockResolvedValue(null);
     vi.mocked(getStreamStatus)
         .mockReset()
         .mockResolvedValue({ status: "done", last_seq: 0 });
+    vi.mocked(setSessionArchived).mockReset().mockResolvedValue(undefined);
+    vi.mocked(listSessions).mockReset().mockResolvedValue([]);
     controller.abort.mockClear();
     controller.resume.mockClear();
     useConversationStore.setState({
@@ -193,5 +205,67 @@ describe("useConversations history paging", () => {
         expect(state.threads.map((t) => t.id)).not.toContain("t1");
         expect(state.messagesByThreadId.t1).toBeUndefined();
         expect(state.historyByThreadId.t1).toBeUndefined();
+    });
+});
+
+describe("useConversations archive", () => {
+    it("handleArchiveThread(true) calls the API and removes the thread", async () => {
+        useConversationStore.setState({
+            threads: [thread()],
+            currentThreadId: "t1",
+        });
+        const { result } = renderHook(() => useConversations(makeDeps()));
+
+        await act(async () => {
+            await result.current.handleArchiveThread("t1", true);
+        });
+
+        expect(setSessionArchived).toHaveBeenCalledWith("t1", true);
+        const state = useConversationStore.getState();
+        expect(state.threads).toEqual([]);
+        expect(state.currentThreadId).toBe(DRAFT_THREAD_ID);
+    });
+
+    it("handleArchiveThread(true) keeps the list when the API fails", async () => {
+        const consoleError = vi
+            .spyOn(console, "error")
+            .mockImplementation(() => {});
+        vi.mocked(setSessionArchived).mockRejectedValueOnce(new Error("nope"));
+        const { result } = renderHook(() => useConversations(makeDeps()));
+
+        await act(async () => {
+            await result.current.handleArchiveThread("t1", true);
+        });
+
+        expect(useConversationStore.getState().threads.map((t) => t.id)).toEqual(
+            ["t1"],
+        );
+        consoleError.mockRestore();
+    });
+
+    it("handleArchiveThread(false) reloads the active thread list", async () => {
+        vi.mocked(listSessions).mockResolvedValueOnce([
+            {
+                id: "t2",
+                title: "Restored",
+                updated_at: 0,
+                agent_key: "main",
+                workspace_dir: null,
+                pinned: false,
+                archived: false,
+                project_id: null,
+            },
+        ]);
+        const { result } = renderHook(() => useConversations(makeDeps()));
+
+        await act(async () => {
+            await result.current.handleArchiveThread("t1", false);
+        });
+
+        expect(setSessionArchived).toHaveBeenCalledWith("t1", false);
+        expect(listSessions).toHaveBeenCalledWith();
+        expect(useConversationStore.getState().threads.map((t) => t.id)).toEqual(
+            ["t2"],
+        );
     });
 });

@@ -17,6 +17,7 @@ import {
 import { cycleThemeMode } from "../lib/theme";
 import { useBtwStore } from "../stores/btw-store";
 import { useChangesStore } from "../stores/changes-store";
+import { useRewindStore } from "../stores/rewind-store";
 import { usePrCommentsStore } from "../stores/pr-comments-store";
 import { useReasoningEffortStore } from "../stores/reasoning-effort-store";
 import { useSettingsStore } from "../stores/settings-store";
@@ -46,6 +47,11 @@ const PrCommentsDialog = lazy(() =>
 const ChangesDialog = lazy(() =>
     import("../components/assistant-ui/changes-dialog").then((module) => ({
         default: module.ChangesDialog,
+    })),
+);
+const RewindDialog = lazy(() =>
+    import("../components/assistant-ui/rewind-dialog").then((module) => ({
+        default: module.RewindDialog,
     })),
 );
 const CommandPalette = lazy(() =>
@@ -81,6 +87,7 @@ export function NovaAppShell() {
         (state) => state.sessionId !== null,
     );
     const changesOpen = useChangesStore((state) => state.sessionId !== null);
+    const rewindOpen = useRewindStore((state) => state.sessionId !== null);
     const [paletteLoaded, setPaletteLoaded] = useState(false);
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
     const reasoningEffort = useReasoningEffortStore((state) => state.effort);
@@ -266,6 +273,7 @@ export function NovaAppShell() {
                         }}
                         onRenameThread={conversations.handleRenameThread}
                         onPinThread={conversations.handlePinThread}
+                        onArchiveThread={conversations.handleArchiveThread}
                         onMoveThread={projects.handleMoveThread}
                         onDeleteThread={conversations.handleDeleteThread}
                         onAgentsChanged={agentSelection.handleAgentsChanged}
@@ -332,6 +340,16 @@ export function NovaAppShell() {
                 {changesOpen ? (
                     <Suspense fallback={null}>
                         <ChangesDialog />
+                    </Suspense>
+                ) : null}
+
+                {rewindOpen ? (
+                    <Suspense fallback={null}>
+                        <RewindDialog
+                            onRestored={() => {
+                                void conversations.reloadThread();
+                            }}
+                        />
                     </Suspense>
                 ) : null}
 

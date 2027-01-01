@@ -1,6 +1,8 @@
 "use client";
 
 import {
+    ArchiveIcon,
+    ArchiveRestoreIcon,
     ChevronRightIcon,
     DownloadIcon,
     FolderIcon,
@@ -36,12 +38,14 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useMacHiddenTitlebar } from "@/lib/desktop-chrome";
-import { downloadSessionExport } from "@/lib/nova-api";
+import { downloadSessionExport, listSessions } from "@/lib/nova-api";
+import { toThreadSummary } from "@/lib/thread-summary";
 import { cn } from "@/lib/utils";
 import type { NovaProject, NovaThreadSummary } from "@/types/nova";
 
 import {
     DATE_BUCKETS,
+    dateBucket,
     groupThreads,
     nextThreadAfterDelete,
     orderedThreads,
@@ -66,6 +70,10 @@ export type SidebarDispatch = {
     selectThread: (threadId: string) => void;
     renameThread: (threadId: string, title: string) => Promise<void> | void;
     pinThread: (threadId: string, pinned: boolean) => Promise<void> | void;
+    archiveThread: (
+        threadId: string,
+        archived: boolean,
+    ) => Promise<void> | void;
     moveThread: (
         threadId: string,
         projectId: string | null,
@@ -368,6 +376,14 @@ const ThreadRow = memo(function ThreadRow({
                             ) : null}
                             <ChevronRightIcon className="size-3.5 shrink-0 text-weak" />
                         </DropdownMenuItem>
+                        <DropdownMenuItem
+                            onSelect={() => {
+                                void dispatch.archiveThread(thread.id, true);
+                            }}
+                        >
+                            <ArchiveIcon className="size-4" />
+                            {t("sidebar.archive")}
+                        </DropdownMenuItem>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
                             className="text-danger data-highlighted:bg-danger-soft data-highlighted:text-danger"
@@ -622,6 +638,11 @@ export const ThreadSidebar = memo(function ThreadSidebar(
         () => storedCollapsedSections(),
     );
     const [visibleCounts, setVisibleCounts] = useState<Record<string, number>>({});
+    const [archivedOpen, setArchivedOpen] = useState(false);
+    const [archivedThreads, setArchivedThreads] = useState<NovaThreadSummary[]>(
+        [],
+    );
+    const [archivedLoading, setArchivedLoading] = useState(false);
     const visibleFor = (key: string, total: number) =>
         Math.min(visibleCounts[key] ?? PAGE_SIZE, total);
     const showMoreFor = (key: string) =>
@@ -647,6 +668,33 @@ export const ThreadSidebar = memo(function ThreadSidebar(
         if (toastTimer.current) window.clearTimeout(toastTimer.current);
         toastTimer.current = window.setTimeout(() => setToast(null), 1600);
     }, []);
+
+    const loadArchived = useCallback(async () => {
+        setArchivedLoading(true);
+        try {
+            const items = await listSessions({ archived: "only" });
+            setArchivedThreads(items.map(toThreadSummary));
+        } catch (error) {
+            console.error("Failed to load archived chats:", error);
+        } finally {
+            setArchivedLoading(false);
+        }
+    }, []);
+    const toggleArchived = () => {
+        const next = !archivedOpen;
+        setArchivedOpen(next);
+        if (next) void loadArchived();
+    };
+    const unarchiveThread = useCallback(
+        async (threadId: string) => {
+            await dispatch.archiveThread(threadId, false);
+            setArchivedThreads((previous) =>
+                previous.filter((thread) => thread.id !== threadId),
+            );
+            dispatch.selectThread(threadId);
+        },
+        [dispatch],
+    );
 
     const threadOrder = useMemo(() => orderedThreads(groups), [groups]);
 
@@ -790,6 +838,55 @@ export const ThreadSidebar = memo(function ThreadSidebar(
                             </Fragment>
                         );
                     })}
+                </Section>
+                <Section
+                    title={t("sidebar.archived")}
+                    collapsed={!archivedOpen}
+                    onToggle={toggleArchived}
+                    empty={
+                        !archivedLoading && archivedThreads.length === 0
+                            ? t("sidebar.noArchived")
+                            : null
+                    }
+                >
+                    {archivedLoading ? (
+                        <div className="px-2 pb-2.5 pt-0.5 text-[12px] text-weak-strong">
+                            {t("sidebar.loadingArchived")}
+                        </div>
+                    ) : (
+                        archivedThreads.map((thread) => (
+                            <div
+                                key={thread.id}
+                                className="group/archived flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13.5px] text-weak hover:bg-muted/60 hover:text-foreground"
+                            >
+                                <button
+                                    type="button"
+                                    onClick={() => void unarchiveThread(thread.id)}
+                                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                                    title={thread.title}
+                                >
+                                    <ArchiveIcon className="size-[15px] shrink-0" />
+                                    <span className="min-w-0 flex-1 truncate">
+                                        {thread.title}
+                                    </span>
+                                    <span className="shrink-0 text-[11px] text-weak-strong">
+                                        {t(
+                                            `sidebar.date.${dateBucket(thread.updated_at)}`,
+                                        )}
+                                    </span>
+                                </button>
+                                <button
+                                    type="button"
+                                    aria-label={t("sidebar.unarchive")}
+                                    title={t("sidebar.unarchive")}
+                                    onClick={() => void unarchiveThread(thread.id)}
+                                    className="flex size-[22px] shrink-0 items-center justify-center rounded-md text-weak hover:bg-muted/60 hover:text-foreground"
+                                >
+                                    <ArchiveRestoreIcon className="size-4" />
+                                </button>
+                            </div>
+                        ))
+                    )}
                 </Section>
             </div>
             <div className="border-t border-border p-2">

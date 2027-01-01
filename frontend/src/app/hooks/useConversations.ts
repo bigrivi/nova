@@ -6,14 +6,18 @@ import {
     deleteSession,
     fetchSessionContext,
     getLastSequence,
+    getSessionPlan,
     getSessionRoute,
     getStreamStatus,
     listMessagesPage,
+    listSessions,
     renameSession,
+    setSessionArchived,
     setSessionPinned,
 } from "../../lib/nova-api";
 import { DRAFT_THREAD_ID } from "../../lib/nova-constants";
 import { toThreadMessages } from "../../lib/history-messages";
+import { toThreadSummary } from "../../lib/thread-summary";
 import type { StreamRoute } from "../../lib/stream-controller";
 import { useApprovalStore } from "../../stores/approval-store";
 import { useAskUserStore } from "../../stores/ask-user-store";
@@ -25,6 +29,7 @@ import {
     useConversationStore,
 } from "../../stores/conversation-store";
 import { usePermissionStore } from "../../stores/permission-store";
+import { usePlanStore } from "../../stores/plan-store";
 import { useQueueStore } from "../../stores/queue-store";
 import { useTodoStore } from "../../stores/todo-store";
 import { lastTodoWriteArgs } from "../../lib/todo-history";
@@ -68,6 +73,8 @@ export interface Conversations {
     ) => void;
     /** Prepend the next older history page; false when nothing was loaded. */
     loadOlderMessages: (threadId: string) => Promise<boolean>;
+    /** Reload a session transcript from the server (after a rewind). */
+    reloadThread: (threadId?: string) => Promise<void>;
     switchToDraftThread: (projectId?: string | null) => void;
     handleNewThreadInProject: (projectId: string) => void;
     draftProjectId: string | null;
@@ -75,6 +82,10 @@ export interface Conversations {
     isDraftThread: boolean;
     selectThread: (threadId: string) => void;
     handlePinThread: (threadId: string, pinned: boolean) => Promise<void>;
+    handleArchiveThread: (
+        threadId: string,
+        archived: boolean,
+    ) => Promise<void>;
     handleRenameThread: (threadId: string, newTitle: string) => Promise<void>;
     handleDeleteThread: (
         threadId: string,
@@ -273,6 +284,22 @@ export function useConversations(deps: ConversationDeps): Conversations {
                         .setForSession(threadId, usage);
                 }
             });
+            // The plan lives on the root session; seed the panel from it so a
+            // reopened conversation shows the current steps. Guard against a
+            // response landing after the user switched to another thread.
+            void getSessionPlan(threadId).then((plan) => {
+                if (
+                    useConversationStore.getState().currentThreadId !==
+                    threadId
+                ) {
+                    return;
+                }
+                if (plan.steps.length > 0) {
+                    usePlanStore.getState().setPlan(plan);
+                } else {
+                    usePlanStore.getState().clear();
+                }
+            });
             try {
                 const status = await getStreamStatus(threadId);
                 if (status.status === "done" || status.status === "idle") {
@@ -301,8 +328,15 @@ export function useConversations(deps: ConversationDeps): Conversations {
         }
     }
 
+    async function reloadThread(threadId?: string) {
+        const id = threadId ?? useConversationStore.getState().currentThreadId;
+        if (id === DRAFT_THREAD_ID) return;
+        await loadThread(id);
+    }
+
     function switchToDraftThread(projectId: string | null = null) {
         useTodoStore.getState().clear();
+        usePlanStore.getState().clear();
         startTransition(() => {
             setCurrentThreadId(DRAFT_THREAD_ID);
             setMessagesByThreadId((previous) => ({
@@ -323,7 +357,9 @@ export function useConversations(deps: ConversationDeps): Conversations {
             return;
         }
         setCurrentThreadId(threadId);
-        const thread = threads.find((item) => item.id === threadId);
+        const thread = useConversationStore
+            .getState()
+            .threads.find((item) => item.id === threadId);
         deps.syncAgentForThread(thread?.agent_key);
         // Restore the model and level this conversation actually ran with, so
         // reopening it does not silently continue on whatever the agent points
@@ -349,6 +385,28 @@ export function useConversations(deps: ConversationDeps): Conversations {
             );
         } catch (error) {
             console.error("Failed to pin thread:", threadId, error);
+        }
+    }
+
+    async function handleArchiveThread(threadId: string, archived: boolean) {
+        if (threadId === DRAFT_THREAD_ID) {
+            return;
+        }
+        try {
+            await setSessionArchived(threadId, archived);
+            if (archived) {
+                setThreads((previous) =>
+                    previous.filter((thread) => thread.id !== threadId),
+                );
+                if (currentThreadId === threadId) {
+                    switchToDraftThread();
+                }
+            } else {
+                const fresh = await listSessions();
+                setThreads(fresh.map(toThreadSummary));
+            }
+        } catch (error) {
+            console.error("Failed to archive thread:", threadId, error);
         }
     }
 
@@ -442,10 +500,12 @@ export function useConversations(deps: ConversationDeps): Conversations {
         handleCancel: controller.cancel,
         setThreadMessages,
         loadOlderMessages,
+        reloadThread,
         switchToDraftThread,
         handleNewThreadInProject,
         selectThread,
         handlePinThread,
+        handleArchiveThread,
         handleRenameThread,
         handleDeleteThread,
     };

@@ -100,6 +100,10 @@ export interface StreamEngineDeps {
         clearPendingForSession: (sessionId: string, requestId?: string) => void;
     };
     todo: { setActive: (input: unknown) => void };
+    plan: {
+        setPlan: (input: unknown) => void;
+        updateStep: (stepId: string, status: string, note?: string) => void;
+    };
     contextUsage: {
         setForSession: (
             sessionId: string,
@@ -572,8 +576,16 @@ export function handleStreamEvent(
         for (const sideEffect of describeStreamSideEffects(event)) {
             if (sideEffect.kind === "ask-user") {
                 env.flags.pendingAskUser = { input: sideEffect.input };
-            } else {
+            } else if (sideEffect.kind === "todo-active") {
                 deps.todo.setActive(sideEffect.input);
+            } else if (sideEffect.kind === "plan-write") {
+                deps.plan.setPlan(sideEffect.input);
+            } else {
+                deps.plan.updateStep(
+                    sideEffect.stepId,
+                    sideEffect.status,
+                    sideEffect.note,
+                );
             }
         }
     }

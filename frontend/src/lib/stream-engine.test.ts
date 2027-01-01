@@ -47,6 +47,7 @@ function makeDeps(overrides: Partial<StreamEngineDeps> = {}): StreamEngineDeps {
             clearPendingForSession: vi.fn(),
         },
         todo: { setActive: vi.fn() },
+        plan: { setPlan: vi.fn(), updateStep: vi.fn() },
         contextUsage: { setForSession: vi.fn() },
         queue: { dropSteerByIds: vi.fn(), dropSteerPending: vi.fn() },
         ...overrides,
@@ -309,6 +310,40 @@ describe("handleStreamEvent tool side effects", () => {
             deps,
         );
         expect(deps.todo.setActive).toHaveBeenCalledWith({ todos: [] });
+    });
+
+    it("routes plan_write input to the plan store", () => {
+        const deps = makeDeps();
+        const input = {
+            goal: "ship it",
+            steps: [{ id: "s1", content: "do it" }],
+        };
+        handleStreamEvent(
+            {
+                type: "tool-input-available",
+                toolCallId: "call-3",
+                toolName: "plan_write",
+                input,
+            },
+            makeEnv(),
+            deps,
+        );
+        expect(deps.plan.setPlan).toHaveBeenCalledWith(input);
+    });
+
+    it("routes plan_update input to the plan store", () => {
+        const deps = makeDeps();
+        handleStreamEvent(
+            {
+                type: "tool-input-available",
+                toolCallId: "call-4",
+                toolName: "plan_update",
+                input: { step_id: "s1", status: "done", note: "ok" },
+            },
+            makeEnv(),
+            deps,
+        );
+        expect(deps.plan.updateStep).toHaveBeenCalledWith("s1", "done", "ok");
     });
 });
 

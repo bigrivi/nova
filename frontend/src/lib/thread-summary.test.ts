@@ -64,6 +64,7 @@ describe("toThreadSummary", () => {
             status: "regular",
             workspace_dir: "/tmp",
             pinned: true,
+            archived: false,
             updated_at: 42,
             project_id: "p-1",
             agent_key: "coder",

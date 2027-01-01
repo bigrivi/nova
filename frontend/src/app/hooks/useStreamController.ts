@@ -17,6 +17,7 @@ import { useAskUserStore } from "../../stores/ask-user-store";
 import { useComposerStore } from "../../stores/composer-store";
 import { useContextUsageStore } from "../../stores/context-usage-store";
 import { useConversationStore } from "../../stores/conversation-store";
+import { usePlanStore } from "../../stores/plan-store";
 import { useReasoningStore } from "../../stores/reasoning-store";
 import { useTodoStore } from "../../stores/todo-store";
 
@@ -78,6 +79,11 @@ export function useStreamController(
                 markOpenCancelled: () =>
                     useTodoStore.getState().markOpenCancelled(),
                 setActive: (input) => useTodoStore.getState().setActive(input),
+            },
+            plan: {
+                setPlan: (input) => usePlanStore.getState().setPlan(input),
+                updateStep: (stepId, status, note) =>
+                    usePlanStore.getState().updateStep(stepId, status, note),
             },
             reasoning: {
                 setCompacting: (compacting) =>

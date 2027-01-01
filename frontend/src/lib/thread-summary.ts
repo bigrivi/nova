@@ -22,6 +22,7 @@ export function toThreadSummary(session: NovaSessionSummary): NovaThreadSummary 
         status: "regular",
         workspace_dir: session.workspace_dir ?? null,
         pinned: session.pinned ?? false,
+        archived: session.archived ?? false,
         updated_at: session.updated_at,
         project_id: session.project_id ?? null,
         agent_key: session.agent_key || DEFAULT_AGENT_KEY,

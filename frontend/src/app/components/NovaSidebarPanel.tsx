@@ -44,6 +44,7 @@ export interface NovaSidebarPanelProps {
     onSelectThread: (threadId: string) => void;
     onRenameThread: (threadId: string, newTitle: string) => Promise<void>;
     onPinThread: (threadId: string, pinned: boolean) => Promise<void>;
+    onArchiveThread: (threadId: string, archived: boolean) => Promise<void>;
     onMoveThread: (threadId: string, projectId: string | null) => Promise<void>;
     onDeleteThread: (
         threadId: string,
@@ -101,6 +102,8 @@ export function NovaSidebarPanel(props: NovaSidebarPanelProps) {
                 latest.current.onRenameThread(threadId, title),
             pinThread: (threadId, pinned) =>
                 latest.current.onPinThread(threadId, pinned),
+            archiveThread: (threadId, archived) =>
+                latest.current.onArchiveThread(threadId, archived),
             moveThread: (threadId, projectId) =>
                 latest.current.onMoveThread(threadId, projectId),
             deleteThread: (threadId, nextThreadId) =>

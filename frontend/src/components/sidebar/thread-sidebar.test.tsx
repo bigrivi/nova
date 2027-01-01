@@ -2,16 +2,23 @@
 //
 // The thread row's "more actions" menu carries Export next to rename/pin/
 // delete; selecting it downloads the whole chat through nova-api.
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "../../i18n";
-import type { NovaProject, NovaThreadSummary } from "../../types/nova";
+import type {
+    NovaProject,
+    NovaSessionSummary,
+    NovaThreadSummary,
+} from "../../types/nova";
 import { ThreadSidebar, type SidebarDispatch } from "./thread-sidebar";
 
 const downloadSessionExport = vi.hoisted(() => vi.fn(async () => "my-chat.md"));
+const listSessions = vi.hoisted(() =>
+    vi.fn(async (): Promise<NovaSessionSummary[]> => []),
+);
 
-vi.mock("@/lib/nova-api", () => ({ downloadSessionExport }));
+vi.mock("@/lib/nova-api", () => ({ downloadSessionExport, listSessions }));
 
 vi.mock("react-i18next", async (importOriginal) => {
     const actual = await importOriginal<typeof import("react-i18next")>();
@@ -41,6 +48,7 @@ function dispatch(): SidebarDispatch {
         selectThread: noop,
         renameThread: noop,
         pinThread: noop,
+        archiveThread: noop,
         moveThread: noop,
         deleteThread: noop,
         createProject: async () => null,
@@ -75,6 +83,7 @@ beforeAll(async () => {
 beforeEach(() => {
     cleanup();
     downloadSessionExport.mockClear();
+    listSessions.mockReset().mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -196,5 +205,61 @@ describe("ThreadSidebar paging", () => {
 
         expect(screen.getByText("Project 21")).toBeTruthy();
         expect(screen.queryByText("Show 1 more")).toBeNull();
+    });
+});
+
+describe("ThreadSidebar archive actions", () => {
+    it("calls archiveThread from the row menu", async () => {
+        const archiveThread = vi.fn();
+        render(
+            <ThreadSidebar
+                threads={[thread]}
+                projects={[]}
+                activeThreadId={thread.id}
+                appVersion={null}
+                dispatch={{ ...dispatch(), archiveThread }}
+            />,
+        );
+        fireEvent.pointerDown(
+            screen.getByRole("button", { name: "More actions" }),
+        );
+        fireEvent.click(await screen.findByText("Archive"));
+
+        expect(archiveThread).toHaveBeenCalledWith(thread.id, true);
+    });
+
+    it("loads archived chats on expand and unarchives on row click", async () => {
+        const archivedSession: NovaSessionSummary = {
+            id: "ses_old",
+            title: "Old Chat",
+            updated_at: Date.now(),
+            agent_key: "main",
+            workspace_dir: null,
+            pinned: false,
+            archived: true,
+            project_id: null,
+        };
+        listSessions.mockResolvedValue([archivedSession]);
+        const archiveThread = vi.fn(async () => {});
+        const selectThread = vi.fn();
+        render(
+            <ThreadSidebar
+                threads={[thread]}
+                projects={[]}
+                appVersion={null}
+                dispatch={{ ...dispatch(), archiveThread, selectThread }}
+            />,
+        );
+
+        fireEvent.click(screen.getByRole("button", { name: "Archived" }));
+        expect(await screen.findByText("Old Chat")).toBeTruthy();
+        expect(listSessions).toHaveBeenCalledWith({ archived: "only" });
+
+        fireEvent.click(screen.getByTitle("Old Chat"));
+        await waitFor(() => {
+            expect(archiveThread).toHaveBeenCalledWith("ses_old", false);
+            expect(selectThread).toHaveBeenCalledWith("ses_old");
+        });
+        expect(screen.queryByText("Old Chat")).toBeNull();
     });
 });

@@ -91,6 +91,10 @@ export interface StreamControllerDeps {
         markOpenCancelled: () => void;
         setActive: (input: unknown) => void;
     };
+    plan: {
+        setPlan: (input: unknown) => void;
+        updateStep: (stepId: string, status: string, note?: string) => void;
+    };
     reasoning: {
         setCompacting: (compacting: boolean) => void;
         appendCompactionDelta: (delta: string) => void;
@@ -200,6 +204,10 @@ export function createStreamController(
             reasoning: deps.reasoning,
             approval: deps.approval,
             todo: { setActive: deps.todo.setActive },
+            plan: {
+                setPlan: deps.plan.setPlan,
+                updateStep: deps.plan.updateStep,
+            },
             contextUsage: deps.contextUsage,
             queue: {
                 dropSteerByIds: (threadId, ids) =>

@@ -410,7 +410,14 @@ export function appendFailureNoticeToLastAssistant(
 
 export type StreamSideEffect =
     | { kind: "ask-user"; input: unknown }
-    | { kind: "todo-active"; input: unknown };
+    | { kind: "todo-active"; input: unknown }
+    | { kind: "plan-write"; input: unknown }
+    | {
+          kind: "plan-update";
+          stepId: string;
+          status: string;
+          note?: string;
+      };
 
 export function describeStreamSideEffects(
     event: NovaStreamEvent,
@@ -424,6 +431,24 @@ export function describeStreamSideEffects(
     }
     if (event.toolName === "todo_write") {
         effects.push({ kind: "todo-active", input: event.input });
+    }
+    if (event.toolName === "plan_write") {
+        effects.push({ kind: "plan-write", input: event.input });
+    }
+    if (event.toolName === "plan_update" && event.input) {
+        const input = event.input as {
+            step_id?: unknown;
+            status?: unknown;
+            note?: unknown;
+        };
+        if (typeof input.step_id === "string" && typeof input.status === "string") {
+            effects.push({
+                kind: "plan-update",
+                stepId: input.step_id,
+                status: input.status,
+                note: typeof input.note === "string" ? input.note : undefined,
+            });
+        }
     }
     return effects;
 }

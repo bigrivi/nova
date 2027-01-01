@@ -26,6 +26,7 @@ import { DRAFT_THREAD_ID } from "@/lib/nova-constants";
 import { readToolOutcome } from "@/lib/tool-outcome";
 import { useBackgroundTaskStore } from "@/stores/background-task-store";
 import { useConversationStore } from "@/stores/conversation-store";
+import { useRewindStore } from "@/stores/rewind-store";
 import { useNoticeStore } from "@/stores/notice-store";
 import type { NovaBackgroundTaskStatus } from "@/types/nova";
 import { MessagePrimitive, useAui, useAuiState } from "@assistant-ui/react";
@@ -35,6 +36,7 @@ import {
     CopyIcon,
     FileText,
     PencilIcon,
+    RotateCcwIcon,
 } from "lucide-react";
 import { memo, useMemo, useState, type FC } from "react";
 import { useTranslation } from "react-i18next";
@@ -384,6 +386,25 @@ const UserMessage: FC = () => {
                                         ) : (
                                             <CopyIcon />
                                         )}
+                                    </TooltipIconButton>
+                                ) : null}
+                                {canEdit ? (
+                                    <TooltipIconButton
+                                        tooltip={t("composer.rewindToHere")}
+                                        aria-label={t("composer.rewindToHere")}
+                                        onClick={() => {
+                                            useRewindStore
+                                                .getState()
+                                                .open(
+                                                    currentThreadId,
+                                                    messageId,
+                                                    parseAttachment(
+                                                        currentText,
+                                                    )?.text ?? currentText,
+                                                );
+                                        }}
+                                    >
+                                        <RotateCcwIcon />
                                     </TooltipIconButton>
                                 ) : null}
                                 {canEdit ? (

@@ -13,6 +13,7 @@ export type NovaSessionSummary = {
     agent_key: string;
     workspace_dir: string | null;
     pinned: boolean;
+    archived?: boolean;
     project_id: string | null;
 };
 
@@ -153,6 +154,24 @@ export type NovaGitStatus = {
 export type NovaGitDiff = {
     diff: string;
     truncated: boolean;
+};
+
+/** One rewind point of a session. `files`/`skipped` are path lists or counts. */
+export type NovaCheckpoint = {
+    checkpoint_id: string;
+    label: string;
+    created_at: number;
+    files: string[] | number;
+    skipped: string[] | number;
+};
+
+/** `POST /api/sessions/{id}/checkpoints/{checkpoint_id}/restore` reply. */
+export type NovaCheckpointRestoreReport = {
+    restored: string[];
+    deleted: string[];
+    skipped: (string | { path: string; reason?: string })[];
+    dropped_messages: number;
+    chat_truncated: boolean;
 };
 
 export type NovaLoop = {
@@ -438,6 +457,7 @@ export type NovaThreadSummary = {
     status: "regular";
     workspace_dir: string | null;
     pinned: boolean;
+    archived?: boolean;
     updated_at: number;
     project_id: string | null;
     agent_key: string;
@@ -522,6 +542,23 @@ export type NovaSlashSkill = {
 export type NovaSlashCommands = {
     commands: NovaSlashCommand[];
     skills: NovaSlashSkill[];
+};
+
+export type NovaPlanStep = {
+    id: string;
+    content: string;
+    status: string;
+    deps?: string[];
+    owner?: string;
+    write_scope?: string[];
+    verify?: string;
+    note?: string;
+};
+
+export type NovaPlan = {
+    root_session_id?: string;
+    goal: string;
+    steps: NovaPlanStep[];
 };
 
 export type NovaStreamEvent = {

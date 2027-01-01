@@ -3,6 +3,8 @@ import type {
     NovaAgent,
     NovaAgentCreateRequest,
     NovaAttachmentData,
+    NovaCheckpoint,
+    NovaCheckpointRestoreReport,
     NovaDirectoryListing,
     NovaMcpAuthStatus,
     NovaMcpServerInput,
@@ -21,6 +23,7 @@ import type {
     NovaLoopAction,
     NovaLoopSetPayload,
     NovaModelUpdateRequest,
+    NovaPlan,
     NovaProject,
     NovaProviderCreateRequest,
     NovaProviderPreset,
@@ -901,9 +904,13 @@ export function fetchSlashCommands(options: {
     return cached;
 }
 
-export async function listSessions(): Promise<NovaSessionSummary[]> {
+export async function listSessions(options?: {
+    archived?: "exclude" | "include" | "only";
+}): Promise<NovaSessionSummary[]> {
+    const archived = options?.archived;
+    const query = archived ? `?archived=${archived}` : "";
     const payload = await parseJson<JsonResponse<NovaSessionSummary>>(
-        await apiFetch("/api/sessions"),
+        await apiFetch(`/api/sessions${query}`),
     );
     return payload.items;
 }
@@ -1007,6 +1014,38 @@ export async function setSessionPinned(
     );
     if (!response.ok) {
         throw new Error(await parseErrorMessage(response));
+    }
+}
+
+export async function setSessionArchived(
+    sessionId: string,
+    archived: boolean,
+): Promise<void> {
+    const response = await apiFetch(
+        `/api/sessions/${encodeURIComponent(sessionId)}/archived`,
+        {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ archived }),
+        },
+    );
+    if (!response.ok) {
+        throw new Error(await parseErrorMessage(response));
+    }
+}
+
+/** The root session's plan for *sessionId*; never throws, empty on failure. */
+export async function getSessionPlan(sessionId: string): Promise<NovaPlan> {
+    try {
+        const response = await apiFetch(
+            `/api/sessions/${encodeURIComponent(sessionId)}/plan`,
+        );
+        if (!response.ok) {
+            return { goal: "", steps: [] };
+        }
+        return (await response.json()) as NovaPlan;
+    } catch {
+        return { goal: "", steps: [] };
     }
 }
 
@@ -1256,6 +1295,46 @@ export async function editMessage(
         throw new Error(await parseErrorMessage(response));
     }
     return (await response.json()) as EditMessageResult;
+}
+
+/** List a session's rewind points, newest first. Throws with the detail. */
+export async function listCheckpoints(
+    sessionId: string,
+): Promise<NovaCheckpoint[]> {
+    const payload = await parseJson<JsonResponse<NovaCheckpoint>>(
+        await apiFetch(
+            `/api/sessions/${encodeURIComponent(sessionId)}/checkpoints`,
+        ),
+    );
+    return payload.items;
+}
+
+/**
+ * Restore a checkpoint's files and (unless `keepChat`) drop that user message
+ * and everything after it. Throws with the detail on failure; 409 carries
+ * `status = 409` on the error so callers can show a busy message.
+ */
+export async function restoreCheckpoint(
+    sessionId: string,
+    checkpointId: string,
+    options: { force?: boolean; keepChat?: boolean } = {},
+): Promise<NovaCheckpointRestoreReport> {
+    const params = new URLSearchParams({
+        force: String(options.force ?? false),
+        keep_chat: String(options.keepChat ?? false),
+    });
+    const response = await apiFetch(
+        `/api/sessions/${encodeURIComponent(sessionId)}/checkpoints/${encodeURIComponent(checkpointId)}/restore?${params.toString()}`,
+        { method: "POST" },
+    );
+    if (!response.ok) {
+        const error = new Error(
+            await parseErrorMessage(response),
+        ) as Error & { status?: number };
+        error.status = response.status;
+        throw error;
+    }
+    return (await response.json()) as NovaCheckpointRestoreReport;
 }
 
 export async function listMessages(
