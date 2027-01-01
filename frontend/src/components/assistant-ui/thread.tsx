@@ -136,7 +136,7 @@ export const Thread: FC<ThreadProps> = ({
         <ThreadPrimitive.Root
             className="aui-root aui-thread-root @container relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background"
             style={{
-                ["--thread-max-width" as string]: "50rem",
+                ["--thread-max-width" as string]: "48rem",
                 ["--composer-radius" as string]: "20px",
                 ["--composer-padding" as string]: "10px",
             }}
@@ -156,7 +156,7 @@ export const Thread: FC<ThreadProps> = ({
                     {/* shrink-0 keeps min-h-full from collapsing this column to
                         the viewport height, which would make it a too-short
                         sticky containing block for the footer. */}
-                    <div className="mx-auto flex min-h-full w-full max-w-(--thread-max-width) shrink-0 flex-col pt-6 px-4 md:px-6 xl:px-9">
+                    <div className="mx-auto flex min-h-full w-full max-w-(--thread-max-width) shrink-0 flex-col pt-6 px-6 md:px-6 xl:px-9">
                         <div data-slot="aui_message-group" className="mb-5">
                             <div
                                 ref={zoomTargetRef}

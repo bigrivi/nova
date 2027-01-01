@@ -275,7 +275,7 @@ export function ThreadStickyComposer({
             return;
         }
         textarea.style.height = "0px";
-        textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`;
+        textarea.style.height = `${Math.min(textarea.scrollHeight, 200)}px`;
     }, [composerRef, text]);
 
     const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -316,7 +316,7 @@ export function ThreadStickyComposer({
                     }
                     stripRight={<PermissionModeSelector />}
                 >
-                <div className="pointer-events-auto relative rounded-[calc(var(--composer-radius)-6px)] border border-brand/25 bg-card p-3 transition-[box-shadow,border-color] focus-within:border-brand/40">
+                <div className="pointer-events-auto relative rounded-[calc(var(--composer-radius)-4px)] border border-brand/20 bg-card p-3 transition-[box-shadow,border-color] focus-within:border-brand">
                     {slashPickerOpen ? (
                         <SlashCommandPicker
                             entries={slashMatches}
@@ -339,7 +339,7 @@ export function ThreadStickyComposer({
                         readOnly={composer.isRunning}
                         placeholder={t("composer.sendMessage")}
                         aria-label={t("composer.messageInput")}
-                        className="max-h-40 min-h-10 w-full resize-none bg-transparent px-1 py-1 text-sm outline-none readOnly:cursor-default readOnly:opacity-60"
+                        className={`max-h-50 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-sm leading-6 outline-none readOnly:cursor-default readOnly:opacity-60 ${contextBar.isNewChat ? "min-h-[60px]" : "min-h-[46px]"}`}
                         onChange={handleChange}
                         onKeyDown={handleKeyDown}
                         onBlur={() => {

@@ -99,7 +99,7 @@
     --brand-soft: #EAF1F9;
     --on-brand: #FFFFFF;
     --weak: #7A766F;
-    --weak-strong: #6E6A60;
+    --weak-strong: #6B6963;
     --pin: #8A867F;
     --user-bubble: #EEF1F6;
     --user-bubble-border: #D9DFEA;
@@ -138,6 +138,7 @@
     --sidebar-gutter: 0.5rem;
     --sidebar-section-radius: var(--radius-sm);
     --composer-disclaimer-size: 0.6875rem;
+    --composer-shell: #ECEBE6;
     --composer-shadow: 0 4px 24px rgb(20 20 18 / 0.04);
     /* Placeholders sit on tinted surfaces more often than not, so they use
        the stronger weak token in every theme. */
@@ -202,6 +203,7 @@
     --sidebar-gutter: 0.75rem;
     --sidebar-section-radius: 0.5rem;
     --composer-disclaimer-size: 0.75rem;
+    --composer-shell: #2B2A25;
     /* The lift shadow reads as a haze on a dark surface. */
     --composer-shadow: none;
     --code-block-fg: #E8E5E0;

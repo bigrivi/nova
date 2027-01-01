@@ -74,7 +74,7 @@ function ComposerAgentSelect({
                 aria-label={t("agentSelector.activeAgent")}
                 title={selected?.name ?? t("agentSelector.noAgentsAvailable")}
                 size="sm"
-                className="h-auto gap-1.5 rounded-md border-0 bg-transparent px-[7px] py-[2px] text-[12.5px] font-medium text-weak-strong shadow-none hover:bg-muted/60 hover:text-primary focus:bg-accent/60 focus:text-primary [&_svg]:size-3 [&>svg]:text-weak-strong [&>svg]:opacity-100"
+                className="h-auto max-w-full min-w-0 gap-1.5 rounded-md border-0 bg-transparent px-[7px] py-[2px] text-[12.5px] font-medium text-weak-strong shadow-none hover:bg-muted/60 hover:text-primary focus:bg-accent/60 focus:text-primary [&_svg]:size-3 [&>svg]:text-weak-strong [&>svg]:opacity-100"
             >
                 {selected ? (
                     <span className="flex min-w-0 items-center gap-1.5">
@@ -82,7 +82,7 @@ function ComposerAgentSelect({
                             agentKey={selected.key}
                             name={selected.name || selected.key}
                         />
-                        <span className="truncate">
+                        <span className="min-w-0 truncate">
                             @{selected.name || selected.key}
                         </span>
                     </span>
@@ -155,13 +155,15 @@ function DraftProjectSelect({
             <DropdownMenuTrigger asChild>
                 <button
                     type="button"
-                    className="flex items-center gap-[5px] rounded-md px-[7px] py-[2px] text-[12.5px] text-weak-strong transition-colors hover:bg-muted/60 hover:text-foreground focus:bg-accent/60 focus:text-primary focus-visible:outline-none"
+                    className="flex min-w-0 items-center gap-[5px] rounded-md px-[7px] py-[2px] text-[12.5px] text-weak-strong transition-colors hover:bg-muted/60 hover:text-foreground focus:bg-accent/60 focus:text-primary focus-visible:outline-none"
                 >
                     <Folder
                         aria-hidden
                         className="block size-3 shrink-0 opacity-60"
                     />
-                    <span>{t("composer.selectProject")}</span>
+                    <span className="min-w-0 truncate">
+                        {t("composer.selectProject")}
+                    </span>
                 </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
@@ -208,7 +210,7 @@ export function ComposerContextBar({
     if (isNewChat) {
         if (!draftProjectName) {
             return (
-                <div className="flex items-center">
+                <div className="flex min-w-0 items-center">
                     <ComposerAgentSelect
                         agents={agents}
                         selectedAgentKey={selectedAgentKey}
@@ -223,7 +225,7 @@ export function ComposerContextBar({
             );
         }
         return (
-            <div className="flex items-center">
+            <div className="flex min-w-0 items-center">
                 <ComposerAgentSelect
                     agents={agents}
                     selectedAgentKey={selectedAgentKey}
@@ -268,10 +270,10 @@ export function ComposerContextBar({
         <div className="flex min-w-0 items-center">
             <span
                 title={t("composer.agentFixed")}
-                className="inline-flex shrink-0 cursor-default select-none items-center gap-1.5 rounded-md px-[7px] py-[2px] text-[12.5px] font-medium text-weak-strong"
+                className="inline-flex min-w-0 cursor-default select-none items-center gap-1.5 rounded-md px-[7px] py-[2px] text-[12.5px] font-medium text-weak-strong"
             >
                 <AgentAvatar agentKey={avatarKey} name={agentLabel || "?"} />
-                <span className="truncate">@{agentLabel}</span>
+                <span className="min-w-0 truncate">@{agentLabel}</span>
             </span>
             {sessionProjectName ? (
                 <>
