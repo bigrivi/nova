@@ -726,4 +726,6 @@ nova acp [--agent KEY] [--provider NAME] [--model NAME]
 - ACP `additionalDirectories` 按会话注册为额外的允许根目录，参与文件工具与 shell 的工作区边界判断，并通过 `sessionCapabilities.additionalDirectories` 声明。
 - `session/load` 与 `resume` 在返回前通过 `session/update` 回放持久化的用户/助手消息、图片、思考过程与工具调用；`list`、`close` 复用已持久化会话。日志写入 Nova 日志文件，不污染 stdout。
 - `session/status` 对本连接已加载的会话返回 `open`，对仅持久化的会话返回 `saved`。`session/archive` 取消活跃工作、关闭运行时状态并标记归档；`session/unarchive` 仅清除标记而不加载会话。`session/list` 支持 `archived=exclude|include|only` 并在每条记录上返回 `archived`；归档会话在解除归档前拒绝 load/resume。
-- 暂不支持：通过 `mcp/message` 的 ACP-managed `AcpMcpServer` 传输（`mcpCapabilities.acp` 为 false）。
+- ACP `auth/status` 已声明并返回 `not_required`；`quota/status` 已声明并返回空配额快照（Nova 没有 provider 配额数据源）。
+- ACP `providers/list`、`providers/set`、`providers/disable` 暴露已配置的 Nova provider，支持进程内路由覆盖（`apiType`、`baseUrl`、完整 headers），并对之后构建的 LLM 生效，不把 headers 或覆盖持久化到磁盘。支持的 apiType 为 `anthropic`、`openai`、`openai-response`、`ollama`；禁用未知 provider 是成功的空操作。
+- 暂不支持：通过 `mcp/message` 的 ACP-managed `AcpMcpServer` 传输（`mcpCapabilities.acp` 为 false），以及 `authenticate` / `logout`（Nova 的 `auth/status` 为 `not_required` 且不声明认证方式）。

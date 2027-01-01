@@ -9,6 +9,7 @@ from nova.acp.config import ConfigMixin
 from nova.acp.lifecycle import LifecycleMixin
 from nova.acp.notifications import NotificationsMixin, _plan_entries
 from nova.acp.prompt import PromptMixin
+from nova.acp.providers import ProvidersMixin
 from nova.acp.session import SessionsMixin
 from nova.acp.unsupported import UnsupportedMixin
 
@@ -21,6 +22,7 @@ class NovaAcpAgent(
     ConfigMixin,
     NotificationsMixin,
     PromptMixin,
+    ProvidersMixin,
     ApprovalsMixin,
     UnsupportedMixin,
     Agent,

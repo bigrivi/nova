@@ -6,11 +6,15 @@ from typing import Any
 
 from acp import PROTOCOL_VERSION, InitializeResponse
 from acp.schema import (
+    AgentAuthCapabilities,
     AgentCapabilities,
+    AuthStatusCapabilities,
     AuthStatusResponse,
     Implementation,
     McpCapabilities,
     PromptCapabilities,
+    ProvidersCapabilities,
+    QuotaCapabilities,
     SessionAdditionalDirectoriesCapabilities,
     SessionArchiveCapabilities,
     SessionCapabilities,
@@ -61,7 +65,10 @@ class LifecycleMixin(AcpAgentBase):
                 prompt_capabilities=PromptCapabilities(
                     image=True, audio=False, embedded_context=True
                 ),
+                auth=AgentAuthCapabilities(status=AuthStatusCapabilities()),
                 mcp_capabilities=McpCapabilities(http=True, sse=True, acp=False),
+                providers=ProvidersCapabilities(),
+                quota=QuotaCapabilities(),
                 session_capabilities=SessionCapabilities(
                     additional_directories=SessionAdditionalDirectoriesCapabilities(),
                     archive=SessionArchiveCapabilities(),

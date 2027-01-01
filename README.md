@@ -159,8 +159,10 @@ read/edit/write tools when advertised (otherwise local workspace fallback),
 Client `terminal/*` callbacks for the shell tool (create/output/
 wait_for_exit/kill/release), session-scoped ACP `mcpServers` over
 stdio, HTTP or SSE, ACP `additionalDirectories` as extra allowed roots for
-file/shell boundary checks, and ACP `systemPrompt` in append/override modes
-(ACP-managed MCP transport remains unsupported).
+file/shell boundary checks, ACP `systemPrompt` in append/override modes,
+`auth/status`, empty `quota/status`, and process-scoped `providers/list` /
+`providers/set` / `providers/disable` routing overrides (ACP-managed MCP
+transport remains unsupported).
 
 ## Why Nova
 

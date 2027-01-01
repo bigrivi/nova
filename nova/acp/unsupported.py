@@ -5,14 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from acp import RequestError
-from acp.schema import (
-    AuthenticateResponse,
-    DisableProviderResponse,
-    ListProvidersResponse,
-    LogoutResponse,
-    QuotaStatusResponse,
-    SetProviderResponse,
-)
+from acp.schema import AuthenticateResponse, LogoutResponse
 
 from nova.acp.base import AcpAgentBase
 
@@ -26,35 +19,6 @@ class UnsupportedMixin(AcpAgentBase):
         """Report that Nova does not expose ACP authentication methods."""
         del method_id, kwargs
         raise RequestError.method_not_found("authenticate")
-
-    async def quota_status(self, **kwargs: Any) -> QuotaStatusResponse:
-        """Report that quota status reporting is not implemented."""
-        del kwargs
-        raise RequestError.method_not_found("quota/status")
-
-    async def list_providers(self, **kwargs: Any) -> ListProvidersResponse:
-        """Report that ACP provider listing is not implemented."""
-        del kwargs
-        raise RequestError.method_not_found("providers/list")
-
-    async def set_provider(
-        self,
-        provider_id: str,
-        api_type: str,
-        base_url: str,
-        headers: dict[str, str] | None = None,
-        **kwargs: Any,
-    ) -> SetProviderResponse:
-        """Report that ACP provider configuration is not implemented."""
-        del provider_id, api_type, base_url, headers, kwargs
-        raise RequestError.method_not_found("providers/set")
-
-    async def disable_provider(
-        self, provider_id: str, **kwargs: Any
-    ) -> DisableProviderResponse:
-        """Report that ACP provider disabling is not implemented."""
-        del provider_id, kwargs
-        raise RequestError.method_not_found("providers/disable")
 
     async def logout(self, **kwargs: Any) -> LogoutResponse:
         """Report that ACP logout is not implemented."""

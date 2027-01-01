@@ -25,6 +25,11 @@ from nova.llm.providers import (
 )
 from nova.policy import get_policy_provider
 from nova.prompt import PromptConfig
+from nova.provider_overrides import (
+    get_provider_override,
+    is_provider_disabled,
+    provider_override_marker,
+)
 from nova.settings import Settings, get_settings
 
 log = logging.getLogger(__name__)
@@ -37,6 +42,11 @@ _last_plugin_marker: list[str] = [""]
 def clear_tool_registry_cache() -> None:
     """Drop cached tool registries so the next turn rebuilds them."""
     _registry_cache.clear()
+
+
+def clear_llm_cache() -> None:
+    """Drop cached LLM providers so provider routing changes take effect."""
+    _llm_cache.clear()
 
 
 async def reload_mcp_servers() -> None:
@@ -68,7 +78,14 @@ def build_llm(
         if not keys:
             raise ValueError("No providers configured")
         provider = keys[0]
+    if is_provider_disabled(provider):
+        raise ValueError(f"Provider '{provider}' is disabled")
     provider_config = settings.get_provider_config(provider)
+    override = get_provider_override(provider)
+    provider_options = provider_config.options
+    if override is not None:
+        provider_options = dict(provider_config.options)
+        provider_options["headers"] = override.headers_dict()
     if not model:
         model_keys = list(provider_config.models.keys())
         if not model_keys:
@@ -92,19 +109,30 @@ def build_llm(
         model_config_values if isinstance(model_config_values, dict) else {}
     )
     spec = spec_for(settings, provider, model)
-    provider_type = (
-        str(model_config_values.get("type") or spec.get("type") or provider_config.type)
-        or ""
-    )
-    base_url = str(
-        model_config_values.get("base_url")
-        or spec.get("base_url")
-        or provider_config.options.get("base_url", "")
-    ).strip()
+    if override is not None:
+        provider_type = override.nova_type
+        base_url = override.base_url
+    else:
+        provider_type = (
+            str(
+                model_config_values.get("type")
+                or spec.get("type")
+                or provider_config.type
+            )
+            or ""
+        )
+        base_url = str(
+            model_config_values.get("base_url")
+            or spec.get("base_url")
+            or provider_options.get("base_url", "")
+        ).strip()
 
     # The route is part of the key: two models under one provider can reach
     # different adapters, and a cached instance must not answer for both.
-    cache_key = f"{provider_type}:{base_url}:{provider}:{model}"
+    cache_key = (
+        f"{provider_type}:{base_url}:{provider}:{model}:"
+        f"{provider_override_marker(provider)}"
+    )
     cached = _llm_cache.get(cache_key)
     if cached is not None:
         return cached
@@ -120,7 +148,7 @@ def build_llm(
 
     llm: LLMProvider
     if provider_type == "faker":
-        options = provider_config.options
+        options = provider_options
         llm = FakerLLMProvider(
             seed=_optional_int(options.get("seed")),
             reasoning_probability=float(options.get("reasoning_probability", 0.25)),
@@ -139,7 +167,7 @@ def build_llm(
             request_options=request_options,
         )
     elif provider_type == "openai-compatible":
-        api_key = str(provider_config.options.get("api_key", "")).strip()
+        api_key = str(provider_options.get("api_key", "")).strip()
         model_config = model_config_values
         reasoning_field = model_config.get("reasoning_field")
         kwargs = {}
@@ -150,27 +178,26 @@ def build_llm(
             base_url=base_url,
             request_options=request_options,
             default_reasoning_effort=default_effort,
-            **_header_options(provider_config.options),
-            **_user_agent_option(provider_config.options),
+            **_header_options(provider_options),
+            **_user_agent_option(provider_options),
             **kwargs,
         )
     elif provider_type == "openai-response":
-        api_key = str(provider_config.options.get("api_key", "")).strip()
+        api_key = str(provider_options.get("api_key", "")).strip()
         llm = OpenAIResponsesProvider(
             api_key=api_key,
             base_url=base_url,
             request_options=request_options,
             default_reasoning_effort=default_effort,
-            **_header_options(provider_config.options),
-            **_user_agent_option(provider_config.options),
+            **_header_options(provider_options),
+            **_user_agent_option(provider_options),
         )
     elif provider_type == "anthropic":
-        api_key = str(provider_config.options.get("api_key", "")).strip()
+        api_key = str(provider_options.get("api_key", "")).strip()
         anthropic_version = (
-            str(provider_config.options.get("anthropic_version", "")).strip()
-            or "2023-06-01"
+            str(provider_options.get("anthropic_version", "")).strip() or "2023-06-01"
         )
-        raw_betas = provider_config.options.get("betas")
+        raw_betas = provider_options.get("betas")
         betas = (
             [str(item).strip() for item in raw_betas if str(item).strip()]
             if isinstance(raw_betas, list)
@@ -182,8 +209,8 @@ def build_llm(
             request_options=request_options,
             anthropic_version=anthropic_version,
             betas=betas,
-            **_header_options(provider_config.options),
-            **_user_agent_option(provider_config.options),
+            **_header_options(provider_options),
+            **_user_agent_option(provider_options),
         )
     else:
         raise ValueError(f"Unsupported provider type: {provider_type}")

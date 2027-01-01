@@ -847,10 +847,6 @@ async def test_unsupported_agent_methods_raise_method_not_found() -> None:
     assert Agent in type(agent).__mro__
     calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = [
         ("authenticate", ("token",), {}),
-        ("quota_status", (), {}),
-        ("list_providers", (), {}),
-        ("set_provider", ("p1", "openai", "https://example.test"), {}),
-        ("disable_provider", ("p1",), {}),
         ("logout", (), {}),
         ("ext_method", ("custom", {}), {}),
     ]
