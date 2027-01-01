@@ -138,6 +138,9 @@ class AgentMessaging:
                 session.id if session else "",
                 ctx.agent_key,
                 self.state.workspace or "",
+                session_cache.identity_fingerprint(
+                    self.builder.config.identity_content
+                ),
             )
             cached_prompt = session_cache.get_session_prompt(key)
             if cached_prompt is None:

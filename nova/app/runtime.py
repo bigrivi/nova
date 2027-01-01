@@ -625,12 +625,26 @@ async def build_agent(
         profile_tier = (profile_provider, profile_model)
         session_tier = (session_provider, session_model)
         definition_tier = (definition.provider, definition.model)
+        definition_changed = False
+        if (definition.provider or definition.model) and session_route:
+            raw_updated = session_route.get("updated_at")
+            session_updated = (
+                int(raw_updated) if isinstance(raw_updated, (int, float)) else 0
+            )
+            definition_changed = definition.updated_at > session_updated
         if all(request_pair) and request_pair != session_pair:
             tiers = (
                 (provider, model),
                 session_tier,
                 profile_tier,
                 definition_tier,
+            )
+        elif definition_changed:
+            tiers = (
+                profile_tier,
+                definition_tier,
+                session_tier,
+                (provider, model),
             )
         else:
             tiers = (

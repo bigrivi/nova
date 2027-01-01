@@ -122,6 +122,9 @@ async def test_a_new_session_builds_its_own_prompt() -> None:
                     first_session,
                     first_agent.agent_key,
                     first_agent.state.workspace or "",
+                    session_cache.identity_fingerprint(
+                        first_agent._prompt_builder.config.identity_content
+                    ),
                 )
             )
             is not None
@@ -179,7 +182,12 @@ async def test_a_deleted_session_forgets_its_prompt() -> None:
         session_cache.forget_session(session_id)
 
         key = session_cache.prompt_key(
-            session_id, agent.agent_key, agent.state.workspace or ""
+            session_id,
+            agent.agent_key,
+            agent.state.workspace or "",
+            session_cache.identity_fingerprint(
+                agent._prompt_builder.config.identity_content
+            ),
         )
         assert session_cache.get_session_prompt(key) is None
 
@@ -210,3 +218,19 @@ async def test_a_restart_rebuilds_the_same_text() -> None:
         after = await _prompt_for(restarted, session_id)
 
         assert after == before
+
+
+@pytest.mark.asyncio
+async def test_identity_change_rebuilds_the_session_prompt() -> None:
+    """Editing IDENTITY (its persona body) takes effect on the next turn."""
+    async with _catalog():
+        agent = _agent()
+        session_id = await _session_id(agent)
+        first = await _prompt_for(agent, session_id)
+
+        changed = _agent()
+        changed._prompt_builder.config.identity_content = "NEW IDENTITY BODY"
+        second = await _prompt_for(changed, session_id)
+
+        assert second != first
+        assert "NEW IDENTITY BODY" in second

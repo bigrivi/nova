@@ -272,3 +272,85 @@ async def test_sub_agent_effort_inherits_parent_unless_defined(
 
     assert inherited.config.reasoning_effort == "high"
     assert defined.config.reasoning_effort == "low"
+
+
+@pytest.mark.asyncio
+async def test_main_definition_edit_beats_older_session_route(settings_factory):
+    from nova.agent.catalog import (
+        get_agent_definition,
+        invalidate_catalog,
+        write_agent_definition,
+    )
+
+    _prepare_main_profile(settings_factory, with_profile=False)
+    write_agent_definition(
+        "edited-agent",
+        name="Edited Agent",
+        mode="primary",
+        provider="second",
+        model="second-model",
+        body="Edited identity.",
+    )
+    invalidate_catalog()
+    definition = get_agent_definition("edited-agent")
+    assert definition is not None
+
+    agent = await build_agent(
+        agent_key="edited-agent",
+        provider="first",
+        model="first-model",
+        session_id="s1",
+        data_source=_SessionSource(
+            {
+                "provider": "first",
+                "model": "first-model",
+                "updated_at": definition.updated_at - 1000,
+            }
+        ),
+    )
+    assert (agent.config.provider, agent.config.model) == (
+        "second",
+        "second-model",
+    )
+
+
+@pytest.mark.asyncio
+async def test_main_session_route_still_wins_when_definition_is_older(
+    settings_factory,
+):
+    from nova.agent.catalog import (
+        get_agent_definition,
+        invalidate_catalog,
+        write_agent_definition,
+    )
+
+    _prepare_main_profile(settings_factory, with_profile=False)
+    write_agent_definition(
+        "older-agent",
+        name="Older Agent",
+        mode="primary",
+        provider="second",
+        model="second-model",
+        body="Older identity.",
+    )
+    invalidate_catalog()
+    definition = get_agent_definition("older-agent")
+    assert definition is not None
+
+    agent = await build_agent(
+        agent_key="older-agent",
+        provider="first",
+        model="first-model",
+        session_id="s1",
+        data_source=_SessionSource(
+            {
+                "provider": "first",
+                "model": "first-model",
+                "updated_at": definition.updated_at + 5_000,
+            }
+        ),
+    )
+    assert (agent.config.provider, agent.config.model) == (
+        "first",
+        "first-model",
+    )

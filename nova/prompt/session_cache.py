@@ -18,19 +18,35 @@ is exactly when a rebuild is wanted.
 
 from __future__ import annotations
 
+import hashlib
 from collections import OrderedDict
 
 #: Bound: a long-running server sees many sessions, and one prompt is ~14KB.
 MAX_ENTRIES = 256
 
-PromptKey = tuple[str, str, str]
+PromptKey = tuple[str, str, str, str]
 
 _cache: OrderedDict[PromptKey, str] = OrderedDict()
 
 
-def prompt_key(session_id: str, agent_key: str, workspace: str) -> PromptKey:
+def identity_fingerprint(identity_content: str) -> str:
+    """Short digest of an agent's IDENTITY body for prompt cache invalidation.
+
+    Editing ``IDENTITY.md`` (persona body) must rebuild the system prompt on the
+    next turn instead of serving the session's frozen copy. Frontmatter-only
+    changes are already covered by the catalog and tool-registry fingerprints.
+    """
+    return hashlib.sha256(identity_content.encode("utf-8")).hexdigest()[:16]
+
+
+def prompt_key(
+    session_id: str,
+    agent_key: str,
+    workspace: str,
+    fingerprint: str = "",
+) -> PromptKey:
     """The cache key for one session's prompt."""
-    return (session_id, agent_key, workspace)
+    return (session_id, agent_key, workspace, fingerprint)
 
 
 def get_session_prompt(key: PromptKey) -> str | None:
