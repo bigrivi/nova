@@ -690,9 +690,9 @@ nova acp [--agent KEY] [--provider NAME] [--model NAME]
 - `ask_user` uses ACP form elicitation when the client advertises it and feeds the answers into a follow-up Nova turn; clients without elicitation get the questions as text.
 - When the client advertises `fs.readTextFile` / `fs.writeTextFile`, Nova's `read`, `edit` and `write` tools call the client's `fs/read_text_file` and `fs/write_text_file` callbacks; otherwise they use the local workspace.
 - When the client advertises `terminal`, Nova's `shell` tool runs through `terminal/create`, polls `terminal/output`, waits with `terminal/wait_for_exit`, and calls `terminal/kill` + `terminal/release` on cancel or completion.
-- ACP `mcpServers` passed to `session/new` / `load` / `resume` / `fork` are registered for that session only over stdio or HTTP; tools are namespaced as `mcp__<server>__<tool>` and cleaned up on close/delete.
+- ACP `mcpServers` passed to `session/new` / `load` / `resume` / `fork` are registered for that session only over stdio, HTTP or SSE; tools are namespaced as `mcp__<server>__<tool>` and cleaned up on close/delete.
 - ACP `systemPrompt` supports `append` and `override` modes (text blocks only), applied per session and invalidating the frozen prompt cache on change.
 - ACP `additionalDirectories` are registered per session as extra allowed roots for file tools and shell workspace-bound checks, and advertised via `sessionCapabilities.additionalDirectories`.
 - `session/load` and `resume` replay persisted user/assistant messages, images, thoughts and tool calls via `session/update` before returning; `list` and `close` reuse persisted Nova sessions. Logs go to the Nova log file, not stdout.
 - `session/status` reports `open` for sessions loaded on this ACP connection and `saved` for persisted-only sessions. `session/archive` cancels active work, closes runtime state, and marks the session archived; `session/unarchive` clears the flag without loading it. `session/list` supports `archived=exclude|include|only` and reports `archived` on every session; loading an archived session is rejected until it is unarchived.
-- Not yet supported: ACP `SseMcpServer` / `AcpMcpServer` transports (`mcpCapabilities.sse` and `.acp` are false).
+- Not yet supported: ACP-managed `AcpMcpServer` transport over `mcp/message` (`mcpCapabilities.acp` is false).

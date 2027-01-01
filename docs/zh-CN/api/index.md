@@ -721,9 +721,9 @@ nova acp [--agent KEY] [--provider NAME] [--model NAME]
 - 客户端声明支持时，`ask_user` 使用 ACP form elicitation 收集答案并自动进入下一轮 Nova turn；不支持时以文本展示问题。
 - 客户端声明 `fs.readTextFile` / `fs.writeTextFile` 时，Nova 的 `read`、`edit`、`write` 工具通过 `fs/read_text_file`、`fs/write_text_file` 回调访问文件；否则使用本地 workspace。
 - 客户端声明 `terminal` 时，Nova 的 `shell` 工具通过 `terminal/create` 启动命令、`terminal/output` 轮询输出、`terminal/wait_for_exit` 等待退出，并在取消或完成后调用 `terminal/kill` 与 `terminal/release`。
-- `session/new` / `load` / `resume` / `fork` 传入的 ACP `mcpServers` 按会话注册，支持 stdio 与 HTTP 传输；工具命名为 `mcp__<server>__<tool>`，在 close/delete 时清理。
+- `session/new` / `load` / `resume` / `fork` 传入的 ACP `mcpServers` 按会话注册，支持 stdio、HTTP 与 SSE 传输；工具命名为 `mcp__<server>__<tool>`，在 close/delete 时清理。
 - ACP `systemPrompt` 支持 `append` 与 `override` 模式（仅文本内容块），按会话生效，变更时清除冻结的系统提示缓存。
 - ACP `additionalDirectories` 按会话注册为额外的允许根目录，参与文件工具与 shell 的工作区边界判断，并通过 `sessionCapabilities.additionalDirectories` 声明。
 - `session/load` 与 `resume` 在返回前通过 `session/update` 回放持久化的用户/助手消息、图片、思考过程与工具调用；`list`、`close` 复用已持久化会话。日志写入 Nova 日志文件，不污染 stdout。
 - `session/status` 对本连接已加载的会话返回 `open`，对仅持久化的会话返回 `saved`。`session/archive` 取消活跃工作、关闭运行时状态并标记归档；`session/unarchive` 仅清除标记而不加载会话。`session/list` 支持 `archived=exclude|include|only` 并在每条记录上返回 `archived`；归档会话在解除归档前拒绝 load/resume。
-- 暂不支持：ACP `SseMcpServer` / `AcpMcpServer` 传输（`mcpCapabilities.sse` 与 `.acp` 为 false）。
+- 暂不支持：通过 `mcp/message` 的 ACP-managed `AcpMcpServer` 传输（`mcpCapabilities.acp` 为 false）。

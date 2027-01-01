@@ -61,6 +61,10 @@ def test_convert_mcp_servers_stdio_and_http() -> None:
             "url": "https://example.test/mcp",
             "headers": {"X-Key": "v"},
         },
+        "legacy": {
+            "url": "https://example.test/sse",
+            "transport": "sse",
+        },
     }
 
 

@@ -27,6 +27,7 @@ from novakit.mcp.transport import (
     create_transport as _create_transport,
 )
 
+from nova.mcp.sse_transport import SseTransport
 from nova.mcp.token_store import TokenRecord, get_token, is_valid, put_token
 from nova.settings import get_settings, nova_home, resolve_secret
 
@@ -303,6 +304,19 @@ def _resolve_config(
     return resolved
 
 
+def _build_transport(config: dict[str, Any]) -> McpTransport:
+    """Build the transport matching an explicit transport marker or URL shape."""
+    if config.get("transport") == "sse":
+        if "url" not in config:
+            raise ValueError("MCP SSE config requires 'url'")
+        return SseTransport(
+            url=str(config["url"]),
+            headers=config.get("headers"),
+            timeout=int(config.get("timeout", 120)),
+        )
+    return _create_transport(config)
+
+
 def create_transport(config: dict[str, Any], server_name: str = "") -> McpTransport:
     """Create a transport, resolving whole-value secret references.
 
@@ -327,7 +341,7 @@ def create_transport(config: dict[str, Any], server_name: str = "") -> McpTransp
             current = resolved.get("headers")
             base = dict(current) if isinstance(current, dict) else {}
             resolved["headers"] = _inject(base, record)
-    return _create_transport(resolved)
+    return _build_transport(resolved)
 
 
 async def create_transport_async(
@@ -348,7 +362,7 @@ async def create_transport_async(
         The transport built from the resolved config.
     """
     headers = await resolved_headers(server_name, config) if "url" in config else None
-    return _create_transport(_resolve_config(config, headers))
+    return _build_transport(_resolve_config(config, headers))
 
 
 async def create_transport_for_call(
@@ -380,13 +394,14 @@ async def create_transport_for_call(
         key: value for key, value in base.items() if key.lower() not in extra_lowers
     }
     merged.update(extra_headers)
-    return _create_transport(_resolve_config(config, merged))
+    return _build_transport(_resolve_config(config, merged))
 
 
 __all__ = [
     "HttpTransport",
     "McpError",
     "McpTransport",
+    "SseTransport",
     "StdioTransport",
     "create_transport",
     "create_transport_async",

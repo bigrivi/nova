@@ -158,9 +158,9 @@ Client `fs/read_text_file` + `fs/write_text_file` callbacks for Nova's
 read/edit/write tools when advertised (otherwise local workspace fallback),
 Client `terminal/*` callbacks for the shell tool (create/output/
 wait_for_exit/kill/release), session-scoped ACP `mcpServers` over
-stdio or HTTP, ACP `additionalDirectories` as extra allowed roots for file/
-shell boundary checks, and ACP `systemPrompt` in append/override modes (SSE
-and ACP-managed MCP transports remain unsupported).
+stdio, HTTP or SSE, ACP `additionalDirectories` as extra allowed roots for
+file/shell boundary checks, and ACP `systemPrompt` in append/override modes
+(ACP-managed MCP transport remains unsupported).
 
 ## Why Nova
 

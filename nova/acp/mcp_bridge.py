@@ -11,9 +11,9 @@ log = logging.getLogger(__name__)
 def convert_mcp_servers(servers: list[Any] | None) -> dict[str, dict]:
     """Convert ACP MCP server entries into Nova MCP config dicts.
 
-    Supported transports are stdio and streamable HTTP POST. SSE and
+    Supported transports are stdio, streamable HTTP POST and SSE.
     ACP-managed servers are skipped with a warning because Nova's MCP client
-    does not implement those transports.
+    does not implement the ACP ``mcp/message`` transport.
 
     Args:
         servers: ACP MCP server models from a session request.
@@ -44,13 +44,9 @@ def convert_mcp_servers(servers: list[Any] | None) -> dict[str, dict]:
             continue
         if hasattr(server, "url"):
             server_type = str(getattr(server, "type", "http") or "http")
+            remote_config: dict[str, Any] = {"url": str(server.url)}
             if server_type == "sse":
-                log.warning(
-                    "ACP MCP server '%s' uses SSE transport, which Nova does not support; skipping",
-                    name,
-                )
-                continue
-            config = {"url": str(server.url)}
+                remote_config["transport"] = "sse"
             header_items = getattr(server, "headers", None) or []
             headers = {
                 str(item.name): str(item.value)
@@ -58,8 +54,8 @@ def convert_mcp_servers(servers: list[Any] | None) -> dict[str, dict]:
                 if getattr(item, "name", "")
             }
             if headers:
-                config["headers"] = headers
-            configs[name] = config
+                remote_config["headers"] = headers
+            configs[name] = remote_config
             continue
         log.warning(
             "ACP MCP server '%s' uses an unsupported transport; skipping",

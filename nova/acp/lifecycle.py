@@ -61,7 +61,7 @@ class LifecycleMixin(AcpAgentBase):
                 prompt_capabilities=PromptCapabilities(
                     image=True, audio=False, embedded_context=True
                 ),
-                mcp_capabilities=McpCapabilities(http=True, sse=False, acp=False),
+                mcp_capabilities=McpCapabilities(http=True, sse=True, acp=False),
                 session_capabilities=SessionCapabilities(
                     additional_directories=SessionAdditionalDirectoriesCapabilities(),
                     archive=SessionArchiveCapabilities(),
