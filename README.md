@@ -154,10 +154,9 @@ session status reporting and archive/unarchive with archive filtering on list
 `configOptions` model selection, cancel, Nova permission modes (`ask` /
 `acceptEdits` / `dontAsk`), structured `ask_user` through ACP form
 elicitation when the client advertises it (text fallback otherwise), and
-Client `fs/read_text_file` + `fs/write_text_file` callbacks for Nova's
-read/edit/write tools when advertised (otherwise local workspace fallback),
-Client `terminal/*` callbacks for the shell tool (create/output/
-wait_for_exit/kill/release), session-scoped ACP `mcpServers` over
+local execution for Nova's file tools and shell (Nova ignores client-advertised
+`fs` / `terminal` callbacks so tool behavior does not depend on client
+implementations), session-scoped ACP `mcpServers` over
 stdio, HTTP, SSE or ACP-managed `mcp/message`, ACP `additionalDirectories` as
 extra allowed roots for file/shell boundary checks, ACP `systemPrompt` in
 append/override modes, `auth/status` / `logout`, empty `quota/status`, and

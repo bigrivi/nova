@@ -80,9 +80,9 @@ To pin a provider/model in the ACP command:
       "args": [
         "acp",
         "--provider",
-        "opencode-go",
+        "your-provider",
         "--model",
-        "deepseek-v4.1-flash"
+        "your-model"
       ],
       "env": {}
     }
@@ -142,7 +142,7 @@ debugging.
 Nova advertises session configuration options through ACP:
 
 - **Model** — values are `provider:model`, for example
-  `opencode-go:deepseek-v4.1-flash`; the extension displays Nova's configured
+  `your-provider:your-model`; the extension displays Nova's configured
   provider and model names.
 - **Reasoning effort** — shown when the selected model supports reasoning
   levels (`default`, `low`, `medium`, `high`, and so on).
@@ -242,19 +242,18 @@ support; otherwise Nova sends the questions as text and accepts the answer in
 the next prompt. `session/request_permission` is bridged to Nova approvals
 with `allow_once`, `allow_always`, and `reject_once` options.
 
-### Client filesystem and terminal callbacks
+### Client filesystem and terminal capabilities
 
-When the client advertises the corresponding capabilities:
+Nova currently **ignores** client-advertised `fs.readTextFile`,
+`fs.writeTextFile`, and `terminal` capabilities during `initialize`. Nova's
+`read`, `edit`, `write`, and `shell` tools always run locally in the Nova
+process and workspace.
 
-- `fs/read_text_file` and `fs/write_text_file` are used by Nova's `read`,
-  `edit`, and `write` tools.
-- `terminal/create`, `terminal/output`, `terminal/wait_for_exit`,
-  `terminal/kill`, and `terminal/release` are used by Nova's `shell` tool, with
-  cancellation forwarding kill/release.
-
-If a client does not advertise these capabilities, Nova keeps its normal local
-workspace behavior. Client callback failures are surfaced as tool failures;
-Nova does not silently fall back to local execution.
+This is deliberate: Nova already owns a stable local shell and file toolkit,
+while client-side `fs/*` / `terminal/*` handlers vary across clients (for
+example, some join shell arguments unsafely or mis-map missing-file errors).
+Keeping execution local avoids making Nova tool reliability depend on the
+client extension implementation.
 
 ### MCP servers
 
@@ -281,3 +280,5 @@ registered by the client are not written to Nova's user config.
   the ACP process exits.
 - `session/list` currently returns the matching sessions without cursor-based
   pagination.
+- Client-advertised `fs` and `terminal` callbacks are currently ignored; Nova
+  always uses its local file tools and shell.

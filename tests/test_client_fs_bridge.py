@@ -169,14 +169,18 @@ def test_client_fs_capabilities_parse_model_and_dict() -> None:
 
 
 @pytest.mark.asyncio
-async def test_initialize_advertises_resume_and_records_fs_caps() -> None:
+async def test_initialize_ignores_client_fs_and_terminal_capabilities() -> None:
     agent = NovaAcpAgent()
     response = await agent.initialize(
         1,
-        client_capabilities={"fs": {"readTextFile": True, "writeTextFile": True}},
+        client_capabilities={
+            "fs": {"readTextFile": True, "writeTextFile": True},
+            "terminal": True,
+        },
     )
     session_caps = response.agent_capabilities.session_capabilities
     assert session_caps is not None
     assert session_caps.resume is not None
-    assert agent._client_fs_read is True
-    assert agent._client_fs_write is True
+    assert agent._client_fs_read is False
+    assert agent._client_fs_write is False
+    assert agent._client_terminal is False

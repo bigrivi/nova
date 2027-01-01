@@ -209,7 +209,7 @@ command**，命令填 `nova`、参数填 `acp`（需要覆盖默认 Nova 路由�
 
 当前已实现：initialize/能力协商、session new/load/resume/list/close、会话状态查询与 archive/unarchive（list 支持 archived 过滤，load/resume 回放持久化历史）、prompt 流式
 输出（消息、思考、工具调用与 edit diff）、图片、音频（配置转录 provider 时自动转写）与嵌入式资源 prompt、ACP 权限请求桥接到 Nova 审批、
-`configOptions` 模型选择、取消、Nova 权限模式（`ask` / `acceptEdits` / `dontAsk`），以及客户端声明支持时的结构化 `ask_user`（通过 ACP form elicitation，否则以文本降级）。客户端声明 `fs` 能力时，Nova 的 `read` / `edit` / `write` 通过 `fs/read_text_file` / `fs/write_text_file` 回调访问文件，否则回退本地 workspace；声明 `terminal` 时，`shell` 通过 `terminal/create`、`output`、`wait_for_exit`、`kill`、`release` 执行。ACP 传入的 `mcpServers` 支持按会话注入 stdio / HTTP / SSE / ACP-managed `mcp/message` 传输的服务器，`additionalDirectories` 作为额外允许根目录参与文件/shell 边界判断，`systemPrompt` 支持 append / override，支持 `auth/status` / `logout`、空 `quota/status` 以及进程内 `providers/list` / `providers/set` / `providers/disable` 路由覆盖。
+`configOptions` 模型选择、取消、Nova 权限模式（`ask` / `acceptEdits` / `dontAsk`），以及客户端声明支持时的结构化 `ask_user`（通过 ACP form elicitation，否则以文本降级）。Nova 的 `read` / `edit` / `write` 与 `shell` 始终在本地执行；初始化时会忽略客户端声明的 `fs` / `terminal` 回调能力，避免因客户端回调实现差异导致工具行为异常。ACP 传入的 `mcpServers` 支持按会话注入 stdio / HTTP / SSE / ACP-managed `mcp/message` 传输的服务器，`additionalDirectories` 作为额外允许根目录参与文件/shell 边界判断，`systemPrompt` 支持 append / override，支持 `auth/status` / `logout`、空 `quota/status` 以及进程内 `providers/list` / `providers/set` / `providers/disable` 路由覆盖。
 
 ## 内置工具
 

@@ -721,8 +721,7 @@ nova acp [--agent KEY] [--provider NAME] [--model NAME]
 - `initialize` 协商 ACP v1；`session/new` 创建绑定到客户端 `cwd` 的 Nova 会话；`session/prompt` 运行一轮 Nova 并向客户端流式发送 ACP `session/update`（消息块、思考块、工具调用及 edit diff）。支持文本、图片和嵌入式文本资源 prompt 内容块。
 - `session/request_permission` 桥接到 Nova 审批（allow once/always、reject）；`session/cancel` 中断当前轮次；Nova 权限模式映射为 ACP modes（`ask`、`acceptEdits`、`dontAsk`）；`configOptions` 通过 `session/set_config_option` 暴露并可切换 Nova 模型。
 - 客户端声明支持时，`ask_user` 使用 ACP form elicitation 收集答案并自动进入下一轮 Nova turn；不支持时以文本展示问题。
-- 客户端声明 `fs.readTextFile` / `fs.writeTextFile` 时，Nova 的 `read`、`edit`、`write` 工具通过 `fs/read_text_file`、`fs/write_text_file` 回调访问文件；否则使用本地 workspace。
-- 客户端声明 `terminal` 时，Nova 的 `shell` 工具通过 `terminal/create` 启动命令、`terminal/output` 轮询输出、`terminal/wait_for_exit` 等待退出，并在取消或完成后调用 `terminal/kill` 与 `terminal/release`。
+- Nova 当前会忽略客户端声明的 `fs` 与 `terminal` 能力：`read`、`edit`、`write` 与 `shell` 工具始终在 Nova 进程和本地 workspace 中执行，避免客户端回调实现差异带来的兼容问题。
 - `session/new` / `load` / `resume` / `fork` 传入的 ACP `mcpServers` 按会话注册，支持 stdio、HTTP、SSE 与 ACP-managed `mcp/message` 传输；工具命名为 `mcp__<server>__<tool>`，在 close/delete 时清理。ACP-managed 服务器使用带逐请求元数据的无状态 MCP 2026-07-28 请求，不在协议层发送 `initialize` 握手。
 - ACP `systemPrompt` 支持 `append` 与 `override` 模式（仅文本内容块），按会话生效，变更时清除冻结的系统提示缓存。
 - ACP `additionalDirectories` 按会话注册为额外的允许根目录，参与文件工具与 shell 的工作区边界判断，并通过 `sessionCapabilities.additionalDirectories` 声明。

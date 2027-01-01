@@ -74,9 +74,9 @@ VS Code 目前没有内置 ACP 支持，最直接的方式是使用社区扩展
       "args": [
         "acp",
         "--provider",
-        "opencode-go",
+        "your-provider",
         "--model",
-        "deepseek-v4.1-flash"
+        "your-model"
       ],
       "env": {}
     }
@@ -130,7 +130,7 @@ VS Code 目前没有内置 ACP 支持，最直接的方式是使用社区扩展
 
 Nova 通过 ACP 暴露会话级配置项：
 
-- **Model**：值为 `provider:model`，例如 `opencode-go:deepseek-v4.1-flash`；插件显示 Nova
+- **Model**：值为 `provider:model`，例如 `your-provider:your-model`；插件显示 Nova
   配置的 provider 和模型名称。
 - **Reasoning effort**：当前模型声明了推理强度级别时显示（`default`、`low`、`medium`、
   `high` 等）。
@@ -211,16 +211,16 @@ Nova 通过标准 `session/update` 流式返回：
 文本返回，并在下一次 prompt 里接收答案。`session/request_permission` 桥接到 Nova 审批，
 支持 `allow_once`、`allow_always`、`reject_once`。
 
-### 客户端文件系统与终端回调 {#protocol-client-callbacks}
+### 客户端文件系统与终端能力 {#protocol-client-callbacks}
 
-客户端声明相应能力时：
+Nova 目前在 `initialize` 时会**忽略**客户端声明的 `fs.readTextFile`、
+`fs.writeTextFile` 与 `terminal` 能力。Nova 的 `read`、`edit`、`write` 和 `shell`
+工具始终在 Nova 进程和本地 workspace 中执行。
 
-- `fs/read_text_file`、`fs/write_text_file` 供 Nova 的 `read`、`edit`、`write` 工具使用。
-- `terminal/create`、`terminal/output`、`terminal/wait_for_exit`、`terminal/kill`、
-  `terminal/release` 供 Nova 的 `shell` 工具使用，取消时转发 kill/release。
-
-客户端未声明这些能力时，Nova 保持本地 workspace 行为。客户端回调失败会作为工具失败返回，
-不会静默回退到本地执行。
+这是有意为之：Nova 自身已有稳定的本地 shell 和文件工具，而不同客户端的
+`fs/*` / `terminal/*` 回调实现差异较大（例如部分客户端会错误拼接 shell 参数，
+或把“文件不存在”错误映射成内部错误）。保持本地执行可以避免 Nova 的工具可靠性依赖
+客户端扩展的实现。
 
 ### MCP 服务器 {#protocol-mcp}
 
@@ -243,3 +243,4 @@ MCP 定义不会写入 Nova 用户配置。
   provider progress/subscription 通知可以接收但不分发给订阅消费者。
 - `providers/set` 的路由覆盖为进程级，ACP 进程退出后消失。
 - `session/list` 当前返回匹配会话，不提供 cursor 分页。
+- 当前会忽略客户端声明的 `fs` / `terminal` 回调能力；Nova 始终使用本地文件工具和 shell。
