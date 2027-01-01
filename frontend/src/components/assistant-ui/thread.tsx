@@ -8,9 +8,9 @@ import {
 } from "@/stores/ask-user-store";
 import type { ModelOption } from "./elements/model-selector";
 import type { NovaAgent, NovaModelRecord } from "@/types/nova";
-import { AuiIf, ThreadPrimitive } from "@assistant-ui/react";
+import { AuiIf, ThreadPrimitive, useAui } from "@assistant-ui/react";
 import type { KeyboardEvent, RefObject } from "react";
-import { type FC, useCallback, useMemo } from "react";
+import { type FC, useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ComposerContextBar } from "./composer-context-bar";
@@ -68,6 +68,40 @@ export const Thread: FC<ThreadProps> = ({
     const zoomTargetRef = useZoom();
     const activeCall = useAskUserStore((s) => s.active);
     const pendingApproval = useApprovalStore((s) => s.pending);
+    const aui = useAui();
+
+    // Window-wide image drop, mirroring the composer paste path. The
+    // dragover preventDefault blocks browser navigation on stray drops;
+    // while an approval or ask-user owns the footer, files are not added
+    // (and the composer may not even be mounted).
+    useEffect(() => {
+        const onDragOver = (event: DragEvent) => {
+            if (event.dataTransfer?.types.includes("Files")) {
+                event.preventDefault();
+            }
+        };
+        const onDrop = (event: DragEvent) => {
+            const imageFiles = Array.from(event.dataTransfer?.files ?? []).filter(
+                (file) => file.type.startsWith("image/"),
+            );
+            if (imageFiles.length === 0) {
+                return;
+            }
+            event.preventDefault();
+            if (pendingApproval || activeCall) {
+                return;
+            }
+            for (const file of imageFiles) {
+                aui.composer()?.addAttachment(file);
+            }
+        };
+        window.addEventListener("dragover", onDragOver);
+        window.addEventListener("drop", onDrop);
+        return () => {
+            window.removeEventListener("dragover", onDragOver);
+            window.removeEventListener("drop", onDrop);
+        };
+    }, [aui, activeCall, pendingApproval]);
 
     // One composer, mounted either centered in the empty state or inside the
     // viewport footer. Only one branch is mounted at a time, so the draft (in

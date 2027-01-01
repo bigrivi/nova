@@ -3,7 +3,9 @@ import {
     type ThreadMessageLike,
 } from "@assistant-ui/react";
 import { getAutoStatus, toMessagePartStatus } from "@assistant-ui/core/internal";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { useQueueStore } from "../stores/queue-store";
 
 import { DRAFT_THREAD_ID } from "./nova-constants";
 import {
@@ -467,6 +469,58 @@ describe("stream-controller ask-user handoff", () => {
         (call as { resume: (text: unknown) => void }).resume("my answer");
         expect(h.streamChat.mock.calls.length).toBe(streamCalls + 1);
         expect(h.askUser.clearActiveForSession).toHaveBeenCalledWith("s1");
+    });
+});
+
+describe("stream-controller queued drain", () => {
+    beforeEach(() => {
+        useQueueStore.getState().clearAll();
+    });
+
+    it("submits the next queued message for the current thread on finish", async () => {
+        const h = makeHarness({ currentThreadId: "s1", sessionId: "s1" });
+        const done = h.controller.submit("first");
+        useQueueStore.getState().enqueue("s1", { text: "second" });
+
+        h.finish();
+        await done;
+
+        expect(h.streamChat).toHaveBeenCalledTimes(2);
+        expect(h.lastArgs()?.message).toBe("second");
+        expect(useQueueStore.getState().byThread.s1).toBeUndefined();
+        h.finish();
+    });
+
+    it("does not drain a queue for a thread that is not current", async () => {
+        const h = makeHarness({ currentThreadId: "s1", sessionId: "s1" });
+        const done = h.controller.resume("s2", 0);
+        useQueueStore.getState().enqueue("s2", { text: "later" });
+
+        h.finish();
+        await done;
+
+        expect(h.streamChat).toHaveBeenCalledTimes(1);
+        expect(useQueueStore.getState().byThread.s2?.[0]?.text).toBe("later");
+    });
+
+    it("does not drain past a finish that requires input", async () => {
+        const h = makeHarness({ currentThreadId: "s1", sessionId: "s1" });
+        const done = h.controller.resume("s1", 0);
+        h.emit({ type: "data-nova-input-required" });
+        h.emit({
+            type: "tool-input-available",
+            toolCallId: "call-1",
+            toolName: "ask_user",
+            input: { q: 1 },
+        });
+        useQueueStore.getState().enqueue("s1", { text: "later" });
+
+        h.finish();
+        await done;
+
+        expect(h.streamChat).toHaveBeenCalledTimes(1);
+        expect(useQueueStore.getState().byThread.s1?.[0]?.text).toBe("later");
+        expect(h.askUser.setActiveForSession).toHaveBeenCalledTimes(1);
     });
 });
 

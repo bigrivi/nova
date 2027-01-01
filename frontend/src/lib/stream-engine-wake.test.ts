@@ -62,6 +62,7 @@ function makeDepsWithStore(initial: ThreadMessageLike[] = []) {
         },
         todo: { setActive: vi.fn() },
         contextUsage: { setForSession: vi.fn() },
+        queue: { dropSteerByIds: vi.fn(), dropSteerPending: vi.fn() },
     } satisfies StreamEngineDeps;
     return { deps, read: () => stored };
 }
@@ -202,5 +203,129 @@ describe("data-nova-wake", () => {
         // setThreadMessages ran once, for the insertion. A patch frame would
         // also route through it, so assert the updater added rather than patched.
         expect(deps.setThreadMessages).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("data-nova-steer", () => {
+    const initial: ThreadMessageLike[] = [
+        {
+            id: "u-1",
+            role: "user",
+            content: "first",
+            createdAt: new Date(0),
+        },
+        {
+            id: "a-1",
+            role: "assistant",
+            content: [],
+            createdAt: new Date(0),
+        },
+    ];
+
+    function steerEvent(data: Record<string, unknown> = {}): NovaStreamEvent {
+        return {
+            type: "data-nova-steer",
+            data: {
+                messageId: "m-1",
+                messageIds: ["m-1", "m-2"],
+                messages: [
+                    {
+                        id: "m-1",
+                        content: "expanded one",
+                        display_text: "typed one",
+                    },
+                    { id: "m-2", content: "expanded two" },
+                ],
+                count: 2,
+                ids: [],
+                text: "expanded one expanded two",
+                displayText: "typed one",
+                ...data,
+            },
+        };
+    }
+
+    it("inserts each steer message at the end and drops pending by count when ids are empty", () => {
+        const { deps, read } = makeDepsWithStore(initial);
+
+        handleStreamEvent(steerEvent(), makeEnv(), deps);
+
+        expect(read().map((m) => m.id)).toEqual(["u-1", "a-1", "m-1", "m-2"]);
+        expect(read().map((m) => m.role)).toEqual([
+            "user",
+            "assistant",
+            "user",
+            "user",
+        ]);
+        expect(read()[2].content).toBe("typed one");
+        expect(read()[3].content).toBe("expanded two");
+        expect(
+            (
+                read()[2].metadata as {
+                    custom: { variant: string; wakeFor: string };
+                }
+            ).custom,
+        ).toEqual({ variant: "steer", wakeFor: "m-1" });
+        expect(
+            (
+                read()[3].metadata as {
+                    custom: { variant: string; wakeFor: string };
+                }
+            ).custom,
+        ).toEqual({ variant: "steer", wakeFor: "m-2" });
+        expect(deps.queue.dropSteerPending).toHaveBeenCalledWith("t-1", 2);
+        expect(deps.queue.dropSteerByIds).not.toHaveBeenCalled();
+    });
+
+    it("drops pending steers by id when the frame carries ids", () => {
+        const { deps } = makeDepsWithStore(initial);
+
+        handleStreamEvent(
+            steerEvent({ ids: ["srv-1", "srv-2"], count: 2 }),
+            makeEnv(),
+            deps,
+        );
+
+        expect(deps.queue.dropSteerByIds).toHaveBeenCalledWith("t-1", [
+            "srv-1",
+            "srv-2",
+        ]);
+        expect(deps.queue.dropSteerPending).not.toHaveBeenCalled();
+    });
+
+    it("does not insert a steer message twice on replay", () => {
+        const { deps, read } = makeDepsWithStore(initial);
+
+        handleStreamEvent(steerEvent(), makeEnv(), deps);
+        handleStreamEvent(steerEvent(), makeEnv(), deps);
+
+        expect(read().map((m) => m.id)).toEqual(["u-1", "a-1", "m-1", "m-2"]);
+    });
+
+    it("drops steers on a steer-variant wake frame", () => {
+        const { deps } = makeDepsWithStore(initial);
+
+        handleStreamEvent(
+            wakeEvent({ variant: "steer", ids: ["srv-9"], count: 1 }),
+            makeEnv(),
+            deps,
+        );
+
+        expect(deps.queue.dropSteerByIds).toHaveBeenCalledWith("t-1", ["srv-9"]);
+        expect(deps.queue.dropSteerPending).not.toHaveBeenCalled();
+    });
+
+    it("does not touch the local queue for a non-steer wake frame", () => {
+        const { deps, read } = makeDepsWithStore(initial);
+
+        handleStreamEvent(
+            wakeEvent({ ids: ["srv-9"], count: 1 }),
+            makeEnv(),
+            deps,
+        );
+
+        expect(read()).toHaveLength(3);
+        expect(deps.queue.dropSteerByIds).not.toHaveBeenCalled();
+        expect(deps.queue.dropSteerPending).not.toHaveBeenCalled();
     });
 });

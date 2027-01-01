@@ -48,6 +48,7 @@ function makeDeps(overrides: Partial<StreamEngineDeps> = {}): StreamEngineDeps {
         },
         todo: { setActive: vi.fn() },
         contextUsage: { setForSession: vi.fn() },
+        queue: { dropSteerByIds: vi.fn(), dropSteerPending: vi.fn() },
         ...overrides,
     };
 }

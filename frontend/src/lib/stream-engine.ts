@@ -106,6 +106,10 @@ export interface StreamEngineDeps {
             usage: { used: number; limit: number; percent: number },
         ) => void;
     };
+    queue: {
+        dropSteerByIds: (threadId: string, ids: string[]) => void;
+        dropSteerPending: (threadId: string, count: number) => void;
+    };
 }
 
 function getSeenSequences(
@@ -197,6 +201,30 @@ function handleSessionHandoff(
     });
 }
 
+/**
+ * Reconcile delivered steers against the local queue bubbles. Mid-turn steer
+ * frames carry no usable ids for ordinary user turns (backend quirk), so
+ * removal is count/FIFO-based there; wake frames carry the inbox ids.
+ */
+function dropDeliveredSteers(
+    deps: StreamEngineDeps,
+    threadId: string,
+    data: Record<string, unknown>,
+): void {
+    const rawIds = Array.isArray(data.ids) ? data.ids : [];
+    const ids = rawIds.filter(
+        (id): id is string => typeof id === "string" && id.length > 0,
+    );
+    if (ids.length > 0) {
+        deps.queue.dropSteerByIds(threadId, ids);
+    } else {
+        deps.queue.dropSteerPending(
+            threadId,
+            typeof data.count === "number" ? data.count : 0,
+        );
+    }
+}
+
 function readCustomField(message: unknown, field: string): string {
     if (!message || typeof message !== "object") return "";
     const custom = (message as { metadata?: { custom?: unknown } }).metadata
@@ -267,6 +295,83 @@ function handleInjectedMessage(
             return [...previous.slice(0, at), injected, ...previous.slice(at)];
         });
     });
+    if (variant === "steer") {
+        dropDeliveredSteers(deps, threadId, data);
+    }
+}
+
+/**
+ * Insert user messages the server folded into the running turn mid-flight.
+ *
+ * Appended at the end rather than before the streaming assistant (which is
+ * left unsplit): the steer arrived after that reply started, so end-of-thread
+ * is the honest position. Identity/dedupe mirrors the wake chip: `wakeFor`
+ * is the backend message id, so a replayed frame never inserts twice.
+ */
+function handleSteerMessage(
+    event: NovaStreamEvent,
+    env: StreamHandlerEnv,
+    deps: StreamEngineDeps,
+): void {
+    const data = event.data ?? {};
+    type SteerEntry = { id: string; content: string };
+    const entries: SteerEntry[] = [];
+    const rawMessages = Array.isArray(data.messages) ? data.messages : [];
+    for (const raw of rawMessages) {
+        if (!raw || typeof raw !== "object") {
+            continue;
+        }
+        const entry = raw as Record<string, unknown>;
+        const id = typeof entry.id === "string" ? entry.id : "";
+        const displayText =
+            typeof entry.display_text === "string" ? entry.display_text : "";
+        const content =
+            typeof entry.content === "string" ? entry.content : "";
+        const text = displayText || content;
+        if (!text) {
+            continue;
+        }
+        entries.push({ id, content: text });
+    }
+    if (entries.length === 0) {
+        const text = typeof data.text === "string" ? data.text : "";
+        const id = typeof data.messageId === "string" ? data.messageId : "";
+        if (text) {
+            entries.push({ id, content: text });
+        }
+    }
+    const threadId = env.state.activeThreadId;
+    if (entries.length > 0) {
+        deps.runTransition(() => {
+            deps.setThreadMessages(threadId, (previous) => {
+                const seen = new Set(
+                    previous
+                        .map((message) => readCustomField(message, "wakeFor"))
+                        .filter((wakeFor) => wakeFor.length > 0),
+                );
+                const injected: ThreadMessageLike[] = [];
+                for (const entry of entries) {
+                    if (entry.id) {
+                        if (seen.has(entry.id)) {
+                            continue;
+                        }
+                        seen.add(entry.id);
+                    }
+                    injected.push({
+                        id: entry.id || randomId(),
+                        role: "user",
+                        content: entry.content,
+                        createdAt: new Date(),
+                        metadata: {
+                            custom: { variant: "steer", wakeFor: entry.id },
+                        },
+                    });
+                }
+                return injected.length > 0 ? [...previous, ...injected] : previous;
+            });
+        });
+    }
+    dropDeliveredSteers(deps, threadId, data);
 }
 
 /**
@@ -283,6 +388,7 @@ const TERMINAL_HANDLERS: Record<
     ) => void
 > = {
     "data-nova-wake": handleInjectedMessage,
+    "data-nova-steer": handleSteerMessage,
     "data-nova-session": handleSessionHandoff,
     "data-nova-compaction-start": (_event, _env, deps) =>
         deps.reasoning.setCompacting(true),

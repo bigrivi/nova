@@ -30,6 +30,7 @@ import {
     resumeGoal,
     setGoal,
     setLoop,
+    steerChat,
     updateLoop,
 } from "../../lib/nova-api";
 import {
@@ -46,7 +47,9 @@ import { useBtwStore } from "../../stores/btw-store";
 import { usePrCommentsStore } from "../../stores/pr-comments-store";
 import { useChangesStore } from "../../stores/changes-store";
 import { useContextUsageStore } from "../../stores/context-usage-store";
+import { useApprovalStore } from "../../stores/approval-store";
 import { useNoticeStore } from "../../stores/notice-store";
+import { useQueueStore, type QueuedItem } from "../../stores/queue-store";
 import type { NovaAttachmentData } from "../../types/nova";
 
 /** Stable empty buffer so an empty thread never churns the runtime's input. */
@@ -412,9 +415,6 @@ export function useNovaRuntime(deps: NovaRuntimeDeps) {
             await handleBuiltinSlash(builtin);
             return;
         }
-        if (isRunning) {
-            return;
-        }
         let prompt = rawPrompt;
         let titlePrompt: string | undefined;
         if (rawPrompt.startsWith("/")) {
@@ -451,6 +451,46 @@ export function useNovaRuntime(deps: NovaRuntimeDeps) {
                 }
             }
             runtime.thread.composer.clearAttachments();
+        }
+
+        if (isRunning) {
+            // Prefer a server steer (delivered at the next step boundary);
+            // fall back to a local queue item the stream controller drains
+            // when the running turn finishes. Either way snapshot the
+            // expanded prompt and processed attachments, then clear the
+            // composer exactly like a normal send does (attachments were
+            // already cleared above). A pending approval owns the turn, so
+            // steering is skipped then (and on the draft, which has no
+            // server session yet).
+            const threadId = useConversationStore.getState().currentThreadId;
+            const approvalPending =
+                (useApprovalStore.getState().pendingBySession[threadId]
+                    ?.length ?? 0) > 0;
+            const canSteer = threadId !== DRAFT_THREAD_ID && !approvalPending;
+            let steerResult: Awaited<ReturnType<typeof steerChat>> = null;
+            if (canSteer) {
+                steerResult = await steerChat(threadId, {
+                    message: prompt,
+                    displayText: titlePrompt,
+                    attachments: processedAttachments,
+                });
+            }
+            const queued: Omit<QueuedItem, "id"> = { text: prompt };
+            if (processedAttachments) {
+                queued.attachments = processedAttachments;
+            }
+            if (titlePrompt !== undefined) {
+                queued.titlePrompt = titlePrompt;
+            }
+            if (steerResult != null) {
+                queued.steer = true;
+                queued.steerId = steerResult.item_id;
+            } else if (canSteer) {
+                useNoticeStore.getState().show(t("composer.steerUnavailable"));
+            }
+            useQueueStore.getState().enqueue(threadId, queued);
+            useComposerStore.getState().clear();
+            return;
         }
 
         await deps.submitPrompt(prompt, processedAttachments, titlePrompt);

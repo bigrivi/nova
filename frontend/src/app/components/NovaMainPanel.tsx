@@ -1,5 +1,5 @@
 import { MenuIcon } from "lucide-react";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Thread } from "../../components/assistant-ui/thread";
@@ -7,6 +7,8 @@ import { Button } from "../../components/ui/button";
 import { useMacHiddenTitlebar } from "../../lib/desktop-chrome";
 import { DRAFT_THREAD_ID } from "../../lib/nova-constants";
 import { readSendShortcut, shouldSendOnKeyDown } from "../../lib/ui-prefs";
+import { useApprovalStore } from "../../stores/approval-store";
+import { useAskUserStore } from "../../stores/ask-user-store";
 import { useContextUsageStore } from "../../stores/context-usage-store";
 import {
     selectIsRunning,
@@ -87,6 +89,28 @@ export function NovaMainPanel({
             ? undefined
             : state.bySession[currentThreadId],
     );
+
+    // Esc cancels the running turn. Bubble-phase on window so inner
+    // handlers that already claimed the key (picker Esc preventDefaults)
+    // win via `defaultPrevented`; ask-user, approval, and open dialogs
+    // likewise keep priority over cancelling.
+    useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (
+                event.key !== "Escape" ||
+                !isRunning ||
+                event.defaultPrevented ||
+                useAskUserStore.getState().active ||
+                useApprovalStore.getState().pending ||
+                document.querySelector('[role="dialog"]')
+            ) {
+                return;
+            }
+            onCancel();
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [isRunning, onCancel]);
 
     // The four prop bundles handed to <Thread> are memoized so a commit that
     // only moves an unrelated field (e.g. a thread-title frame) doesn't rebuild

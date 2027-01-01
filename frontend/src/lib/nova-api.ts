@@ -1102,6 +1102,78 @@ export async function interruptChat(
     }
 }
 
+export type SteerChatResult = {
+    status: string;
+    position: number;
+    item_id: string;
+};
+
+/**
+ * Inject a message into a session's running (or idle) turn server-side.
+ *
+ * @param sessionId - Session the steer belongs to.
+ * @param options - Expanded message, its display text, and its attachments.
+ * @returns The server's `{status, position, item_id}` (the id is minted by
+ *   the server and is the only handle that can cancel the steer), or `null`
+ *   on any failure. Never throws: callers fall back to a local queue item.
+ */
+export async function steerChat(
+    sessionId: string,
+    options: {
+        message: string;
+        displayText?: string;
+        attachments?: NovaAttachmentData[];
+    },
+): Promise<SteerChatResult | null> {
+    try {
+        const response = await apiFetch(
+            `/api/sessions/${encodeURIComponent(sessionId)}/steer`,
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    message: options.message,
+                    display_text: options.displayText ?? null,
+                    attachments: options.attachments ?? [],
+                }),
+            },
+        );
+        if (!response.ok) {
+            return null;
+        }
+        return await parseJson<SteerChatResult>(response);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Withdraw a steer that has not been delivered yet.
+ *
+ * @param sessionId - Session the steer belongs to.
+ * @param itemId - Server-minted id returned by {@link steerChat}.
+ * @returns `true` iff the server accepted the cancellation (404 once the
+ *   steer was already delivered). Never throws.
+ */
+/**
+ * Cancel a queued steer. Resolves the HTTP status (0 on network failure):
+ * callers treat 404 ("not queued: already delivered") as gone, same as 2xx.
+ */
+export async function cancelSteerChat(
+    sessionId: string,
+    itemId: string,
+): Promise<number> {
+    try {
+        const response = await apiFetch(
+            `/api/sessions/${encodeURIComponent(sessionId)}/steer/${encodeURIComponent(itemId)}`,
+            { method: "DELETE" },
+        );
+        return response.status;
+    } catch {
+        return 0;
+    }
+}
+
 export async function listMessages(
     sessionId: string,
 ): Promise<NovaMessageRecord[]> {

@@ -38,6 +38,7 @@ import { ContextRing } from "./context-ring";
 import type { NovaAgent, NovaModelRecord } from "../../types/nova";
 import type { ModelOption } from "./elements/model-selector";
 import { PermissionModeSelector } from "./elements/permission-mode-selector";
+import { QueuedPromptsStrip } from "./queued-prompts-strip";
 import { Button } from "../ui/button";
 import { ComposerAddAttachment, ComposerAttachments } from "./attachment";
 import {
@@ -301,6 +302,7 @@ export function ThreadStickyComposer({
             <div className="pointer-events-none absolute inset-0 z-0 bg-gradient-to-t from-background via-background to-transparent" />
             <div className="relative z-10 w-full">
                 <TodoProgressPanel />
+                <QueuedPromptsStrip />
                 <ComposerShell
                     stripLeft={
                         <ComposerContextBar
@@ -336,10 +338,9 @@ export function ThreadStickyComposer({
                         ref={composerRef}
                         value={text}
                         rows={1}
-                        readOnly={composer.isRunning}
                         placeholder={t("composer.sendMessage")}
                         aria-label={t("composer.messageInput")}
-                        className={`max-h-50 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-sm leading-6 outline-none readOnly:cursor-default readOnly:opacity-60 ${contextBar.isNewChat ? "min-h-[60px]" : "min-h-[46px]"}`}
+                        className={`max-h-50 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-sm leading-6 outline-none ${contextBar.isNewChat ? "min-h-[60px]" : "min-h-[46px]"}`}
                         onChange={handleChange}
                         onKeyDown={handleKeyDown}
                         onBlur={() => {

@@ -25,6 +25,7 @@ import {
     useConversationStore,
 } from "../../stores/conversation-store";
 import { usePermissionStore } from "../../stores/permission-store";
+import { useQueueStore } from "../../stores/queue-store";
 import { useTodoStore } from "../../stores/todo-store";
 import type {
     NovaAttachmentData,
@@ -98,6 +99,11 @@ export function useConversations(deps: ConversationDeps): Conversations {
     );
     const runningByThread = useConversationStore(
         (state) => state.runningByThread,
+    );
+    const activeAskUser = useAskUserStore((state) => state.active);
+    const pendingApproval = useApprovalStore((state) => state.pending);
+    const queuedForCurrent = useQueueStore(
+        (state) => state.byThread[currentThreadId],
     );
 
     const setThreads = useConversationStore((state) => state.setThreads);
@@ -173,6 +179,60 @@ export function useConversations(deps: ConversationDeps): Conversations {
                 currentThreadId === DRAFT_THREAD_ID ? null : currentThreadId,
             );
     }, [currentThreadId]);
+
+    // Fallback queue drain. The stream controller drains one queued item
+    // when a turn finishes on the viewed thread; this covers the gap where
+    // it could not (turn finished while another thread was viewed, or the
+    // item was queued under the draft id before the draft -> real handoff).
+    // `env.flags.requiresInput` lives inside the controller, so the
+    // ask/approval store checks are the gate here: a turn that ended
+    // needing input surfaces an active ask-user (or a pending approval)
+    // in these stores before this effect would drain past it.
+    useEffect(() => {
+        const queueStore = useQueueStore.getState();
+        if (currentThreadId !== DRAFT_THREAD_ID) {
+            const draftQueue = queueStore.byThread[DRAFT_THREAD_ID];
+            if (draftQueue && draftQueue.length > 0) {
+                // Move (appending after any real-queue items) and let the
+                // re-run triggered by the queue change do the draining.
+                let item = queueStore.takeNext(DRAFT_THREAD_ID);
+                while (item) {
+                    const { id: _droppedId, ...rest } = item;
+                    queueStore.enqueue(currentThreadId, rest);
+                    item = queueStore.takeNext(DRAFT_THREAD_ID);
+                }
+                return;
+            }
+        }
+        if (
+            runningByThread[currentThreadId] ||
+            activeAskUser ||
+            pendingApproval
+        ) {
+            return;
+        }
+        if (!queuedForCurrent || queuedForCurrent.length === 0) {
+            return;
+        }
+        const next = queueStore.takeNext(currentThreadId);
+        if (!next) {
+            return;
+        }
+        // `submit` clears the composer; preserve a draft typed after
+        // enqueueing and restore it right after the synchronous clear.
+        const draft = useComposerStore.getState().text;
+        void controller.submit(next.text, next.attachments, next.titlePrompt);
+        if (draft) {
+            useComposerStore.getState().setText(draft);
+        }
+    }, [
+        currentThreadId,
+        runningByThread,
+        queuedForCurrent,
+        activeAskUser,
+        pendingApproval,
+        controller,
+    ]);
 
     useSessionEvents({ controller, currentThreadIdRef });
 
@@ -321,6 +381,7 @@ export function useConversations(deps: ConversationDeps): Conversations {
                 [DRAFT_THREAD_ID]: [],
             }));
             clearThreadHistory(threadId);
+            useQueueStore.getState().clearThread(threadId);
             return;
         }
         if (runningByThread[threadId]) {
@@ -331,6 +392,7 @@ export function useConversations(deps: ConversationDeps): Conversations {
             setThreadRunning(threadId, false);
             await deleteSession(threadId, deleteMemories);
             useContextUsageStore.getState().clearSession(threadId);
+            useQueueStore.getState().clearThread(threadId);
             startTransition(() => {
                 setThreads((previous) =>
                     previous.filter((thread) => thread.id !== threadId),

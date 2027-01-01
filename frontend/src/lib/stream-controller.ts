@@ -5,7 +5,9 @@ import type { ThreadMessageLike } from "@assistant-ui/react";
 import type { ApprovalPending } from "../stores/approval-store";
 import type { ActiveAskUser } from "../stores/ask-user-store";
 import type { ContextUsage } from "../stores/context-usage-store";
+import { useComposerStore } from "../stores/composer-store";
 import type { PermissionMode } from "../stores/permission-store";
+import { useQueueStore } from "../stores/queue-store";
 import type { RetryState } from "../stores/reasoning-store";
 import type { NovaAttachmentData, NovaThreadSummary } from "../types/nova";
 import i18n from "../i18n";
@@ -171,6 +173,12 @@ export function createStreamController(
             approval: deps.approval,
             todo: { setActive: deps.todo.setActive },
             contextUsage: deps.contextUsage,
+            queue: {
+                dropSteerByIds: (threadId, ids) =>
+                    useQueueStore.getState().dropSteerByIds(threadId, ids),
+                dropSteerPending: (threadId, count) =>
+                    useQueueStore.getState().dropSteerPending(threadId, count),
+            },
         };
     }
 
@@ -253,11 +261,33 @@ export function createStreamController(
             deps.conversation.setThreadRunning(args.originThreadId, false);
             deps.conversation.setThreadRunning(env.state.activeThreadId, false);
 
+            const finishedThreadId =
+                env.state.activeThreadId || args.originThreadId;
+
+            // Drain one queued message for the thread that just finished,
+            // before the parked tail below: the user explicitly sent it
+            // while this turn ran. Skipped when the finish needs input
+            // (the ask-user handoff below owns the next turn) or when the
+            // user has switched away (the queue fallback drains on return).
+            // `submit` clears the composer, so preserve any draft typed
+            // after enqueueing and restore it right after the sync clear.
+            if (
+                !env.flags.requiresInput &&
+                finishedThreadId === deps.currentThreadIdRef.current
+            ) {
+                const next = useQueueStore.getState().takeNext(finishedThreadId);
+                if (next) {
+                    const draft = useComposerStore.getState().text;
+                    void submit(next.text, next.attachments, next.titlePrompt);
+                    if (draft) {
+                        useComposerStore.getState().setText(draft);
+                    }
+                }
+            }
+
             // Consume a parked tail request: a server-initiated turn went
             // active while this local stream was still draining, so the
             // direct tail had to skip. Tail it now that the stream is gone.
-            const finishedThreadId =
-                env.state.activeThreadId || args.originThreadId;
             const tailThreadId = consumeParkedTail(
                 pendingTail,
                 finishedThreadId,

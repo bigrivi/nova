@@ -16,8 +16,10 @@ import {
     resumeGoal,
     setGoal,
     setLoop,
+    steerChat,
     updateLoop,
 } from "../../lib/nova-api";
+import { useApprovalStore } from "../../stores/approval-store";
 import { useBtwStore } from "../../stores/btw-store";
 import { usePrCommentsStore } from "../../stores/pr-comments-store";
 import { useChangesStore } from "../../stores/changes-store";
@@ -25,6 +27,7 @@ import { useComposerStore } from "../../stores/composer-store";
 import { useContextUsageStore } from "../../stores/context-usage-store";
 import { useConversationStore } from "../../stores/conversation-store";
 import { useNoticeStore } from "../../stores/notice-store";
+import { useQueueStore } from "../../stores/queue-store";
 import type { NovaGoal, NovaLoop, NovaSlashCommands } from "../../types/nova";
 import { useNovaRuntime } from "./useNovaRuntime";
 
@@ -62,6 +65,7 @@ vi.mock("../../lib/nova-api", () => ({
     updateLoop: vi.fn(),
     compactSession: vi.fn(),
     listMessages: vi.fn(),
+    steerChat: vi.fn(),
 }));
 
 const catalog: NovaSlashCommands = {
@@ -149,6 +153,10 @@ beforeEach(() => {
     vi.mocked(setLoop).mockReset().mockResolvedValue(loop);
     vi.mocked(updateLoop).mockReset().mockResolvedValue({ ...loop, status: "paused" });
     vi.mocked(compactSession).mockReset().mockResolvedValue({ compacted: true });
+    vi.mocked(steerChat)
+        .mockReset()
+        .mockResolvedValue({ status: "steering", position: 1, item_id: "srv-1" });
+    useApprovalStore.setState({ pending: null, pendingBySession: {} });
     vi.mocked(listMessages).mockReset().mockResolvedValue([]);
     vi.mocked(fetchSessionContext).mockReset().mockResolvedValue({
         used: 10,
@@ -165,6 +173,7 @@ beforeEach(() => {
     useChangesStore.getState().close();
     vi.mocked(fetchPrComments).mockReset();
     useNoticeStore.getState().clear();
+    useQueueStore.getState().clearAll();
     useConversationStore.setState({
         currentThreadId: "sess-1",
         threads: [],
@@ -240,6 +249,87 @@ describe("useNovaRuntime built-in slash commands", () => {
         expect(setGoal).toHaveBeenCalledWith("sess-1", "ship it");
         expect(deps.submitPrompt).not.toHaveBeenCalled();
         expect(useNoticeStore.getState().message).toContain("Goal active");
+        expect(useComposerStore.getState().text).toBe("");
+    });
+
+    it("steers a normal message while streaming instead of dropping it", async () => {
+        const deps = makeDeps();
+        useConversationStore.setState({
+            runningByThread: { "sess-1": true },
+        });
+
+        await submitText(deps, "queued please");
+
+        expect(steerChat).toHaveBeenCalledWith("sess-1", {
+            message: "queued please",
+            displayText: undefined,
+            attachments: undefined,
+        });
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+        const queued = useQueueStore.getState().byThread["sess-1"];
+        expect(queued).toHaveLength(1);
+        expect(queued?.[0]).toMatchObject({
+            text: "queued please",
+            steer: true,
+            steerId: "srv-1",
+        });
+        expect(useComposerStore.getState().text).toBe("");
+    });
+
+    it("falls back to a plain queued item with a notice when steer fails", async () => {
+        const deps = makeDeps();
+        useConversationStore.setState({
+            runningByThread: { "sess-1": true },
+        });
+        vi.mocked(steerChat).mockResolvedValueOnce(null);
+
+        await submitText(deps, "queued please");
+
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+        const queued = useQueueStore.getState().byThread["sess-1"];
+        expect(queued).toHaveLength(1);
+        expect(queued?.[0]?.text).toBe("queued please");
+        expect(queued?.[0]?.steer).toBeUndefined();
+        expect(queued?.[0]?.steerId).toBeUndefined();
+        expect(useNoticeStore.getState().message).toContain(
+            "composer.steerUnavailable",
+        );
+        expect(useComposerStore.getState().text).toBe("");
+    });
+
+    it("enqueues locally without steering while an approval is pending", async () => {
+        const deps = makeDeps();
+        useConversationStore.setState({
+            runningByThread: { "sess-1": true },
+        });
+        useApprovalStore.setState({
+            pendingBySession: {
+                "sess-1": [
+                    {
+                        sessionId: "sess-1",
+                        requestId: "r-1",
+                        command: "ls",
+                        description: "",
+                        toolName: "shell",
+                        rememberable: true,
+                        family: "",
+                        scriptScoped: false,
+                        dangerous: false,
+                        workspace: "",
+                        target: "",
+                    },
+                ],
+            },
+        });
+
+        await submitText(deps, "queued please");
+
+        expect(steerChat).not.toHaveBeenCalled();
+        expect(deps.submitPrompt).not.toHaveBeenCalled();
+        const queued = useQueueStore.getState().byThread["sess-1"];
+        expect(queued).toHaveLength(1);
+        expect(queued?.[0]?.text).toBe("queued please");
+        expect(queued?.[0]?.steer).toBeUndefined();
         expect(useComposerStore.getState().text).toBe("");
     });
 
