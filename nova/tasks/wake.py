@@ -17,7 +17,12 @@ def should_wake_parent(record: TaskRecord) -> bool:
 
 
 def format_wake_message(record: TaskRecord) -> str:
-    """Format the injected wake message for a completed background task."""
+    """Format the injected wake message for a completed background task.
+
+    Sub-agent wakes append the task title after the legacy
+    ``[subagent:<target> status=...]`` header when one is stored, so
+    concurrent reports from the same target stay distinguishable.
+    """
     done = record.status == "succeeded"
     body = (
         (record.output_tail or record.result or "").strip()
@@ -26,7 +31,13 @@ def format_wake_message(record: TaskRecord) -> str:
     )
     if record.kind == "subagent":
         target = record.metadata.get("target", "?")
-        return f"[subagent:{target} status={'done' if done else 'error'}]\n{body}"
+        header = f"[subagent:{target} status={'done' if done else 'error'}]"
+        title_value = record.metadata.get("task_title")
+        if isinstance(title_value, str):
+            title = " ".join(title_value.split())
+            if title:
+                header = f"{header} {title}"
+        return f"{header}\n{body}"
     exit_note = f" exit={record.exit_code}" if record.exit_code is not None else ""
     if record.metadata.get("monitor"):
         return (

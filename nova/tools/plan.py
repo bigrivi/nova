@@ -54,6 +54,31 @@ async def _resolve_root_session_id() -> str | None:
     return root_id
 
 
+async def _publish_plan(root_id: str, data_source: Any) -> None:
+    """Push the stored plan for *root_id* to clients, never failing the tool.
+
+    Args:
+        root_id: Root session owning the plan.
+        data_source: Source used to fetch the stored plan.
+
+    Returns:
+        None. A missing chat service is a no-op; any failure is logged.
+    """
+    try:
+        from nova.server.service_ref import get_chat_service
+
+        service = get_chat_service()
+        if service is None:
+            return
+        notify = getattr(service, "notify_plan_changed", None)
+        if not callable(notify):
+            return
+        plan = await data_source.get_plan(root_id)
+        notify(root_id, plan)
+    except Exception:
+        log.warning("Failed to publish plan for %s", root_id, exc_info=True)
+
+
 def _validate_steps(steps: list[dict[str, Any]]) -> str | None:
     """Check ids, statuses, dep references and acyclicity; error or None."""
     if not steps:
@@ -247,6 +272,7 @@ async def plan_write(goal: str, steps: list[dict]) -> ToolResult:
         normalized = _normalize_steps(typed_steps)
         data_source = await get_default_data_source()
         await data_source.save_plan(current.id, goal.strip(), normalized)
+        await _publish_plan(current.id, data_source)
         return ToolResult(success=True, content=_render_plan(goal.strip(), normalized))
     except Exception as e:
         log.error("Failed to write plan: %s", e)
@@ -344,6 +370,7 @@ async def plan_update(step_id: str, status: str, note: str = "") -> ToolResult:
         )
         if not updated:
             return ToolResult(success=False, content=f"Unknown plan step {step_id!r}.")
+        await _publish_plan(root_id, data_source)
         return ToolResult(success=True, content=f"{step_id} -> {status}")
     except Exception as e:
         log.error("Failed to update plan step '%s': %s", step_id, e)

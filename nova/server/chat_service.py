@@ -96,6 +96,7 @@ class ChatService:
         on_goal_changed: (
             Callable[[str, dict[str, object] | None], None] | None
         ) = None,
+        on_plan_changed: Callable[[str, dict[str, Any]], None] | None = None,
     ) -> None:
         self._settings = settings
         self._request_registry = request_registry or RequestRegistry()
@@ -110,6 +111,7 @@ class ChatService:
         self._data_source = data_source
         self._on_title_updated = on_title_updated
         self._on_goal_changed = on_goal_changed
+        self._on_plan_changed = on_plan_changed
         from nova.server.goal_runner import GoalRunner
 
         goals = getattr(self._settings, "goals", None)
@@ -220,6 +222,25 @@ class ChatService:
     @property
     def goal_runner(self) -> GoalRunner:
         return self._goal_runner
+
+    def notify_plan_changed(self, session_id: str, plan: dict[str, Any]) -> None:
+        """Push a plan change for *session_id* through the wired callback.
+
+        Args:
+            session_id: Root session owning the plan.
+            plan: The stored plan (``goal`` plus ``steps``).
+
+        Returns:
+            None. No-op when no callback is wired; a failing callback is
+            logged and swallowed so it can never fail the caller.
+        """
+        callback = self._on_plan_changed
+        if callback is None:
+            return
+        try:
+            callback(session_id, plan)
+        except Exception:
+            log.warning("plan push failed for %s", session_id, exc_info=True)
 
     async def _get_data_source(self) -> DataSourceProtocol:
         if self._data_source is None:

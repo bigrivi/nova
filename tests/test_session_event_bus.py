@@ -82,6 +82,26 @@ def test_bus_task_event_is_not_folded_into_state_dedupe() -> None:
     assert bus.snapshot() == []
 
 
+def test_bus_plan_event_is_not_folded_into_state_dedupe() -> None:
+    bus = SessionEventBus()
+    queue = bus.subscribe()
+    plan = {"goal": "Ship it", "steps": [{"id": "s1", "status": "done"}]}
+
+    bus.publish("s1", "idle")
+    bus.publish_plan("s1", plan)
+    bus.publish_plan("s1", plan)
+
+    events = []
+    while not queue.empty():
+        events.append(queue.get_nowait())
+    assert events == [
+        {"type": "plan", "session_id": "s1", "plan": plan},
+        {"type": "plan", "session_id": "s1", "plan": plan},
+    ]
+    # The one-shot plan event leaves the active set untouched.
+    assert bus.snapshot() == []
+
+
 def test_bus_fans_out_to_multiple_subscribers() -> None:
     bus = SessionEventBus()
     q1 = bus.subscribe()

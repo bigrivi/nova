@@ -70,6 +70,16 @@ class SessionEventBus:
         """Broadcast a session loop state change (set, tick, settle, stop)."""
         self._broadcast({"type": "loop", "session_id": session_id, "loop": loop})
 
+    def publish_plan(self, session_id: str, plan: dict) -> None:
+        """Broadcast a session plan change.
+
+        One-shot like ``publish_goal``/``publish_loop``: every call is
+        emitted, even for an idle session, and the active snapshot is
+        left untouched. ``plan`` carries the stored shape (``goal`` plus
+        ``steps`` with snake_case keys).
+        """
+        self._broadcast({"type": "plan", "session_id": session_id, "plan": plan})
+
     def _broadcast(self, frame: dict) -> None:
         for queue in self._subscribers:
             try:
