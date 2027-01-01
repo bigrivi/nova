@@ -155,3 +155,88 @@ test("single delegate shows one row and settles to done", async () => {
     expect(frame).toContain("Fixer Subagent — Add tests");
     expect(frame).toContain("✓");
 });
+
+
+test("clicking a delegate row opens the subagent session in the tab", async () => {
+    const { useTabStore } = await import("../../stores/tab-store.ts");
+    const { useChatStore } = await import("../../stores/chat-store.ts");
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/messages")) {
+            return new Response(
+                JSON.stringify({
+                    items: [],
+                    cursor: { previous: null, next: null },
+                }),
+                { status: 200, headers: { "content-type": "application/json" } },
+            );
+        }
+        if (url.includes("/api/agents/")) {
+            return new Response(
+                JSON.stringify({ key: "coder", name: "Coder" }),
+                { status: 200, headers: { "content-type": "application/json" } },
+            );
+        }
+        return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+    try {
+        useTabStore.getState().reset();
+        useChatStore.setState({
+            messages: [],
+            sessionId: "parent",
+            isStreaming: false,
+            provider: "",
+            model: "",
+            reasoningEffort: "",
+            agentKey: "main",
+            agentName: "Main",
+            byId: {},
+        });
+        const tab = useTabStore
+            .getState()
+            .create({ sessionId: "parent", title: "Parent" });
+        useTabStore.getState().select(tab.id);
+        useTaskStore.setState({
+            tasksById: {
+                t1: task({
+                    task_id: "t1",
+                    session_id: "parent",
+                    status: "succeeded",
+                    metadata: { child_session_id: "child-1", target: "coder" },
+                }),
+            },
+        });
+        const setup = await testRender(
+            <ToolBlock
+                part={part({
+                    status: "done",
+                    args: { lanes: [{ target: "coder", description: "Build it" }] },
+                    outputText: "dispatched 1 lanes: t1",
+                })}
+            />,
+            { width: 80, height: 10 },
+        );
+        await setup.flush();
+        const lines = setup.captureCharFrame().split("\n");
+        const row = lines.findIndex((line) =>
+            line.includes("Coder Subagent — Build it"),
+        );
+        expect(row).toBeGreaterThanOrEqual(0);
+        const column = lines[row]!.indexOf("Coder Subagent") + 2;
+        await act(async () => {
+            await setup.mockMouse.click(column, row);
+        });
+        for (let pass = 0; pass < 5; pass += 1) {
+            await setup.flush();
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        const stored = useTabStore.getState().tabs[0]!;
+        expect(stored.sessionId).toBe("child-1");
+        expect(stored.viewStack?.[0]?.sessionId).toBe("parent");
+    } finally {
+        globalThis.fetch = originalFetch;
+        useTabStore.getState().reset();
+        useChatStore.setState({ sessionId: null, messages: [], byId: {} });
+    }
+});
