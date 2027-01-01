@@ -150,6 +150,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         context: AppContext = app.state.context
         context.request_registry.start_reaper()
+        # Load plugins before warming the agent catalog so agents seeded by a
+        # plugin are visible to the first list/picker request after startup.
+        try:
+            from nova.plugins.manager import ensure_plugins_loaded
+
+            await ensure_plugins_loaded()
+        except Exception:
+            log.exception("Plugin loading failed; continuing without plugins")
         catalog_task = asyncio.create_task(_warm_agent_catalog_quietly())
         scheduler = None
         try:

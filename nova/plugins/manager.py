@@ -348,20 +348,72 @@ class PluginManager:
     ) -> None:
         from nova.agent.catalog import (
             get_agent_definition,
+            read_identity_body,
             write_agent_definition,
         )
         from nova.config.agent_import import AGENT_KEY_RE
 
         settings = get_settings()
         home = settings.home
-        seeded_files: list[str] = []
-        seeded_agents: list[str] = []
+        sidecar_path = home / "plugins" / ".seeded" / f"{plugin_name}.json"
+        owned_files: list[str] = []
+        owned_agents: list[str] = []
+        if sidecar_path.is_file():
+            try:
+                previous = json.loads(sidecar_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                previous = {}
+            if isinstance(previous, dict):
+                raw_files = previous.get("agent_files")
+                if isinstance(raw_files, list):
+                    owned_files = [
+                        str(entry)
+                        for entry in raw_files
+                        if isinstance(entry, str) and entry.strip()
+                    ]
+                raw_agents = previous.get("agents")
+                if isinstance(raw_agents, list):
+                    owned_agents = [
+                        str(key)
+                        for key in raw_agents
+                        if isinstance(key, str) and key.strip()
+                    ]
+        owned_paths = {
+            (
+                Path(entry).parent if Path(entry).name == "IDENTITY.md" else Path(entry)
+            ).resolve()
+            for entry in owned_files
+        }
+        seeded_files: list[str] = [
+            entry for entry in owned_files if Path(entry).exists()
+        ]
+        seeded_agents: list[str] = [
+            key
+            for key in owned_agents
+            if (settings.home / "agents" / key / "IDENTITY.md").is_file()
+        ]
         for spec in ctx.agents:
             if not spec.key.strip() or not AGENT_KEY_RE.match(spec.key):
                 continue
-            if get_agent_definition(spec.key) is not None:
-                # Seeding is fill-in only: an existing user/agent definition is
-                # never overwritten and must not be rolled back on removal.
+            existing = get_agent_definition(spec.key)
+            if existing is not None:
+                existing_dir = existing.source_path.parent.resolve()
+                if existing_dir not in owned_paths:
+                    # Recover ownership when an older seed sidecar was lost: an
+                    # agent whose identity body matches this plugin verbatim is
+                    # treated as ours. Anything else is user-owned and stays
+                    # untouched (never overwritten, never rolled back).
+                    if (
+                        read_identity_body(existing.source_path).strip()
+                        != spec.identity_md.strip()
+                    ):
+                        continue
+                    owned_paths.add(existing_dir)
+                    existing_file = str(existing.source_path)
+                    if existing_file not in seeded_files:
+                        seeded_files.append(existing_file)
+                    if spec.key not in seeded_agents:
+                        seeded_agents.append(spec.key)
                 continue
             mode = spec.mode if spec.mode in {"primary", "subagent"} else "subagent"
             if mode != spec.mode:
@@ -380,8 +432,11 @@ class PluginManager:
                 posture=normalize_posture(spec.posture),
                 body=spec.identity_md,
             )
-            seeded_files.append(str(path))
-            seeded_agents.append(spec.key)
+            path_str = str(path)
+            if path_str not in seeded_files:
+                seeded_files.append(path_str)
+            if spec.key not in seeded_agents:
+                seeded_agents.append(spec.key)
         roots: list[Path] = []
         for skill in ctx.skills:
             if skill.source_dir is not None:

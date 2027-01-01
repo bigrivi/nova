@@ -316,3 +316,90 @@ def register(ctx: PluginContext) -> None:
     assert definition.posture == "full"
     assert any(item.key == "orchestrator" for item in primary_definitions())
     assert (get_settings().home / "agents" / "orchestrator" / "IDENTITY.md").is_file()
+
+
+@pytest.mark.asyncio
+async def test_server_lifespan_loads_plugins_before_first_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "lifespan-plugin-home"
+    (home / "plugins").mkdir(parents=True, exist_ok=True)
+    (home / "config.json").write_text(json.dumps({"providers": {}}), encoding="utf-8")
+    monkeypatch.setenv("NOVA_HOME", str(home))
+    get_settings.cache_clear()
+    plugin_manager.PluginManager._instance = None
+    plugin_py = """\
+from nova.plugins import AgentSpec, PluginContext
+
+def register(ctx: PluginContext) -> None:
+    ctx.register_agent(AgentSpec(
+        key="lifespan-primary",
+        name="Lifespan Primary",
+        identity_md="# Lifespan\\n",
+        mode="primary",
+    ))
+"""
+    _write_plugin(home, "lifespan", plugin_py=plugin_py)
+
+    await init_db(DatabaseConfig(path=str(tmp_path / "lifespan-plugins.db")))
+    from nova.server.app import create_app
+    from nova.settings import Settings
+
+    app = create_app(settings=Settings.load_config())
+    try:
+        async with app.router.lifespan_context(app):
+            from nova.agent.catalog import get_agent_definition
+
+            definition = get_agent_definition("lifespan-primary")
+            assert definition is not None
+            assert definition.mode == "primary"
+            assert (home / "agents" / "lifespan-primary" / "IDENTITY.md").is_file()
+    finally:
+        await close_db()
+        plugin_manager.PluginManager._instance = None
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_seed_ownership_survives_reload_and_sidecar_loss(
+    _plugin_env: Path,
+) -> None:
+    plugin_py = """\
+from nova.plugins import AgentSpec, PluginContext
+
+def register(ctx: PluginContext) -> None:
+    ctx.register_agent(AgentSpec(
+        key="owned-agent", name="Owned", identity_md="# Owned\\n",
+    ))
+    ctx.register_agent(AgentSpec(
+        key="unowned", name="Unowned", identity_md="# Unowned\\n",
+    ))
+"""
+    _write_plugin(_plugin_env, "seeded", plugin_py=plugin_py)
+    user_unowned = get_settings().home / "agents" / "unowned" / "IDENTITY.md"
+    user_unowned.parent.mkdir(parents=True, exist_ok=True)
+    user_unowned.write_text(
+        "---\nname: User Unowned\nmode: subagent\n---\n\nuser body\n",
+        encoding="utf-8",
+    )
+    unowned_before = user_unowned.read_text(encoding="utf-8")
+
+    await plugin_manager.ensure_plugins_loaded()
+    sidecar_path = get_settings().home / "plugins" / ".seeded" / "seeded.json"
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    assert sidecar["agents"] == ["owned-agent"]
+    assert len(sidecar["agent_files"]) == 1
+    assert user_unowned.read_text(encoding="utf-8") == unowned_before
+
+    await plugin_manager.reload_plugins()
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    assert sidecar["agents"] == ["owned-agent"]
+    assert len(sidecar["agent_files"]) == 1
+
+    # A lost sidecar is recovered when the seeded body still matches the plugin.
+    sidecar_path.unlink()
+    await plugin_manager.reload_plugins()
+    recovered = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    assert recovered["agents"] == ["owned-agent"]
+    assert len(recovered["agent_files"]) == 1
+    assert user_unowned.read_text(encoding="utf-8") == unowned_before
