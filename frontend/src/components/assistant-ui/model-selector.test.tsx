@@ -3,7 +3,6 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { TooltipProvider } from "../ui/tooltip";
 import type { NovaModelRecord } from "../../types/nova";
 import type { ModelOption } from "./elements/model-selector";
 import { ModelSelector } from "./model-selector";
@@ -49,70 +48,11 @@ describe("ModelSelector trigger", () => {
             "Deepseek-V4.1-Flash · WorkBuddy AI",
         );
         expect(container.textContent).toContain("High");
-        // Fits in jsdom (0/0): no tooltip trigger.
+        // The trigger itself carries no tooltip; overflow tooltips live on
+        // the dropdown item names.",
         expect(
             container.querySelector('[data-slot="tooltip-trigger"]'),
         ).toBeNull();
-    });
-
-    it("wraps the name in a tooltip trigger when it overflows", () => {
-        const scrollWidth = Object.getOwnPropertyDescriptor(
-            Element.prototype,
-            "scrollWidth",
-        );
-        const clientWidth = Object.getOwnPropertyDescriptor(
-            Element.prototype,
-            "clientWidth",
-        );
-        Object.defineProperty(Element.prototype, "scrollWidth", {
-            configurable: true,
-            get: () => 200,
-        });
-        Object.defineProperty(Element.prototype, "clientWidth", {
-            configurable: true,
-            get: () => 50,
-        });
-        try {
-            const { container } = render(
-                <TooltipProvider>
-                    <ModelSelector
-                        models={[RECORD]}
-                        options={[OPTION]}
-                        selectedModelId={RECORD.id}
-                        onSelect={() => undefined}
-                        effort="high"
-                        onEffortChange={() => undefined}
-                    />
-                </TooltipProvider>,
-            );
-
-            const trigger = container.querySelector(
-                '[data-slot="tooltip-trigger"]',
-            );
-            expect(trigger).not.toBeNull();
-            expect(trigger?.textContent).toBe(RECORD.label);
-        } finally {
-            if (scrollWidth) {
-                Object.defineProperty(
-                    Element.prototype,
-                    "scrollWidth",
-                    scrollWidth,
-                );
-            } else {
-                delete (Element.prototype as { scrollWidth?: unknown })
-                    .scrollWidth;
-            }
-            if (clientWidth) {
-                Object.defineProperty(
-                    Element.prototype,
-                    "clientWidth",
-                    clientWidth,
-                );
-            } else {
-                delete (Element.prototype as { clientWidth?: unknown })
-                    .clientWidth;
-            }
-        }
     });
 
     it("leaves a name without a provider suffix untouched", () => {

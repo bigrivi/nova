@@ -340,33 +340,6 @@ function ModelSelectorValue({
     className,
 }: ModelSelectorValueProps) {
     const { selectedModel, efforts, effort } = useModelSelectorContext();
-    const nameRef = useRef<HTMLSpanElement>(null);
-    const [nameOverflowed, setNameOverflowed] = useState(false);
-    const selectedName = selectedModel?.name;
-
-    useEffect(() => {
-        const el = nameRef.current;
-        if (!el) {
-            setNameOverflowed(false);
-            return;
-        }
-        const measure = () => {
-            setNameOverflowed(el.scrollWidth > el.clientWidth);
-        };
-        measure();
-        if (typeof ResizeObserver !== "undefined") {
-            const observer = new ResizeObserver(measure);
-            observer.observe(el);
-            window.addEventListener("resize", measure);
-            return () => {
-                observer.disconnect();
-                window.removeEventListener("resize", measure);
-            };
-        }
-        window.addEventListener("resize", measure);
-        return () => window.removeEventListener("resize", measure);
-        // nameOverflowed: wrapping in Tooltip remounts the span, re-observe it.
-    }, [selectedName, nameOverflowed]);
 
     if (!selectedModel) {
         return (
@@ -393,20 +366,9 @@ function ModelSelectorValue({
             )}
         >
             {selectedModel.icon && <ModelIcon>{selectedModel.icon}</ModelIcon>}
-            {nameOverflowed ? (
-                <Tooltip>
-                    <TooltipTrigger asChild>
-                        <span ref={nameRef} className="truncate font-medium">
-                            {selectedModel.name}
-                        </span>
-                    </TooltipTrigger>
-                    <TooltipContent>{selectedModel.name}</TooltipContent>
-                </Tooltip>
-            ) : (
-                <span ref={nameRef} className="truncate font-medium">
-                    {selectedModel.name}
-                </span>
-            )}
+            <span className="truncate font-medium">
+                {selectedModel.name}
+            </span>
             {effortName && (
                 <span
                     data-slot="model-selector-value-effort"
@@ -617,6 +579,33 @@ function ModelSelectorItem({
 }: ModelSelectorItemProps) {
     const { value, setValue, setOpen } = useModelSelectorContext();
     const isSelected = value === model.id;
+    const nameRef = useRef<HTMLSpanElement>(null);
+    const [nameOverflowed, setNameOverflowed] = useState(false);
+
+    useEffect(() => {
+        const el = nameRef.current;
+        if (!el) {
+            setNameOverflowed(false);
+            return;
+        }
+        const measure = () => {
+            setNameOverflowed(el.scrollWidth > el.clientWidth);
+        };
+        measure();
+        // The popover width is fixed, so item widths cannot change while
+        // open: re-measure once fonts settle (glyphs can widen after swap)
+        // instead of holding a ResizeObserver per item.
+        let cancelled = false;
+        void document.fonts?.ready.then(() => {
+            if (!cancelled) {
+                measure();
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+        // nameOverflowed: wrapping in Tooltip remounts the span, re-measure it.
+    }, [model.name, nameOverflowed]);
 
     return (
         <CommandItem
@@ -641,7 +630,26 @@ function ModelSelectorItem({
                         <ModelIcon className="mt-[3px] mr-2">{model.icon}</ModelIcon>
                     )}
                     <span className="flex min-w-0 flex-col">
-                        <span className="truncate font-medium">{model.name}</span>
+                        {nameOverflowed ? (
+                            <Tooltip>
+                                <TooltipTrigger asChild>
+                                    <span
+                                        ref={nameRef}
+                                        className="truncate font-medium"
+                                    >
+                                        {model.name}
+                                    </span>
+                                </TooltipTrigger>
+                                <TooltipContent>{model.name}</TooltipContent>
+                            </Tooltip>
+                        ) : (
+                            <span
+                                ref={nameRef}
+                                className="truncate font-medium"
+                            >
+                                {model.name}
+                            </span>
+                        )}
                         {model.description && (
                             <span className="text-muted-foreground truncate text-xs">
                                 {model.description}
