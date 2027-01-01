@@ -254,6 +254,7 @@
     "tools.writing": "写入中",
     "tools.preparingWrite": "准备写入",
     "tools.delegateToAgent": "已委派给子智能体",
+    "tools.delegating": "正在委派…",
     "tools.delegatedTo": "已委派给{{target}}",
     "tools.delegatedRunning": "后台运行中…",
     "tools.delegatedPending": "子 Agent 正在后台运行，结果将作为新消息返回。",

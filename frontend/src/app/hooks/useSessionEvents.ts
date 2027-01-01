@@ -1,7 +1,11 @@
 import { useEffect, useRef } from "react";
 
-import { getLastSequence, sessionEventsUrl } from "../../lib/nova-api";
-import { parseSessionFrame } from "../../lib/session-events";
+import {
+    getLastSequence,
+    getSessionPlan,
+    sessionEventsUrl,
+} from "../../lib/nova-api";
+import { matchingPlan, parseSessionFrame } from "../../lib/session-events";
 import type { StreamController } from "../../lib/stream-controller";
 import {
     nextRunningMap,
@@ -11,6 +15,7 @@ import { renameThreadTitle } from "../../lib/thread-summary";
 import { decideTailOnActive } from "../../lib/thread-tail";
 import { useBackgroundTaskStore } from "../../stores/background-task-store";
 import { useConversationStore } from "../../stores/conversation-store";
+import { usePlanStore } from "../../stores/plan-store";
 import type { NovaBackgroundTask } from "../../types/nova";
 
 export interface SessionEventsParams {
@@ -49,6 +54,18 @@ export function useSessionEvents(params: SessionEventsParams): void {
             // Tasks are pushed, not polled: this snapshot is the resync point
             // and the "task" frames below keep it current from here on.
             useBackgroundTaskStore.getState().replaceTasks(tasks);
+            // Plan frames are not replayed on reconnect, so refetch the plan.
+            const threadId = currentThreadIdRef.current;
+            if (threadId) {
+                void getSessionPlan(threadId).then((plan) => {
+                    if (currentThreadIdRef.current !== threadId) return;
+                    if (plan.steps.length > 0) {
+                        usePlanStore.getState().setPlan(plan);
+                    } else {
+                        usePlanStore.getState().clear();
+                    }
+                });
+            }
         }
 
         function applyDelta(sessionId: string, state: string) {
@@ -123,6 +140,14 @@ export function useSessionEvents(params: SessionEventsParams): void {
                             ),
                         );
                     break;
+                case "plan": {
+                    const plan = matchingPlan(
+                        frame,
+                        currentThreadIdRef.current,
+                    );
+                    if (plan) usePlanStore.getState().setPlan(plan);
+                    break;
+                }
             }
         };
 

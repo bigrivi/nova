@@ -1,5 +1,7 @@
 import { UserMessageAttachments } from "@/components/assistant-ui/attachment";
 import { CodeRunTool } from "@/components/assistant-ui/code-run-tool";
+import { DelegateTool } from "@/components/assistant-ui/delegate-tool";
+import { isDelegateToolName } from "@/lib/delegate-display";
 import {
     MarkdownBody,
     MarkdownText,
@@ -23,6 +25,10 @@ import { readBackgroundTaskReference } from "@/lib/background-task";
 import { truncateAfterMessage } from "@/lib/edit-user-message";
 import { editMessage } from "@/lib/nova-api";
 import { DRAFT_THREAD_ID } from "@/lib/nova-constants";
+import {
+    parseSubagentNotice,
+    type SubagentNotice,
+} from "@/lib/subagent-notice";
 import { readToolOutcome } from "@/lib/tool-outcome";
 import { useBackgroundTaskStore } from "@/stores/background-task-store";
 import { useConversationStore } from "@/stores/conversation-store";
@@ -63,35 +69,12 @@ function groupIndices(part: { type: string }): readonly number[] {
 const ATTACHMENT_RE =
     /^<attachment name=(.*?)>\n([\s\S]*?)\n<\/attachment>\n\n([\s\S]*)$/;
 
-const SUBAGENT_RE = /^\[subagent:(.+?)\s+status=(done|error)\]\s*\n?([\s\S]*)$/;
-
-type SubagentStatus = "done" | "error";
-
-type ParsedSubagent = {
-    target: string;
-    status: SubagentStatus;
-    body: string;
-};
-
-/**
- * Split an already-identified sub-agent message into its parts.
- *
- * This no longer decides *whether* a message is a sub-agent report -- the
- * server-set `variant` does that -- it only reads back the header the backend
- * wrote into the content when it injected the message. Keeping the two apart is
- * what stops a user pasting something that looks like a report from rendering
- * as one.
- */
-function parseSubagentMessage(text: string): ParsedSubagent | null {
-    const match = text.match(SUBAGENT_RE);
-    if (!match) return null;
-    const target = match[1].trim();
-    if (!target) return null;
-    return {
-        target,
-        status: match[2] === "error" ? "error" : "done",
-        body: match[3].replace(/^\n+/, ""),
-    };
+// The body starts after the header line; blank lines right after it are
+// separators, not content.
+function subagentBody(text: string): string {
+    const firstNewline = text.indexOf("\n");
+    if (firstNewline === -1) return "";
+    return text.slice(firstNewline + 1).replace(/^\n+/, "");
 }
 
 function readMessageVariant(message: unknown): string | null {
@@ -121,7 +104,12 @@ function readUserText(message: unknown): string {
         .join("\n");
 }
 
-const SubagentChip: FC<ParsedSubagent> = ({ target, status, body }) => {
+const SubagentChip: FC<SubagentNotice & { body: string }> = ({
+    target,
+    status,
+    task,
+    body,
+}) => {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const isError = status === "error";
@@ -145,6 +133,12 @@ const SubagentChip: FC<ParsedSubagent> = ({ target, status, body }) => {
                     {target ? (
                         <span className="truncate font-medium">
                             {t("thread.subagentFrom", { target })}
+                        </span>
+                    ) : null}
+                    {task ? (
+                        <span className="min-w-0 truncate" title={task}>
+                            {"— "}
+                            {task}
                         </span>
                     ) : null}
                     <span
@@ -193,11 +187,11 @@ const SubagentChip: FC<ParsedSubagent> = ({ target, status, body }) => {
 };
 
 const AssistantText: FC<{ text: string }> = ({ text }) => {
-    const parsed = parseSubagentMessage(text);
-    if (!parsed) {
+    const notice = parseSubagentNotice(text);
+    if (!notice) {
         return <MarkdownText />;
     }
-    return <SubagentChip {...parsed} />;
+    return <SubagentChip {...notice} body={subagentBody(text)} />;
 };
 
 function parseAttachment(text: string): { name: string; text: string } | null {
@@ -652,6 +646,9 @@ const AssistantMessage: FC<{ name: string; agentKey: string | null }> = ({
                                 if (part.toolName === "code_run")
                                     return <CodeRunTool {...toolProps} />;
                                 if (part.toolName === "todo_write") return null;
+                                if (isDelegateToolName(part.toolName)) {
+                                    return <DelegateTool {...toolProps} />;
+                                }
                                 return (
                                     toolUI ?? <ToolFallback {...toolProps} />
                                 );
@@ -693,18 +690,24 @@ export const ThreadMessage = memo(function ThreadMessage({
     const userText = useAuiState((s) => readUserText(s.message));
 
     if (role === "user") {
+        // The server-set `variant` decides whether a message is a sub-agent
+        // notice; parseSubagentNotice only reads back the header the backend
+        // wrote into the content. Keeping the two apart stops a user pasting
+        // something that looks like a report from rendering as one.
         if (variant === "subagent") {
+            const notice = parseSubagentNotice(userText);
             return (
                 <div
                     data-role="subagent"
                     className="fade-in slide-in-from-bottom-1 animate-in duration-150"
                 >
                     <SubagentChip
-                        {...(parseSubagentMessage(userText) ?? {
+                        {...(notice ?? {
                             target: "",
                             status: "done" as const,
-                            body: userText,
+                            task: "",
                         })}
+                        body={notice ? subagentBody(userText) : userText}
                     />
                 </div>
             );

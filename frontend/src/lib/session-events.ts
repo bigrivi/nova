@@ -1,15 +1,17 @@
-import type { NovaBackgroundTask } from "../types/nova";
+import type { NovaBackgroundTask, NovaPlan } from "../types/nova";
 
 /**
  * A decoded frame from the session events SSE stream. The stream multiplexes
- * four frame kinds over one connection: the connect-time `snapshot`, per-session
- * `state` deltas, background `task` updates, and `title` renames.
+ * five frame kinds over one connection: the connect-time `snapshot`, per-session
+ * `state` deltas, background `task` updates, `title` renames, and `plan`
+ * updates for a root session.
  */
 export type SessionFrame =
     | { type: "snapshot"; active: string[]; tasks: NovaBackgroundTask[] }
     | { type: "state"; sessionId: string; state: string }
     | { type: "task"; task: NovaBackgroundTask }
-    | { type: "title"; sessionId: string; title: string };
+    | { type: "title"; sessionId: string; title: string }
+    | { type: "plan"; sessionId: string; plan: NovaPlan };
 
 /**
  * Decode one SSE `data:` payload into a typed frame.
@@ -73,7 +75,38 @@ export function parseSessionFrame(data: string): SessionFrame | null {
                 sessionId: frame.session_id,
                 title: frame.title,
             };
+        case "plan":
+            if (
+                typeof frame.session_id !== "string" ||
+                !frame.plan ||
+                typeof frame.plan !== "object" ||
+                Array.isArray(frame.plan)
+            ) {
+                return null;
+            }
+            return {
+                type: "plan",
+                sessionId: frame.session_id,
+                plan: frame.plan as NovaPlan,
+            };
         default:
             return null;
     }
+}
+
+/**
+ * Return the plan from a `plan` frame when it targets the given thread.
+ *
+ * @param frame The decoded session frame.
+ * @param threadId The current thread id, or `null` when none is selected.
+ * @returns The frame's plan, or `null` when the frame is not a plan update
+ * for that thread.
+ */
+export function matchingPlan(
+    frame: SessionFrame,
+    threadId: string | null,
+): NovaPlan | null {
+    return frame.type === "plan" && frame.sessionId === threadId
+        ? frame.plan
+        : null;
 }

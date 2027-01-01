@@ -1,116 +1,107 @@
 "use client";
 
-import {
-    ToolFallbackContent,
-    ToolFallbackResult,
-    ToolFallbackRoot,
-    ToolFallbackTrigger,
-} from "@/components/assistant-ui/tool-fallback";
+import { delegateRows, type DelegateRow } from "@/lib/delegate-display";
+import { errorTextFromResult } from "@/lib/tool-result";
+import { readToolErrorMessage } from "@/lib/tool-outcome";
 import { cn } from "@/lib/utils";
+import { useBackgroundTaskStore } from "@/stores/background-task-store";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
-import { memo, useMemo } from "react";
+import {
+    CheckCircle2Icon,
+    Loader2Icon,
+    XCircleIcon,
+} from "lucide-react";
+import { memo } from "react";
 import { useTranslation } from "react-i18next";
 
-const TASK_PREVIEW_LIMIT = 160;
-
-function normalizeToolArgs(
-    args: unknown,
-    argsText?: string,
-): Record<string, unknown> {
-    if (args && typeof args === "object" && !Array.isArray(args)) {
-        return args as Record<string, unknown>;
+function RowStatusIcon({ status }: { status: DelegateRow["status"] }) {
+    if (status === "done") {
+        return (
+            <CheckCircle2Icon
+                className="mt-0.5 size-4 shrink-0 text-emerald-500"
+                aria-hidden="true"
+            />
+        );
     }
-
-    const text = String(argsText ?? "").trim();
-    if (!text) {
-        return {};
+    if (status === "error") {
+        return (
+            <XCircleIcon
+                className="mt-0.5 size-4 shrink-0 text-danger"
+                aria-hidden="true"
+            />
+        );
     }
-
-    try {
-        const parsed = JSON.parse(text);
-        return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-            ? (parsed as Record<string, unknown>)
-            : {};
-    } catch {
-        return {};
-    }
+    return (
+        <Loader2Icon
+            className="mt-0.5 size-4 shrink-0 animate-spin text-sky-500 motion-reduce:animate-none"
+            aria-hidden="true"
+        />
+    );
 }
 
-function readStringField(
-    args: Record<string, unknown>,
-    field: string,
-): string | null {
-    const value = args[field];
-    return typeof value === "string" && value.trim() ? value.trim() : null;
-}
-
-function truncateTask(task: string | null): string | null {
-    if (!task) {
-        return null;
-    }
-    const collapsed = task.replace(/\s+/g, " ").trim();
-    if (!collapsed) {
-        return null;
-    }
-    return collapsed.length > TASK_PREVIEW_LIMIT
-        ? `${collapsed.slice(0, TASK_PREVIEW_LIMIT - 1)}…`
-        : collapsed;
-}
-
-const DelegateToolImpl: ToolCallMessagePartComponent = ({
-    args,
-    argsText,
-    result,
-    status,
-    isError,
-}) => {
+const DelegateToolImpl: ToolCallMessagePartComponent = (props) => {
     const { t } = useTranslation();
-    const normalizedArgs = useMemo(
-        () => normalizeToolArgs(args, argsText),
-        [args, argsText],
+    const tasksById = useBackgroundTaskStore((state) => state.tasksById);
+    const view = delegateRows(
+        {
+            toolName: props.toolName,
+            args: props.args,
+            argsText: props.argsText,
+            result: props.result,
+            status: props.status,
+            isError: props.isError,
+        },
+        tasksById,
     );
-    const target = readStringField(normalizedArgs, "target");
-    const taskPreview = truncateTask(
-        readStringField(normalizedArgs, "task"),
-    );
-    const isRunning = status?.type === "running";
-    const isCancelled =
-        status?.type === "incomplete" && status.reason === "cancelled";
-    const errored = isError === true;
 
-    const triggerLabel = target
-        ? t("tools.delegatedTo", { target })
-        : t("tools.delegateToAgent");
+    if (view.delegating || view.rows.length === 0) {
+        return (
+            <div
+                data-slot="delegate-tool"
+                className="my-1.5 flex items-center gap-2 text-sm text-muted-foreground"
+            >
+                <Loader2Icon
+                    className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                />
+                <span>{t("tools.delegating")}</span>
+            </div>
+        );
+    }
+
+    const errored = props.isError === true;
+    const errorText = errored
+        ? (readToolErrorMessage(props) ?? errorTextFromResult(props.result))
+        : null;
 
     return (
-        <ToolFallbackRoot className={cn(errored && "opacity-80")}>
-            <ToolFallbackTrigger
-                toolName={triggerLabel}
-                argsText={taskPreview ?? undefined}
-                status={status}
-                isError={isError}
-            />
-            <ToolFallbackContent>
-                {taskPreview ? (
-                    <p className="whitespace-pre-wrap break-words font-sans text-sm font-normal leading-6 text-foreground">
-                        {taskPreview}
-                    </p>
-                ) : null}
-                {isRunning ? (
-                    <p className="font-sans text-xs font-normal text-muted-foreground">
-                        {t("tools.delegatedRunning")}
-                    </p>
-                ) : null}
-                {!isRunning && !errored && !isCancelled ? (
-                    <p className="font-sans text-xs font-normal text-muted-foreground">
-                        {t("tools.delegatedPending")}
-                    </p>
-                ) : null}
-                {!isRunning && !errored ? (
-                    <ToolFallbackResult result={result} />
-                ) : null}
-            </ToolFallbackContent>
-        </ToolFallbackRoot>
+        <div
+            data-slot="delegate-tool"
+            className={cn(
+                "my-1.5 flex flex-col gap-1.5",
+                errored && "opacity-80",
+            )}
+        >
+            {view.rows.map((row, index) => (
+                <div
+                    key={`${row.target}-${index}`}
+                    className="flex items-start gap-2 text-sm text-foreground"
+                >
+                    <RowStatusIcon status={row.status} />
+                    <span
+                        className="min-w-0 break-words"
+                        title={row.task?.error ?? undefined}
+                    >
+                        {row.label}
+                    </span>
+                </div>
+            ))}
+            {errorText ? (
+                <p className="whitespace-pre-wrap break-words text-xs text-danger">
+                    {errorText}
+                </p>
+            ) : null}
+        </div>
     );
 };
 

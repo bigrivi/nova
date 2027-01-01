@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { parseSessionFrame } from "./session-events";
-import type { NovaBackgroundTask } from "../types/nova";
+import { matchingPlan, parseSessionFrame } from "./session-events";
+import type { NovaBackgroundTask, NovaPlan } from "../types/nova";
 
 function task(taskId: string): NovaBackgroundTask {
     return {
@@ -130,6 +130,98 @@ describe("parseSessionFrame", () => {
         expect(
             parseSessionFrame(
                 JSON.stringify({ type: "title", session_id: "s-2" }),
+            ),
+        ).toBeNull();
+    });
+
+    it("decodes a plan frame", () => {
+        const plan: NovaPlan = {
+            goal: "Ship it",
+            steps: [
+                { id: "1", content: "Do it", status: "pending" },
+            ],
+        };
+        expect(
+            parseSessionFrame(
+                JSON.stringify({
+                    type: "plan",
+                    session_id: "s-1",
+                    plan,
+                }),
+            ),
+        ).toEqual({ type: "plan", sessionId: "s-1", plan });
+    });
+
+    it("drops a plan frame missing session_id or with a non-object plan", () => {
+        expect(
+            parseSessionFrame(
+                JSON.stringify({ type: "plan", plan: { goal: "", steps: [] } }),
+            ),
+        ).toBeNull();
+        expect(
+            parseSessionFrame(
+                JSON.stringify({ type: "plan", session_id: "s-1" }),
+            ),
+        ).toBeNull();
+        expect(
+            parseSessionFrame(
+                JSON.stringify({
+                    type: "plan",
+                    session_id: "s-1",
+                    plan: null,
+                }),
+            ),
+        ).toBeNull();
+        expect(
+            parseSessionFrame(
+                JSON.stringify({
+                    type: "plan",
+                    session_id: "s-1",
+                    plan: [],
+                }),
+            ),
+        ).toBeNull();
+        expect(
+            parseSessionFrame(
+                JSON.stringify({
+                    type: "plan",
+                    session_id: "s-1",
+                    plan: "x",
+                }),
+            ),
+        ).toBeNull();
+    });
+});
+
+describe("matchingPlan", () => {
+    const plan: NovaPlan = { goal: "Ship it", steps: [] };
+
+    it("returns the plan when the frame targets the thread", () => {
+        expect(
+            matchingPlan(
+                { type: "plan", sessionId: "s-1", plan },
+                "s-1",
+            ),
+        ).toEqual(plan);
+    });
+
+    it("returns null for a different thread, no thread, or other frames", () => {
+        expect(
+            matchingPlan(
+                { type: "plan", sessionId: "s-1", plan },
+                "s-2",
+            ),
+        ).toBeNull();
+        expect(
+            matchingPlan(
+                { type: "plan", sessionId: "s-1", plan },
+                null,
+            ),
+        ).toBeNull();
+        expect(
+            matchingPlan(
+                { type: "state", sessionId: "s-1", state: "active" },
+                "s-1",
             ),
         ).toBeNull();
     });
