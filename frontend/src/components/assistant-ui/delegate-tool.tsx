@@ -58,7 +58,7 @@ const DelegateToolImpl: ToolCallMessagePartComponent = (props) => {
         return (
             <div
                 data-slot="delegate-tool"
-                className="my-1.5 flex items-center gap-2 text-sm text-muted-foreground"
+                className="my-1.5 flex items-center gap-2 px-3 text-sm text-muted-foreground"
             >
                 <Loader2Icon
                     className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
@@ -78,7 +78,7 @@ const DelegateToolImpl: ToolCallMessagePartComponent = (props) => {
         <div
             data-slot="delegate-tool"
             className={cn(
-                "my-1.5 flex flex-col gap-1.5",
+                "my-1.5 flex flex-col gap-1.5 px-3",
                 errored && "opacity-80",
             )}
         >
