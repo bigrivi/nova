@@ -10,6 +10,7 @@ import { useQueueStore } from "../stores/queue-store";
 import { DRAFT_THREAD_ID } from "./nova-constants";
 import {
     createStreamController,
+    isEmptyAssistantPlaceholder,
     type StreamControllerDeps,
     type StreamRoute,
 } from "./stream-controller";
@@ -95,6 +96,7 @@ function makeHarness(options: HarnessOptions = {}) {
         sessionIdRef,
         conversation: {
             getCurrentThreadId: () => currentThreadIdRef.current,
+            getThreadMessages: (threadId) => messages[threadId] ?? [],
             getDraftProjectId: () => options.draftProjectId ?? null,
             isRunning: (threadId) => !!running[threadId],
             setThreadRunning,
@@ -312,11 +314,102 @@ describe("stream-controller submit", () => {
     it("does not write a notice when the stream is aborted", async () => {
         const h = makeHarness();
         const done = h.controller.submit("hi");
-        const seedCalls = h.setThreadMessages.mock.calls.length;
         h.fail(Object.assign(new Error("stop"), { name: "AbortError" }));
         await done;
-        expect(h.setThreadMessages.mock.calls.length).toBe(seedCalls);
         expect(h.running[DRAFT_THREAD_ID]).toBe(false);
+        expect(textOf(h.messages[DRAFT_THREAD_ID])).not.toContain("[error]");
+    });
+
+    it("removes the empty placeholder when the stream is aborted", async () => {
+        const h = makeHarness();
+        const done = h.controller.submit("hi");
+        h.fail(Object.assign(new Error("stop"), { name: "AbortError" }));
+        await done;
+        // Only the user turn remains; no stranded "thinking" placeholder.
+        expect(h.messages[DRAFT_THREAD_ID].map((m) => m.role)).toEqual([
+            "user",
+        ]);
+    });
+
+    it("keeps streamed text without a notice when aborted mid-answer", async () => {
+        const h = makeHarness();
+        const done = h.controller.submit("hi");
+        h.emit({ type: "text-delta", delta: "partial" });
+        h.fail(Object.assign(new Error("stop"), { name: "AbortError" }));
+        await done;
+        expect(h.messages[DRAFT_THREAD_ID]).toHaveLength(2);
+        expect(textOf(h.messages[DRAFT_THREAD_ID])).toBe("hipartial");
+    });
+
+    it("writes a failure notice when the stream ends silently with no events", async () => {
+        const h = makeHarness();
+        const done = h.controller.submit("hi");
+        // Silent EOF: streamChat resolves without any event or error frame.
+        h.finish();
+        await done;
+        expect(h.messages[DRAFT_THREAD_ID]).toHaveLength(2);
+        expect(textOf(h.messages[DRAFT_THREAD_ID])).toContain("[error]");
+        expect(textOf(h.messages[DRAFT_THREAD_ID])).toContain(
+            "connection was lost",
+        );
+        expect(h.running[DRAFT_THREAD_ID]).toBe(false);
+    });
+
+    it("does not append a notice when text streamed before a silent EOF", async () => {
+        const h = makeHarness();
+        const done = h.controller.submit("hi");
+        h.emit({ type: "text-delta", delta: "answer" });
+        h.finish();
+        await done;
+        expect(textOf(h.messages[DRAFT_THREAD_ID])).toBe("hianswer");
+    });
+});
+
+describe("isEmptyAssistantPlaceholder", () => {
+    const assistant = (content: ThreadMessageLike["content"]) =>
+        fromThreadMessageLike({ role: "assistant", content }, "a1", {
+            type: "complete",
+            reason: "stop",
+        });
+
+    it("treats reasoning-only and empty content as empty", () => {
+        expect(
+            isEmptyAssistantPlaceholder(
+                [assistant([{ type: "reasoning", text: "thinking" }])],
+                "a1",
+            ),
+        ).toBe(true);
+        expect(isEmptyAssistantPlaceholder([assistant([])], "a1")).toBe(true);
+        expect(isEmptyAssistantPlaceholder([assistant("")], "a1")).toBe(true);
+    });
+
+    it("treats text and tool-call parts as content", () => {
+        expect(
+            isEmptyAssistantPlaceholder(
+                [assistant([{ type: "text", text: "hi" }])],
+                "a1",
+            ),
+        ).toBe(false);
+        expect(
+            isEmptyAssistantPlaceholder(
+                [
+                    assistant([
+                        {
+                            type: "tool-call",
+                            toolCallId: "c1",
+                            toolName: "shell",
+                            args: {},
+                            argsText: "{}",
+                        },
+                    ]),
+                ],
+                "a1",
+            ),
+        ).toBe(false);
+    });
+
+    it("returns false when the placeholder is absent", () => {
+        expect(isEmptyAssistantPlaceholder([], "missing")).toBe(false);
     });
 });
 
@@ -386,7 +479,7 @@ describe("stream-controller cancel", () => {
         vi.mocked(h.deps.api.interruptChat).mockResolvedValueOnce(null);
 
         await h.controller.cancel("s1");
-        h.finish();
+        h.fail(Object.assign(new Error("stop"), { name: "AbortError" }));
         await done;
 
         expect(textOf(h.messages.s1)).toContain("[error]");
@@ -398,7 +491,7 @@ describe("stream-controller cancel", () => {
         vi.mocked(h.deps.api.interruptChat).mockResolvedValueOnce(false);
 
         await h.controller.cancel("s1");
-        h.finish();
+        h.fail(Object.assign(new Error("stop"), { name: "AbortError" }));
         await done;
 
         expect(textOf(h.messages.s1)).not.toContain("[error]");

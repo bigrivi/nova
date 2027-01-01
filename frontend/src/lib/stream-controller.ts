@@ -19,7 +19,6 @@ import {
 } from "./stream-engine";
 import {
     appendFailureNotice,
-    appendFailureNoticeToLastAssistant,
     setAssistantText,
 } from "./thread-stream";
 import {
@@ -63,6 +62,7 @@ export interface StreamControllerDeps {
     sessionIdRef: { current: string };
     conversation: {
         getCurrentThreadId: () => string;
+        getThreadMessages: (threadId: string) => ThreadMessageLike[];
         getDraftProjectId: () => string | null;
         isRunning: (threadId: string) => boolean;
         setThreadRunning: (threadId: string, running: boolean) => void;
@@ -144,6 +144,34 @@ export interface StreamController {
     parkTail: (sessionId: string) => void;
 }
 
+/**
+ * Whether the assistant placeholder never produced visible output.
+ *
+ * Text and tool-call parts count as content (a result-less tool part settles
+ * by itself once the thread stops running); reasoning-only is empty here, so
+ * a turn that died mid-thought still gets settled instead of spinning on
+ * "thinking" forever.
+ */
+export function isEmptyAssistantPlaceholder(
+    messages: ThreadMessageLike[],
+    assistantMessageId: string,
+): boolean {
+    const message = messages.find(
+        (item) => item.id === assistantMessageId && item.role === "assistant",
+    );
+    if (!message) {
+        return false;
+    }
+    if (typeof message.content === "string") {
+        return message.content.trim() === "";
+    }
+    return !message.content.some(
+        (part) =>
+            part.type === "tool-call" ||
+            (part.type === "text" && part.text.trim() !== ""),
+    );
+}
+
 export function createStreamController(
     deps: StreamControllerDeps,
 ): StreamController {
@@ -216,6 +244,8 @@ export function createStreamController(
         abortControllers.set(args.originThreadId, controller);
         expectOwnActive.add(args.originThreadId);
         deps.conversation.setThreadRunning(args.originThreadId, true);
+        let aborted = false;
+        let failed = false;
         try {
             await deps.api.streamChat({
                 message: args.message,
@@ -242,8 +272,10 @@ export function createStreamController(
             }
         } catch (error) {
             if (error instanceof Error && error.name === "AbortError") {
+                aborted = true;
                 return;
             }
+            failed = true;
             const messageText =
                 error instanceof Error ? error.message : String(error);
             const failedThreadId = env.state.activeThreadId;
@@ -254,6 +286,53 @@ export function createStreamController(
                 ),
             );
         } finally {
+            // Settle a still-empty placeholder before the drain below. A
+            // silent EOF (server died, connection dropped with no error
+            // frame) resolves streamChat normally, so the catch notice never
+            // runs and the placeholder would spin on "thinking" forever; a
+            // user abort instead just removes it so no error copy is blamed
+            // on a reply the user stopped themselves. The catch path already
+            // wrote its notice, and a turn awaiting input owns its next step.
+            if (
+                !failed &&
+                !env.flags.requiresInput &&
+                !env.flags.pendingAskUser
+            ) {
+                const settledThreadId = env.state.activeThreadId;
+                const settledMessages =
+                    deps.conversation.getThreadMessages(settledThreadId);
+                if (
+                    isEmptyAssistantPlaceholder(
+                        settledMessages,
+                        env.assistantMessageId,
+                    )
+                ) {
+                    if (aborted) {
+                        deps.conversation.setThreadMessages(
+                            settledThreadId,
+                            (previous) =>
+                                previous.filter(
+                                    (message) =>
+                                        message.id !== env.assistantMessageId,
+                                ),
+                        );
+                    } else {
+                        deps.conversation.setThreadMessages(
+                            settledThreadId,
+                            (previous) =>
+                                setAssistantText(
+                                    previous,
+                                    env.assistantMessageId,
+                                    (text) =>
+                                        appendFailureNotice(
+                                            text,
+                                            i18n.t("thread.connectionLost"),
+                                        ),
+                                ),
+                        );
+                    }
+                }
+            }
             abortControllers.delete(args.originThreadId);
             abortControllers.delete(env.state.activeThreadId);
             expectOwnActive.delete(args.originThreadId);
@@ -490,6 +569,14 @@ export function createStreamController(
 
     async function cancel(threadId?: string) {
         const target = threadId ?? deps.currentThreadIdRef.current;
+        // Capture the placeholder now: aborting settles (and may remove) it
+        // before the interrupt below answers, so the unreachable notice must
+        // target this id rather than whatever assistant ends up last.
+        const lastAssistant = deps.conversation
+            .getThreadMessages(target)
+            .findLast(
+                (message) => message.role === "assistant" && message.id != null,
+            );
         deps.askUser.clearActiveForSession(target);
         if (target === deps.currentThreadIdRef.current) {
             deps.askUser.setActive(null);
@@ -502,11 +589,14 @@ export function createStreamController(
         const interrupted = await deps.api.interruptChat(target);
         // A null answer means the POST never landed: the local abort already
         // ended the visible turn, but the server may still be running detached.
-        if (interrupted === null) {
+        if (interrupted === null && lastAssistant?.id != null) {
+            const targetAssistantId = lastAssistant.id;
             deps.conversation.setThreadMessages(target, (previous) =>
-                appendFailureNoticeToLastAssistant(
-                    previous,
-                    i18n.t("thread.interruptUnreachable"),
+                setAssistantText(previous, targetAssistantId, (text) =>
+                    appendFailureNotice(
+                        text,
+                        i18n.t("thread.interruptUnreachable"),
+                    ),
                 ),
             );
         }

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
     filterCommandItems,
     isPaletteShortcut,
+    mergeSessionSearch,
     PALETTE_LIMIT,
     type PaletteItem,
 } from "./command-palette";
@@ -75,6 +76,59 @@ describe("filterCommandItems", () => {
 
     it("returns nothing when nothing matches", () => {
         expect(filterCommandItems([item("a", "Models")], "zzz")).toEqual([]);
+    });
+});
+
+describe("mergeSessionSearch", () => {
+    type Entry = PaletteItem & { meta?: string };
+    const keyOf = (entry: Entry): string | null =>
+        entry.id.startsWith("session:") ? entry.id.slice("session:".length) : null;
+    const local: Entry[] = [
+        { id: "new-session", label: "New session", group: "actions" },
+        { id: "session:s1", label: "Sales chat", group: "sessions" },
+        { id: "session:s2", label: "Csv import", group: "sessions" },
+    ];
+
+    it("puts backend hits first among sessions and dedupes by session id", () => {
+        const backend: Entry[] = [
+            {
+                id: "session:s2",
+                label: "Csv import",
+                group: "sessions",
+                meta: "…the csv report…",
+            },
+            {
+                id: "session:s9",
+                label: "Old thread",
+                group: "sessions",
+                meta: "…csv in body…",
+            },
+        ];
+        const merged = mergeSessionSearch(local, backend, keyOf);
+        expect(merged.map((e) => e.id)).toEqual([
+            "new-session",
+            "session:s2",
+            "session:s9",
+            "session:s1",
+        ]);
+        // The backend row wins for s2, snippet meta preserved.
+        expect(merged[1]).toBe(backend[0]);
+        expect(merged[1]!.meta).toBe("…the csv report…");
+    });
+
+    it("appends backend hits when no local session row matched", () => {
+        const backend: Entry[] = [
+            { id: "session:s9", label: "Old", group: "sessions", meta: "hit" },
+        ];
+        expect(
+            mergeSessionSearch([local[0]!], backend, keyOf).map((e) => e.id),
+        ).toEqual(["new-session", "session:s9"]);
+    });
+
+    it("returns local rows unchanged when backend is empty", () => {
+        const merged = mergeSessionSearch(local, [], keyOf);
+        expect(merged).toEqual(local);
+        expect(merged).not.toBe(local);
     });
 });
 

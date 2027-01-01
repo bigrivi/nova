@@ -908,6 +908,57 @@ export async function listSessions(): Promise<NovaSessionSummary[]> {
     return payload.items;
 }
 
+export type SessionSearchHit = {
+    session_id: string;
+    title: string | null;
+    updated_at: number;
+    snippet: string;
+    workspace_dir?: string | null;
+    project_id?: string | null;
+};
+
+/**
+ * Full-text session search for the command palette. Never throws: any
+ * failure (offline, 5xx) degrades to no hits so local title filtering
+ * keeps working.
+ */
+export async function searchSessions(
+    q: string,
+    limit?: number,
+): Promise<SessionSearchHit[]> {
+    try {
+        const params = new URLSearchParams({ q });
+        if (limit != null) params.set("limit", String(limit));
+        const payload = await parseJson<JsonResponse<SessionSearchHit>>(
+            await apiFetch(`/api/sessions/search?${params.toString()}`),
+        );
+        return Array.isArray(payload.items) ? payload.items : [];
+    } catch {
+        return [];
+    }
+}
+
+/**
+ * Workspace file paths for the composer `@file` picker. Never throws:
+ * a failed fetch degrades to no file suggestions.
+ */
+export async function listWorkspaceFiles(
+    workspaceDir: string,
+    q: string,
+    limit?: number,
+): Promise<string[]> {
+    try {
+        const params = new URLSearchParams({ workspace_dir: workspaceDir, q });
+        if (limit != null) params.set("limit", String(limit));
+        const payload = await parseJson<JsonResponse<string>>(
+            await apiFetch(`/api/workspace/files?${params.toString()}`),
+        );
+        return Array.isArray(payload.items) ? payload.items : [];
+    } catch {
+        return [];
+    }
+}
+
 export async function renameSession(
     sessionId: string,
     title: string,
@@ -1172,6 +1223,39 @@ export async function cancelSteerChat(
     } catch {
         return 0;
     }
+}
+
+export type EditMessageResult = {
+    message_id: string;
+    restored: string[];
+    deleted: string[];
+    skipped: string[];
+    dropped_messages: number;
+};
+
+/**
+ * Replace a user message's text server-side: later messages are dropped and
+ * files are rolled back to the checkpoint that message's turn took. Does not
+ * start a turn; the caller re-runs it (regenerate) after truncating locally.
+ * Throws with the backend `detail` on failure (409 busy, 404, 400).
+ */
+export async function editMessage(
+    sessionId: string,
+    messageId: string,
+    text: string,
+): Promise<EditMessageResult> {
+    const response = await apiFetch(
+        `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/edit`,
+        {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text }),
+        },
+    );
+    if (!response.ok) {
+        throw new Error(await parseErrorMessage(response));
+    }
+    return (await response.json()) as EditMessageResult;
 }
 
 export async function listMessages(

@@ -18,6 +18,7 @@ import { NovaMainPanel } from "./components/NovaMainPanel";
 import { NovaSidebarPanel } from "./components/NovaSidebarPanel";
 import { useAgentSelection } from "./hooks/useAgentSelection";
 import { useBootstrap } from "./hooks/useBootstrap";
+import { useCompletionNotifications } from "./hooks/useCompletionNotifications";
 import { useConversations } from "./hooks/useConversations";
 import { useModelConfig } from "./hooks/useModelConfig";
 import { useNovaRuntime } from "./hooks/useNovaRuntime";
@@ -53,6 +54,7 @@ const LoginDialog = lazy(() =>
 );
 
 export function NovaAppShell() {
+    useCompletionNotifications();
     const viewport = useViewport();
     const modelConfig = useModelConfig();
     const agentSelection = useAgentSelection();

@@ -45,6 +45,10 @@ export function useStreamController(
             conversation: {
                 getCurrentThreadId: () =>
                     useConversationStore.getState().currentThreadId,
+                getThreadMessages: (threadId) =>
+                    useConversationStore.getState().messagesByThreadId[
+                        threadId
+                    ] ?? [],
                 getDraftProjectId: () =>
                     useConversationStore.getState().draftProjectId,
                 isRunning: (threadId) =>

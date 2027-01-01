@@ -30,7 +30,7 @@ import {
     type SlashEntry,
     type SlashMention,
 } from "../../lib/slash-command";
-import { fetchSlashCommands } from "../../lib/nova-api";
+import { fetchSlashCommands, listWorkspaceFiles } from "../../lib/nova-api";
 import { DRAFT_THREAD_ID } from "../../lib/nova-constants";
 import { useConversationStore } from "../../stores/conversation-store";
 import type { NovaSlashCommands } from "../../types/nova";
@@ -147,10 +147,55 @@ export function ThreadStickyComposer({
         () => (mention ? filterSubagentsByQuery(subagents, mention.query) : []),
         [subagents, mention],
     );
-    const activeIndex = Math.min(highlight, Math.max(matches.length - 1, 0));
+
+    // @file matches for the current mention query, debounced. Keyed by the
+    // query they were fetched for, so a stale response never renders under
+    // a newer query.
+    const [fileState, setFileState] = useState<{
+        q: string;
+        files: string[];
+    } | null>(null);
+    const mentionQuery = mention?.query ?? "";
+    useEffect(() => {
+        if (!mention || !mentionQuery || !workspaceDir) {
+            return;
+        }
+        let cancelled = false;
+        const timer = setTimeout(() => {
+            void listWorkspaceFiles(workspaceDir, mentionQuery)
+                .then((files) => {
+                    if (!cancelled) setFileState({ q: mentionQuery, files });
+                })
+                .catch(() => {
+                    if (!cancelled) setFileState({ q: mentionQuery, files: [] });
+                });
+        }, 250);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [mention, mentionQuery, workspaceDir]);
+    const fileMatches =
+        mention && fileState && fileState.q === mention.query
+            ? fileState.files
+            : [];
+
+    type FlatMentionItem =
+        | { kind: "agent"; agent: NovaAgent }
+        | { kind: "file"; path: string };
+    const flatItems: FlatMentionItem[] = [
+        ...matches.map((agent): FlatMentionItem => ({ kind: "agent", agent })),
+        ...(mentionQuery
+            ? fileMatches.map((path): FlatMentionItem => ({ kind: "file", path }))
+            : []),
+    ];
+    const activeIndex = Math.min(
+        highlight,
+        Math.max(flatItems.length - 1, 0),
+    );
     const pickerOpen =
         mention !== null &&
-        subagents.length > 0 &&
+        (subagents.length > 0 || fileMatches.length > 0) &&
         !mentionDismissed &&
         !composer.isRunning;
 
@@ -185,11 +230,11 @@ export function ThreadStickyComposer({
         });
     };
 
-    const insertMention = (agent: NovaAgent) => {
+    const insertToken = (token: string) => {
         if (!mention) {
             return;
         }
-        const next = applyMention(text, mention, agent.key);
+        const next = applyMention(text, mention, token);
         setText(next.text);
         setMention(null);
         setMentionDismissed(false);
@@ -198,6 +243,10 @@ export function ThreadStickyComposer({
             composerRef.current?.setSelectionRange(next.caret, next.caret);
         });
     };
+
+    const insertMention = (agent: NovaAgent) => insertToken(agent.key);
+
+    const insertFile = (path: string) => insertToken(path);
 
     const handleChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
         const value = event.target.value;
@@ -216,22 +265,27 @@ export function ThreadStickyComposer({
     };
 
     const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-        if (pickerOpen && matches.length > 0) {
+        if (pickerOpen && flatItems.length > 0) {
             if (event.key === "ArrowDown") {
                 event.preventDefault();
-                setHighlight((index) => (index + 1) % matches.length);
+                setHighlight((index) => (index + 1) % flatItems.length);
                 return;
             }
             if (event.key === "ArrowUp") {
                 event.preventDefault();
                 setHighlight(
-                    (index) => (index - 1 + matches.length) % matches.length,
+                    (index) => (index - 1 + flatItems.length) % flatItems.length,
                 );
                 return;
             }
             if (event.key === "Enter" || event.key === "Tab") {
                 event.preventDefault();
-                insertMention(matches[activeIndex]);
+                const item = flatItems[activeIndex];
+                if (item?.kind === "agent") {
+                    insertMention(item.agent);
+                } else if (item) {
+                    insertFile(item.path);
+                }
                 return;
             }
         }
@@ -329,9 +383,11 @@ export function ThreadStickyComposer({
                     ) : pickerOpen ? (
                         <SubagentMentionPicker
                             agents={matches}
+                            files={fileMatches}
                             activeIndex={activeIndex}
                             onActiveIndexChange={setHighlight}
                             onSelect={insertMention}
+                            onSelectFile={insertFile}
                         />
                     ) : null}
                     <textarea

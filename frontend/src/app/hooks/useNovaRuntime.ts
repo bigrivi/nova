@@ -40,6 +40,7 @@ import {
     parseLoopSetArgs,
     type ParsedBuiltinSlash,
 } from "../../lib/builtin-slash";
+import { requestCompletionNotificationPermission } from "../../lib/completion-notifications";
 import { toThreadMessages } from "../../lib/history-messages";
 import { DRAFT_THREAD_ID } from "../../lib/nova-constants";
 import { expandSlashPrompt } from "../../lib/slash-command";
@@ -410,6 +411,7 @@ export function useNovaRuntime(deps: NovaRuntimeDeps) {
         if (!rawPrompt) {
             return;
         }
+        requestCompletionNotificationPermission();
         const builtin = parseBuiltinSlash(rawPrompt);
         if (builtin) {
             await handleBuiltinSlash(builtin);

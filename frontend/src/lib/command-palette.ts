@@ -47,6 +47,40 @@ export function filterCommandItems<T extends PaletteItem>(
     return ranked.slice(0, limit).map((entry) => entry.item);
 }
 
+/**
+ * Merge backend full-text session hits into locally filtered results.
+ *
+ * Backend entries come first among the session rows and win de-duplication
+ * by session id (their entry carries the content snippet as meta); local
+ * session rows whose session already appears from the backend are dropped,
+ * while non-session rows (actions) keep their relative position ahead of
+ * the session rows. With no backend hits the local list is returned
+ * unchanged (as a copy).
+ */
+export function mergeSessionSearch<T extends PaletteItem>(
+    local: readonly T[],
+    backend: readonly T[],
+    sessionKeyOf: (entry: T) => string | null,
+): T[] {
+    if (backend.length === 0) return [...local];
+    const backendKeys = new Set(
+        backend.map((entry) => sessionKeyOf(entry)).filter((key) => key != null),
+    );
+    const kept = local.filter((entry) => {
+        const key = sessionKeyOf(entry);
+        return key == null || !backendKeys.has(key);
+    });
+    const firstSessionIndex = kept.findIndex(
+        (entry) => sessionKeyOf(entry) != null,
+    );
+    if (firstSessionIndex < 0) return [...kept, ...backend];
+    return [
+        ...kept.slice(0, firstSessionIndex),
+        ...backend,
+        ...kept.slice(firstSessionIndex),
+    ];
+}
+
 /** Whether a keydown is the palette toggle (Cmd/Ctrl+K, no Alt). */
 export function isPaletteShortcut(event: {
     key: string;

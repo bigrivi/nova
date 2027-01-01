@@ -10,7 +10,10 @@ export type Mention = {
  * The `@` mention the caret currently sits in, or null.
  *
  * The `@` must start the text or follow whitespace, and the text between it and
- * the caret must have no whitespace — so `a@b` is an email, not a mention.
+ * the caret must be mention characters (letters, digits, `/`, `.`, `-`, `_`)
+ * — so `a@b` is an email, not a mention, and whitespace or other punctuation
+ * ends the token. `/ . - _` are allowed so workspace paths (`@src/comp`,
+ * `@a/b.tsx`) mention-detect the same way sub-agent keys do.
  */
 export function detectMention(text: string, caret: number): Mention | null {
     const start = text.lastIndexOf("@", caret - 1);
@@ -21,7 +24,7 @@ export function detectMention(text: string, caret: number): Mention | null {
         return null;
     }
     const query = text.slice(start + 1, caret);
-    if (/\s/.test(query)) {
+    if (/[^\p{L}\p{N}/._-]/u.test(query)) {
         return null;
     }
     return { query, start };

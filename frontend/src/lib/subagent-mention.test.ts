@@ -46,6 +46,33 @@ describe("detectMention", () => {
         expect(detectMention("hello @co there", 15)).toBeNull();
     });
 
+    it("allows path characters in the query (/@file picker)", () => {
+        expect(detectMention("look at @src/comp", 17)).toEqual({
+            query: "src/comp",
+            start: 8,
+        });
+        expect(detectMention("@a/b.tsx", 8)).toEqual({
+            query: "a/b.tsx",
+            start: 0,
+        });
+        expect(detectMention("see @file-name_1.ts", 19)).toEqual({
+            query: "file-name_1.ts",
+            start: 4,
+        });
+    });
+
+    it("still opens a plain sub-agent mention and inserts @path files", () => {
+        const agent = detectMention("hi @coder", 9);
+        expect(agent).toEqual({ query: "coder", start: 3 });
+
+        const file = detectMention("hi @src/comp", 12);
+        expect(file).not.toBeNull();
+        expect(applyMention("hi @src/comp", file!, "src/components/Button.tsx")).toEqual({
+            text: "hi @src/components/Button.tsx ",
+            caret: 30,
+        });
+    });
+
     it("returns null when there is no `@` or the caret is before it", () => {
         expect(detectMention("hello", 5)).toBeNull();
         expect(detectMention("@abc", 0)).toBeNull();

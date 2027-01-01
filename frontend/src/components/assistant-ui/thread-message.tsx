@@ -10,6 +10,8 @@ import {
     ThinkingIndicator,
 } from "@/components/assistant-ui/reasoning";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
+import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
+import { Button } from "@/components/ui/button";
 import { ToolGroup } from "@/components/assistant-ui/tool-group";
 import {
     buildTimelinePathMap,
@@ -17,11 +19,16 @@ import {
     readPartElapsedMs,
 } from "@/lib/timeline-grouping";
 import { readBackgroundTaskReference } from "@/lib/background-task";
+import { truncateAfterMessage } from "@/lib/edit-user-message";
+import { editMessage } from "@/lib/nova-api";
+import { DRAFT_THREAD_ID } from "@/lib/nova-constants";
 import { readToolOutcome } from "@/lib/tool-outcome";
 import { useBackgroundTaskStore } from "@/stores/background-task-store";
+import { useConversationStore } from "@/stores/conversation-store";
+import { useNoticeStore } from "@/stores/notice-store";
 import type { NovaBackgroundTaskStatus } from "@/types/nova";
-import { MessagePrimitive, useAuiState } from "@assistant-ui/react";
-import { ChevronDownIcon, FileText } from "lucide-react";
+import { MessagePrimitive, useAui, useAuiState } from "@assistant-ui/react";
+import { ChevronDownIcon, FileText, PencilIcon } from "lucide-react";
 import { memo, useMemo, useState, type FC } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/shallow";
@@ -213,22 +220,156 @@ const UserText: FC<{ text: string }> = ({ text }) => {
 };
 
 const UserMessage: FC = () => {
+    const { t } = useTranslation();
+    const aui = useAui();
+    const messageId = useAuiState((s) => s.message.id);
+    const currentText = useAuiState((s) => readUserText(s.message));
+    const isRunning = useAuiState((s) => s.thread.isRunning);
+    const currentThreadId = useConversationStore(
+        (state) => state.currentThreadId,
+    );
+    const [editing, setEditing] = useState(false);
+    const [draft, setDraft] = useState("");
+    const [error, setError] = useState<string | null>(null);
+    const [saving, setSaving] = useState(false);
+
+    const canEdit =
+        !isRunning && !!messageId && currentThreadId !== DRAFT_THREAD_ID;
+
+    const startEdit = () => {
+        // Attachment-wrapped text carries server decoration the edit
+        // endpoint re-attaches itself; edit the plain user text.
+        setDraft(parseAttachment(currentText)?.text ?? currentText);
+        setError(null);
+        setEditing(true);
+    };
+
+    const cancelEdit = () => {
+        setEditing(false);
+        setError(null);
+    };
+
+    const saveEdit = async () => {
+        const text = draft.trim();
+        if (!text || saving || !messageId) return;
+        const sessionId = useConversationStore.getState().currentThreadId;
+        if (sessionId === DRAFT_THREAD_ID) return;
+        setSaving(true);
+        setError(null);
+        try {
+            const result = await editMessage(sessionId, messageId, text);
+            useConversationStore
+                .getState()
+                .setThreadMessages(sessionId, (previous) =>
+                    truncateAfterMessage(previous, messageId, text),
+                );
+            setEditing(false);
+            if (result.skipped?.length) {
+                useNoticeStore
+                    .getState()
+                    .show(
+                        t("composer.editSkippedFiles", {
+                            count: result.skipped.length,
+                        }),
+                    );
+            }
+            // Same onReload path as the assistant Reload action: after the
+            // truncation the last message is this edited user message, so
+            // regenerate re-runs the turn on the new text.
+            aui.thread().startRun({ parentId: messageId });
+        } catch (caught) {
+            const message =
+                caught instanceof Error ? caught.message : String(caught);
+            setError(message);
+            useNoticeStore.getState().show(message);
+        } finally {
+            setSaving(false);
+        }
+    };
+
     return (
         <MessagePrimitive.Root
             data-slot="aui_user-message-root"
-            className="fade-in slide-in-from-bottom-1 grid animate-in auto-rows-auto grid-cols-[minmax(72px,1fr)_auto] content-start gap-y-2 duration-150 [&:where(>*)]:col-start-2"
+            className="group fade-in slide-in-from-bottom-1 grid animate-in auto-rows-auto grid-cols-[minmax(72px,1fr)_auto] content-start gap-y-2 duration-150 [&:where(>*)]:col-start-2"
             data-role="user"
         >
             <UserMessageAttachments />
 
             <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
-                <div className="aui-user-message-content wrap-break-word whitespace-pre-wrap rounded-2xl border border-user-bubble-border bg-user-bubble px-4 py-2.5 text-foreground shadow-[0_2px_8px_rgba(20,20,18,0.04)] empty:hidden">
-                    <MessagePrimitive.Parts
-                        components={{
-                            Text: UserText,
-                        }}
-                    />
-                </div>
+                {editing ? (
+                    <div className="flex w-[min(480px,80vw)] flex-col gap-2">
+                        <textarea
+                            autoFocus
+                            value={draft}
+                            onChange={(event) => setDraft(event.target.value)}
+                            onKeyDown={(event) => {
+                                if (event.key === "Escape") {
+                                    event.preventDefault();
+                                    cancelEdit();
+                                } else if (
+                                    event.key === "Enter" &&
+                                    (event.metaKey || event.ctrlKey)
+                                ) {
+                                    event.preventDefault();
+                                    void saveEdit();
+                                }
+                            }}
+                            rows={Math.min(
+                                8,
+                                Math.max(2, draft.split("\n").length),
+                            )}
+                            className="w-full resize-y rounded-2xl border border-user-bubble-border bg-user-bubble px-4 py-2.5 text-sm text-foreground shadow-[0_2px_8px_rgba(20,20,18,0.04)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                        />
+                        {error ? (
+                            <p
+                                role="alert"
+                                className="text-xs text-destructive"
+                            >
+                                {error}
+                            </p>
+                        ) : null}
+                        <div className="flex justify-end gap-2">
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={cancelEdit}
+                                disabled={saving}
+                            >
+                                {t("composer.editCancel")}
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => void saveEdit()}
+                                disabled={!draft.trim() || saving}
+                            >
+                                {t("composer.editSaveAndResend")}
+                            </Button>
+                        </div>
+                    </div>
+                ) : (
+                    <>
+                        <div className="aui-user-message-content wrap-break-word whitespace-pre-wrap rounded-2xl border border-user-bubble-border bg-user-bubble px-4 py-2.5 text-foreground shadow-[0_2px_8px_rgba(20,20,18,0.04)] empty:hidden">
+                            <MessagePrimitive.Parts
+                                components={{
+                                    Text: UserText,
+                                }}
+                            />
+                        </div>
+                        {canEdit ? (
+                            <div className="mt-1 flex justify-end opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                                <TooltipIconButton
+                                    tooltip={t("composer.editMessage")}
+                                    aria-label={t("composer.editMessage")}
+                                    onClick={startEdit}
+                                >
+                                    <PencilIcon />
+                                </TooltipIconButton>
+                            </div>
+                        ) : null}
+                    </>
+                )}
             </div>
         </MessagePrimitive.Root>
     );

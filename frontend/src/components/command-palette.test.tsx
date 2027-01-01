@@ -21,7 +21,14 @@ import {
 } from "vitest";
 
 import i18n from "../i18n";
+import { searchSessions } from "@/lib/nova-api";
 import { CommandPalette, type CommandPaletteProps } from "./command-palette";
+
+vi.mock("@/lib/nova-api", () => ({
+    searchSessions: vi.fn(async () => []),
+}));
+
+const searchSessionsMock = vi.mocked(searchSessions);
 
 vi.mock("react-i18next", async (importOriginal) => {
     const actual = await importOriginal<typeof import("react-i18next")>();
@@ -45,6 +52,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
     cleanup();
+    searchSessionsMock.mockReset();
+    searchSessionsMock.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -202,6 +211,69 @@ describe("CommandPalette", () => {
             expect(screen.getByText("Fix the parser")).toBeTruthy(),
         );
         expect(screen.queryByText("Weekend plans")).toBeNull();
+    });
+
+    it("merges backend full-text hits (snippet meta, deduped by session)", async () => {
+        searchSessionsMock.mockResolvedValue([
+            {
+                session_id: "sess-1",
+                title: "Fix the parser",
+                updated_at: 0,
+                snippet: "…the parser rollout plan…",
+            },
+            {
+                session_id: "sess-2",
+                title: "Weekend plans",
+                updated_at: 0,
+                snippet: "…parser talk at lunch…",
+            },
+        ]);
+        const props = await openPalette();
+        const input = screen.getByPlaceholderText(
+            "Search sessions and actions…",
+        ) as HTMLInputElement;
+        fireEvent.change(input, { target: { value: "parser" } });
+
+        // Backend hits arrive after the 250ms debounce; sess-1 was already a
+        // local title match, so it must render exactly once (backend row).
+        expect(
+            await screen.findByText("…the parser rollout plan…"),
+        ).toBeTruthy();
+        expect(screen.getByText("…parser talk at lunch…")).toBeTruthy();
+        expect(screen.getAllByText("Fix the parser")).toHaveLength(1);
+        expect(screen.getAllByText("Weekend plans")).toHaveLength(1);
+        expect(searchSessionsMock).toHaveBeenCalledWith("parser");
+
+        fireEvent.click(screen.getByText("Weekend plans"));
+        expect(props.onSelectThread).toHaveBeenCalledWith("sess-2");
+    });
+
+    it("falls back to local-only results when backend search rejects", async () => {
+        searchSessionsMock.mockRejectedValue(new Error("offline"));
+        await openPalette();
+        const input = screen.getByPlaceholderText(
+            "Search sessions and actions…",
+        ) as HTMLInputElement;
+        fireEvent.change(input, { target: { value: "parser" } });
+        await waitFor(() =>
+            expect(screen.getByText("Fix the parser")).toBeTruthy(),
+        );
+        // Give the debounced rejection a chance to land; local row stays.
+        await waitFor(() =>
+            expect(searchSessionsMock).toHaveBeenCalledWith("parser"),
+        );
+        expect(screen.getByText("Fix the parser")).toBeTruthy();
+        expect(screen.queryByText("Weekend plans")).toBeNull();
+    });
+
+    it("does not call backend search for a single-character query", async () => {
+        await openPalette();
+        const input = screen.getByPlaceholderText(
+            "Search sessions and actions…",
+        ) as HTMLInputElement;
+        fireEvent.change(input, { target: { value: "p" } });
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        expect(searchSessionsMock).not.toHaveBeenCalled();
     });
 
     it("shows the empty state when nothing matches", async () => {

@@ -13,9 +13,11 @@ import {
 import {
     filterCommandItems,
     isPaletteShortcut,
+    mergeSessionSearch,
     OPEN_COMMAND_PALETTE_EVENT,
     type PaletteItem,
 } from "@/lib/command-palette";
+import { searchSessions, type SessionSearchHit } from "@/lib/nova-api";
 import { cn } from "@/lib/utils";
 import type { SettingsSectionId } from "@/stores/settings-store";
 import type { NovaProject } from "@/types/nova";
@@ -42,6 +44,13 @@ export interface CommandPaletteProps {
 
 type PaletteEntry = PaletteItem & { run: () => void; meta?: string };
 
+/** Session id of a `session:<id>` palette entry, or null for actions. */
+function sessionKeyOf(entry: PaletteEntry): string | null {
+    return entry.id.startsWith("session:")
+        ? entry.id.slice("session:".length)
+        : null;
+}
+
 interface PaletteActionDef {
     id: string;
     labelKey: string;
@@ -58,6 +67,10 @@ export function CommandPalette({ initialOpen = false, ...props }: CommandPalette
     const [open, setOpen] = useState(initialOpen);
     const [query, setQuery] = useState("");
     const [activeIndex, setActiveIndex] = useState(0);
+    const [searchState, setSearchState] = useState<{
+        q: string;
+        hits: SessionSearchHit[];
+    } | null>(null);
     const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
     const openRef = useRef(false);
     openRef.current = open;
@@ -89,8 +102,33 @@ export function CommandPalette({ initialOpen = false, ...props }: CommandPalette
         if (open) {
             setQuery("");
             setActiveIndex(0);
+            setSearchState(null);
         }
     }, [open]);
+
+    // Full-text session search: debounced, only for queries of 2+ chars,
+    // stale responses (q no longer current) are dropped.
+    useEffect(() => {
+        const trimmed = query.trim();
+        if (!open || trimmed.length < 2) {
+            setSearchState(null);
+            return;
+        }
+        let cancelled = false;
+        const timer = setTimeout(() => {
+            void searchSessions(trimmed)
+                .then((hits) => {
+                    if (!cancelled) setSearchState({ q: trimmed, hits });
+                })
+                .catch(() => {
+                    if (!cancelled) setSearchState({ q: trimmed, hits: [] });
+                });
+        }, 250);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [open, query]);
 
     const items = useMemo<PaletteEntry[]>(() => {
         const settings: PaletteActionDef[] = [
@@ -157,10 +195,20 @@ export function CommandPalette({ initialOpen = false, ...props }: CommandPalette
         return [...actions, ...sessions];
     }, [props.threads, props.projects, t]);
 
-    const results = useMemo(
-        () => filterCommandItems(items, query),
-        [items, query],
-    );
+    const results = useMemo(() => {
+        const local = filterCommandItems(items, query);
+        if (!searchState || searchState.q !== query.trim()) return local;
+        const titleById = new Map(props.threads.map((t) => [t.id, t.title]));
+        const backend: PaletteEntry[] = searchState.hits.map((hit) => ({
+            id: `session:${hit.session_id}`,
+            label: hit.title ?? titleById.get(hit.session_id) ?? hit.session_id,
+            keywords: hit.session_id,
+            group: "sessions" as const,
+            meta: hit.snippet || undefined,
+            run: () => latest.current.onSelectThread(hit.session_id),
+        }));
+        return mergeSessionSearch(local, backend, sessionKeyOf);
+    }, [items, query, searchState, props.threads]);
     const clampedActive =
         results.length === 0 ? 0 : Math.min(activeIndex, results.length - 1);
 
@@ -288,7 +336,7 @@ export function CommandPalette({ initialOpen = false, ...props }: CommandPalette
                                                     {item.label}
                                                 </span>
                                                 {item.meta ? (
-                                                    <span className="shrink-0 text-[11px] text-weak">
+                                                    <span className="max-w-[45%] truncate text-[11px] text-weak">
                                                         {item.meta}
                                                     </span>
                                                 ) : null}
