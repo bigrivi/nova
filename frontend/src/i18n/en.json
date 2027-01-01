@@ -290,6 +290,8 @@
     "tools.requiredHint": "Please answer all required questions",
     "tools.waitingForAnswer": "Waiting for your answer",
     "reasoning.thinking": "Thinking…",
+    "reasoning.escToInterrupt": "Esc to interrupt",
+    "reasoning.runningTool": "Running {{tool}}",
     "reasoning.thinkingTag": "Thinking",
     "reasoning.thought": "Thought for {{time}}",
     "reasoning.thoughtNoTime": "Thought",

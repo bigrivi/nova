@@ -413,6 +413,23 @@ const AssistantMessage: FC<{ name: string; agentKey: string | null }> = ({
             0,
         );
 
+    // The in-flight tool names itself in the chain header while the rest of
+    // the turn is still waiting; the last running one wins.
+    const runningToolName = (indices: readonly number[]): string | null => {
+        for (let i = indices.length - 1; i >= 0; i -= 1) {
+            const index = indices[i];
+            const part = parts[index];
+            if (
+                part?.type === "tool-call" &&
+                part.status?.type === "running" &&
+                visibleToolIndices.has(index)
+            ) {
+                return part.toolName ?? null;
+            }
+        }
+        return null;
+    };
+
     // A detached background task can fail after its tool call already returned
     // a handle, so the card header needs the live task state, not just the
     // part. Subscribed per message by task id: selecting the whole map would
@@ -499,7 +516,10 @@ const AssistantMessage: FC<{ name: string; agentKey: string | null }> = ({
                 data-slot="aui_assistant-message-content"
                 className="wrap-break-word min-w-0 text-foreground leading-relaxed flex flex-col gap-2"
             >
-                <MessagePrimitive.GroupedParts groupBy={groupBy}>
+                <MessagePrimitive.GroupedParts
+                    groupBy={groupBy}
+                    indicator="empty"
+                >
                     {({ part, children }) => {
                         switch (part.type) {
                             case "group-chainOfThought":
@@ -513,6 +533,9 @@ const AssistantMessage: FC<{ name: string; agentKey: string | null }> = ({
                                             groupIndices(part),
                                         )}
                                         elapsedMs={segmentElapsedMs(
+                                            groupIndices(part),
+                                        )}
+                                        activeToolName={runningToolName(
                                             groupIndices(part),
                                         )}
                                     >

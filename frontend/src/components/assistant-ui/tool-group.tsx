@@ -10,6 +10,7 @@ import {
     CollapsibleContent,
     CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { formatLiveElapsed, useLiveElapsed } from "@/lib/live-progress";
 import { cn } from "@/lib/utils";
 
 export const ToolGroup = ({
@@ -31,6 +32,8 @@ export const ToolGroup = ({
     const messageRunning = useAuiState(
         (s) => s.message?.status?.type === "running",
     );
+    const createdAt = useAuiState((s) => s.message?.createdAt);
+    const liveElapsedMs = useLiveElapsed(messageRunning, createdAt);
     const open = userOpen ?? messageRunning;
 
     if (count === 0) return null;
@@ -91,6 +94,11 @@ export const ToolGroup = ({
                             {t("tools.toolCalls")}
                         </span>
                         <span className="ml-auto flex items-center gap-[7px]">
+                            {liveElapsedMs != null ? (
+                                <span className="font-mono text-[11.5px] tabular-nums text-weak">
+                                    {formatLiveElapsed(liveElapsedMs)}
+                                </span>
+                            ) : null}
                             <span className="font-mono text-[11.5px] text-weak">
                                 {count}
                             </span>

@@ -27,10 +27,8 @@ vi.mock("@assistant-ui/react", async (importOriginal) => {
     return { ...actual, useAuiState: () => false };
 });
 
-function dotClasses(container: HTMLElement): string[] {
-    return [
-        ...container.querySelectorAll('span[aria-hidden="true"] > span'),
-    ].map((dot) => dot.className);
+function spinner(container: HTMLElement): SVGElement | null {
+    return container.querySelector("svg");
 }
 
 function retryLine(container: HTMLElement): HTMLElement | null {
@@ -42,12 +40,16 @@ beforeEach(() => {
 });
 
 describe("ThinkingIndicator", () => {
-    it("shows only the dots when idle", () => {
+    it("shows the spinner line with label and interrupt hint when idle", () => {
         const { container } = render(<ThinkingIndicator />);
 
-        const dots = dotClasses(container);
-        expect(dots).toHaveLength(3);
-        expect(dots.every((c) => c.includes("bg-muted-foreground"))).toBe(true);
+        expect(spinner(container)?.className.baseVal ?? "").toContain(
+            "animate-spin",
+        );
+        expect(container.textContent ?? "").toContain("reasoning.thinking");
+        expect(container.textContent ?? "").toContain(
+            "reasoning.escToInterrupt",
+        );
         expect(retryLine(container)).toBeNull();
     });
 
@@ -61,12 +63,11 @@ describe("ThinkingIndicator", () => {
         });
         const { container } = render(<ThinkingIndicator />);
 
-        // Still one set of dots -- the retry reuses the slot, it does not add
-        // a second animation next to it -- and the dots share the retry's
-        // waiting color instead of staying grey next to amber text.
-        const dots = dotClasses(container);
-        expect(dots).toHaveLength(3);
-        expect(dots.every((c) => c.includes("bg-[#A5750F]"))).toBe(true);
+        // The retry reuses the spinner slot and shares the retry's waiting
+        // color instead of staying grey next to amber text.
+        expect(spinner(container)?.getAttribute("class") ?? "").toContain(
+            "text-[#A5750F]",
+        );
         const line = retryLine(container);
         expect(line?.textContent).toContain("retryDue");
         expect(line?.textContent).toContain("2");
@@ -78,6 +79,21 @@ describe("ThinkingIndicator", () => {
         const { container } = render(<ThinkingIndicator />);
 
         expect(retryLine(container)?.textContent).not.toContain("· ·");
+    });
+});
+
+describe("ReasoningChainGroup running header", () => {
+    it("names the in-flight tool instead of the generic thinking label", () => {
+        const { container } = render(
+            <ReasoningChainGroup
+                status={{ type: "running" }}
+                activeToolName="shell"
+            >
+                <div>blocks</div>
+            </ReasoningChainGroup>,
+        );
+
+        expect(container.textContent ?? "").toContain("reasoning.runningTool");
     });
 });
 

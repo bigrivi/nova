@@ -6,7 +6,7 @@ import {
     type MessagePartStatus,
     type ToolCallMessagePartStatus,
 } from "@assistant-ui/react";
-import { BrainIcon, ChevronDownIcon } from "lucide-react";
+import { BrainIcon, ChevronDownIcon, Loader2Icon } from "lucide-react";
 import {
     createContext,
     useContext,
@@ -21,30 +21,28 @@ import {
     CollapsibleContent,
     CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import {
+    formatLiveElapsed as formatTime,
+    useLiveElapsed,
+} from "@/lib/live-progress";
 import { cn } from "@/lib/utils";
 import { useReasoningStore } from "@/stores/reasoning-store";
 
 const InTimelineContext = createContext(false);
-
-function formatTime(ms: number): string {
-    if (ms < 1000) return `${ms}ms`;
-    if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-    const m = Math.floor(ms / 60000);
-    const s = Math.floor((ms % 60000) / 1000);
-    return `${m}m ${s}s`;
-}
 
 export const ReasoningChainGroup = ({
     status,
     toolCount,
     thinkingCount,
     elapsedMs = null,
+    activeToolName = null,
     children,
 }: {
     status?: MessagePartStatus | ToolCallMessagePartStatus;
     toolCount?: number;
     thinkingCount?: number;
     elapsedMs?: number | null;
+    activeToolName?: string | null;
     children: ReactNode;
 }) => {
     const { t } = useTranslation();
@@ -54,6 +52,8 @@ export const ReasoningChainGroup = ({
     const messageRunning = useAuiState(
         (s) => s.message?.status?.type === "running",
     );
+    const createdAt = useAuiState((s) => s.message?.createdAt);
+    const liveElapsedMs = useLiveElapsed(chainActive, createdAt);
 
     // Collapse only on message end; chainActive flips false between tools mid-loop and would flicker the group.
     const open = userOpen ?? messageRunning;
@@ -64,7 +64,11 @@ export const ReasoningChainGroup = ({
     let headerLabel: string;
     let headerSub: string | null = null;
     if (chainActive) {
-        headerLabel = t("reasoning.thinking");
+        headerLabel = activeToolName
+            ? t("reasoning.runningTool", { tool: activeToolName })
+            : t("reasoning.thinking");
+        headerSub =
+            liveElapsedMs != null ? `· ${formatTime(liveElapsedMs)}` : null;
     } else if (chainElapsedMs != null) {
         headerLabel = t("reasoning.workedFor", {
             time: formatTime(chainElapsedMs),
@@ -221,32 +225,43 @@ export const Reasoning: FC<{ elapsedMs?: number | null }> = ({
 export const ThinkingIndicator: FC = () => {
     const { t } = useTranslation();
     const retry = useReasoningStore((s) => s.retry);
+    const createdAt = useAuiState((s) => s.message?.createdAt);
+    const liveElapsedMs = useLiveElapsed(true, createdAt);
 
     return (
-        <div className="flex min-w-0 items-center gap-2 py-1 text-sm text-muted-foreground">
-            <span className="inline-flex shrink-0 gap-0.5" aria-hidden="true">
-                {[0, 150, 300].map((delay) => (
-                    <span
-                        key={delay}
-                        // One waiting color for the whole line while retrying:
-                        // amber dots next to amber text read as a single state,
-                        // grey dots next to amber text read as two.
-                        className={cn(
-                            "size-1.5 animate-bounce rounded-full motion-reduce:animate-none",
-                            retry ? "bg-[#A5750F]" : "bg-muted-foreground",
-                        )}
-                        style={{ animationDelay: `${delay}ms` }}
-                    />
-                ))}
-            </span>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 py-1 text-sm text-muted-foreground">
+            <Loader2Icon
+                aria-hidden="true"
+                className={cn(
+                    "size-3.5 shrink-0 animate-spin motion-reduce:animate-none",
+                    retry && "text-[#A5750F]",
+                )}
+            />
             {retry ? (
                 <span className="min-w-0 break-words text-[#A5750F]">
                     {t("reasoning.retryDue")}
                     {" · "}
                     {t("reasoning.retryAttempt", { attempt: retry.attempt })}
                     {retry.reason ? ` · ${retry.reason}` : ""}
+                    {liveElapsedMs != null
+                        ? ` · ${formatTime(liveElapsedMs)}`
+                        : ""}
                 </span>
-            ) : null}
+            ) : (
+                <>
+                    <span className="shrink-0">
+                        {t("reasoning.thinking")}
+                    </span>
+                    {liveElapsedMs != null ? (
+                        <span className="shrink-0 tabular-nums">
+                            · {formatTime(liveElapsedMs)}
+                        </span>
+                    ) : null}
+                    <span className="shrink-0 text-xs text-weak">
+                        · {t("reasoning.escToInterrupt")}
+                    </span>
+                </>
+            )}
         </div>
     );
 };

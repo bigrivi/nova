@@ -289,6 +289,8 @@
     "tools.requiredHint": "请回答所有必填问题",
     "tools.waitingForAnswer": "等待你的回答",
     "reasoning.thinking": "思考中…",
+    "reasoning.escToInterrupt": "按 Esc 中断",
+    "reasoning.runningTool": "正在运行 {{tool}}",
     "reasoning.thinkingTag": "思考",
     "reasoning.thought": "思考: {{time}}",
     "reasoning.thoughtNoTime": "思考",
