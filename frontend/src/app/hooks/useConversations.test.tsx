@@ -4,8 +4,10 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+    clearLastSequence,
     deleteSession,
     fetchSessionContext,
+    getLastSequence,
     getSessionPlan,
     getSessionRoute,
     getStreamStatus,
@@ -19,7 +21,12 @@ import type {
     NovaMessageRecord,
     NovaThreadSummary,
 } from "../../types/nova";
-import { useConversations, type ConversationDeps } from "./useConversations";
+import {
+    resumeTailIfActive,
+    useConversations,
+    type ConversationDeps,
+    type ResumeTailDeps,
+} from "./useConversations";
 
 const controller = vi.hoisted(() => ({
     submit: vi.fn(async () => {}),
@@ -109,8 +116,11 @@ beforeEach(() => {
         .mockResolvedValue({ status: "done", last_seq: 0 });
     vi.mocked(setSessionArchived).mockReset().mockResolvedValue(undefined);
     vi.mocked(listSessions).mockReset().mockResolvedValue([]);
+    vi.mocked(getLastSequence).mockReset().mockReturnValue(null);
+    vi.mocked(clearLastSequence).mockClear();
     controller.abort.mockClear();
     controller.resume.mockClear();
+    controller.hasLocalStream.mockClear();
     useConversationStore.setState({
         threads: [thread()],
         messagesByThreadId: { [DRAFT_THREAD_ID]: [] },
@@ -267,5 +277,120 @@ describe("useConversations archive", () => {
         expect(useConversationStore.getState().threads.map((t) => t.id)).toEqual(
             ["t2"],
         );
+    });
+});
+
+function resumeDeps(
+    overrides: Partial<ResumeTailDeps> = {},
+): ResumeTailDeps {
+    return {
+        getStreamStatus: vi.fn(async () => ({ status: "done", last_seq: 0 })),
+        getLastSequence: vi.fn(() => null),
+        clearLastSequence: vi.fn(),
+        resume: vi.fn(async () => {}),
+        ...overrides,
+    };
+}
+
+describe("resumeTailIfActive", () => {
+    it.each(["done", "idle"])("%s clears the cursor without resuming", async (status) => {
+        const deps = resumeDeps({
+            getStreamStatus: vi.fn(async () => ({ status, last_seq: 9 })),
+        });
+
+        await resumeTailIfActive("t1", deps);
+
+        expect(deps.clearLastSequence).toHaveBeenCalledWith("t1");
+        expect(deps.resume).not.toHaveBeenCalled();
+    });
+
+    it("active resumes with the stored cursor", async () => {
+        const deps = resumeDeps({
+            getStreamStatus: vi.fn(async () => ({
+                status: "active",
+                last_seq: 10,
+            })),
+            getLastSequence: vi.fn(() => 4),
+        });
+
+        await resumeTailIfActive("t1", deps);
+
+        expect(deps.resume).toHaveBeenCalledWith("t1", 4);
+        expect(deps.clearLastSequence).not.toHaveBeenCalled();
+    });
+
+    it("detached with a stale cursor clears instead of resuming", async () => {
+        const deps = resumeDeps({
+            getStreamStatus: vi.fn(async () => ({
+                status: "detached",
+                last_seq: 2,
+            })),
+            getLastSequence: vi.fn(() => 7),
+        });
+
+        await resumeTailIfActive("t1", deps);
+
+        expect(deps.clearLastSequence).toHaveBeenCalledWith("t1");
+        expect(deps.resume).not.toHaveBeenCalled();
+    });
+
+    it("a local stream short-circuits before any status fetch", async () => {
+        const deps = resumeDeps({ hasLocalStream: vi.fn(() => true) });
+
+        await resumeTailIfActive("t1", deps);
+
+        expect(deps.getStreamStatus).not.toHaveBeenCalled();
+        expect(deps.resume).not.toHaveBeenCalled();
+        expect(deps.clearLastSequence).not.toHaveBeenCalled();
+    });
+
+    it("no thread (empty or draft) is a no-op", async () => {
+        const deps = resumeDeps();
+
+        await resumeTailIfActive("", deps);
+        await resumeTailIfActive(DRAFT_THREAD_ID, deps);
+
+        expect(deps.getStreamStatus).not.toHaveBeenCalled();
+    });
+
+    it("a failed status fetch clears the cursor", async () => {
+        const deps = resumeDeps({
+            getStreamStatus: vi.fn(async () => {
+                throw new Error("offline");
+            }),
+        });
+
+        await resumeTailIfActive("t1", deps);
+
+        expect(deps.clearLastSequence).toHaveBeenCalledWith("t1");
+        expect(deps.resume).not.toHaveBeenCalled();
+    });
+});
+
+describe("useConversations visibility recovery", () => {
+    it("resuming visibility re-tails the open thread via its stored cursor", async () => {
+        useConversationStore.setState({ currentThreadId: "t1" });
+        vi.mocked(getStreamStatus).mockResolvedValue({
+            status: "active",
+            last_seq: 10,
+        });
+        vi.mocked(getLastSequence).mockReturnValue(5);
+        Object.defineProperty(document, "visibilityState", {
+            configurable: true,
+            get: () => "visible",
+        });
+        renderHook(() => useConversations(makeDeps()));
+
+        act(() => {
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+
+        await waitFor(
+            () => {
+                expect(controller.resume).toHaveBeenCalledWith("t1", 5);
+            },
+            { timeout: 3000 },
+        );
+        expect(getStreamStatus).toHaveBeenCalledWith("t1");
     });
 });

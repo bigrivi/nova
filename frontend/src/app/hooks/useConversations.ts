@@ -14,6 +14,7 @@ import {
     renameSession,
     setSessionArchived,
     setSessionPinned,
+    type StreamStatus,
 } from "../../lib/nova-api";
 import { DRAFT_THREAD_ID } from "../../lib/nova-constants";
 import { toThreadMessages } from "../../lib/history-messages";
@@ -92,6 +93,59 @@ export interface Conversations {
         nextThreadId?: string | null,
         deleteMemories?: boolean,
     ) => Promise<void>;
+}
+
+/** Dependencies for {@link resumeTailIfActive}, injected for pure testing. */
+export interface ResumeTailDeps {
+    getStreamStatus: (threadId: string) => Promise<StreamStatus>;
+    getLastSequence: (threadId: string) => number | null;
+    clearLastSequence: (threadId: string) => void;
+    resume: (threadId: string, cursor: number | null) => Promise<void>;
+    /** When provided, skip the resume while this client already tails. */
+    hasLocalStream?: (threadId: string) => boolean;
+}
+
+/**
+ * Resume the tail of a server-side turn for `threadId`, or clear its cursor
+ * when the turn is over. Shared by `loadThread` and the visibility-return
+ * recovery so both take the same branch on the same status answer.
+ *
+ * A fetch failure clears the cursor: history alone is the full story then.
+ */
+export async function resumeTailIfActive(
+    threadId: string,
+    deps: ResumeTailDeps,
+): Promise<void> {
+    if (!threadId || threadId === DRAFT_THREAD_ID) {
+        return;
+    }
+    if (deps.hasLocalStream?.(threadId)) {
+        return;
+    }
+    try {
+        const status = await deps.getStreamStatus(threadId);
+        if (status.status === "done" || status.status === "idle") {
+            deps.clearLastSequence(threadId);
+        } else if (
+            status.status === "active" ||
+            status.status === "detached"
+        ) {
+            const storedCursor = deps.getLastSequence(threadId);
+            if (
+                storedCursor !== null &&
+                typeof status.last_seq === "number" &&
+                status.last_seq < storedCursor
+            ) {
+                // Stale cursor (server restarted): replaying from it would
+                // miss the gap, so drop it and let the next open re-read.
+                deps.clearLastSequence(threadId);
+            } else {
+                void deps.resume(threadId, storedCursor);
+            }
+        }
+    } catch {
+        deps.clearLastSequence(threadId);
+    }
 }
 
 /**
@@ -248,6 +302,61 @@ export function useConversations(deps: ConversationDeps): Conversations {
 
     useSessionEvents({ controller, currentThreadIdRef });
 
+    // A hidden tab can outlive its chat-stream tail (the fetch dies with the
+    // page lifecycle in some browsers). On return, re-run the proven
+    // loadThread tail check for the open thread instead of waiting for a
+    // manual refresh. Debounced and single-flight so a flapping tab cannot
+    // spawn overlapping status fetches.
+    useEffect(() => {
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        let inFlight = false;
+
+        const handleVisibilityChange = () => {
+            if (document.visibilityState !== "visible") {
+                return;
+            }
+            if (timer !== null) {
+                clearTimeout(timer);
+            }
+            timer = setTimeout(() => {
+                timer = null;
+                if (inFlight) {
+                    return;
+                }
+                const threadId =
+                    useConversationStore.getState().currentThreadId;
+                if (
+                    !threadId ||
+                    threadId === DRAFT_THREAD_ID ||
+                    controller.hasLocalStream(threadId)
+                ) {
+                    return;
+                }
+                inFlight = true;
+                void resumeTailIfActive(threadId, {
+                    getStreamStatus,
+                    getLastSequence,
+                    clearLastSequence,
+                    resume: controller.resume,
+                    hasLocalStream: controller.hasLocalStream,
+                }).finally(() => {
+                    inFlight = false;
+                });
+            }, 300);
+        };
+
+        document.addEventListener("visibilitychange", handleVisibilityChange);
+        return () => {
+            document.removeEventListener(
+                "visibilitychange",
+                handleVisibilityChange,
+            );
+            if (timer !== null) {
+                clearTimeout(timer);
+            }
+        };
+    }, [controller]);
+
     async function loadThread(threadId: string) {
         try {
             const page = await listMessagesPage(threadId, {
@@ -300,29 +409,12 @@ export function useConversations(deps: ConversationDeps): Conversations {
                     usePlanStore.getState().clear();
                 }
             });
-            try {
-                const status = await getStreamStatus(threadId);
-                if (status.status === "done" || status.status === "idle") {
-                    clearLastSequence(threadId);
-                } else if (
-                    status.status === "active" ||
-                    status.status === "detached"
-                ) {
-                    const storedCursor = getLastSequence(threadId);
-                    if (
-                        storedCursor !== null &&
-                        typeof status.last_seq === "number" &&
-                        status.last_seq < storedCursor
-                    ) {
-                        clearLastSequence(threadId);
-                    } else {
-                        void controller.resume(threadId, storedCursor);
-                    }
-                }
-            } catch {
-                // Status fetch failed: history alone is the full story.
-                clearLastSequence(threadId);
-            }
+            await resumeTailIfActive(threadId, {
+                getStreamStatus,
+                getLastSequence,
+                clearLastSequence,
+                resume: controller.resume,
+            });
         } catch (error) {
             console.error("Failed to load thread:", threadId, error);
         }

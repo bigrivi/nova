@@ -37,7 +37,10 @@ export function useSessionEvents(params: SessionEventsParams): void {
     const prevActiveSnapshotRef = useRef(new Set<string>());
 
     useEffect(() => {
-        const source = new EventSource(sessionEventsUrl());
+        // Tracked in the closure so pagehide can close it and a later
+        // visibility return can reopen exactly one fresh source.
+        let source: EventSource | null = null;
+        let closedByPageHide = false;
 
         function applySnapshot(
             active: string[],
@@ -107,7 +110,7 @@ export function useSessionEvents(params: SessionEventsParams): void {
             }
         }
 
-        source.onmessage = (event) => {
+        function handleMessage(event: MessageEvent) {
             const frame = parseSessionFrame(event.data);
             if (!frame) {
                 // Malformed or unactionable frame; the next event corrects state.
@@ -149,16 +152,54 @@ export function useSessionEvents(params: SessionEventsParams): void {
                     break;
                 }
             }
-        };
+        }
+
+        // Single-flight connect: never hold two live sources. The snapshot
+        // on (re)connect resyncs tasks/active/plan state.
+        function connect() {
+            if (source) {
+                return;
+            }
+            const nextSource = new EventSource(sessionEventsUrl());
+            nextSource.onmessage = handleMessage;
+            source = nextSource;
+            closedByPageHide = false;
+        }
+
+        connect();
 
         // Close the stream when the page is hidden or torn down so the backend
-        // is not left holding an orphaned SSE connection.
-        const handlePageHide = () => source.close();
+        // is not left holding an orphaned SSE connection. A bfcache restore
+        // reopens it via the visibility handler below instead of staying dead.
+        const handlePageHide = () => {
+            if (!source) {
+                return;
+            }
+            source.close();
+            source = null;
+            closedByPageHide = true;
+        };
         window.addEventListener("pagehide", handlePageHide);
+
+        const handleVisibilityChange = () => {
+            if (document.visibilityState !== "visible") {
+                return;
+            }
+            if (!closedByPageHide || source) {
+                return;
+            }
+            connect();
+        };
+        document.addEventListener("visibilitychange", handleVisibilityChange);
 
         return () => {
             window.removeEventListener("pagehide", handlePageHide);
-            source.close();
+            document.removeEventListener(
+                "visibilitychange",
+                handleVisibilityChange,
+            );
+            source?.close();
+            source = null;
         };
     }, [controller, currentThreadIdRef]);
 }
