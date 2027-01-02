@@ -66,6 +66,7 @@ async def session_events(
                     "type": "snapshot",
                     "active": bus.snapshot(),
                     "tasks": task_snapshot(),
+                    "plugins": bus.plugin_snapshot(),
                 }
             )
             last_write = time.monotonic()

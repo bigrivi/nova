@@ -2,16 +2,70 @@ import type { NovaBackgroundTask, NovaPlan } from "../types/nova";
 
 /**
  * A decoded frame from the session events SSE stream. The stream multiplexes
- * five frame kinds over one connection: the connect-time `snapshot`, per-session
- * `state` deltas, background `task` updates, `title` renames, and `plan`
- * updates for a root session.
+ * six frame kinds over one connection: the connect-time `snapshot`, per-session
+ * `state` deltas, background `task` updates, `title` renames, `plan`
+ * updates for a root session, and plugin-published `plugin` frames.
  */
+export type PluginFrame = {
+    type: "plugin";
+    pluginId: string;
+    kind: string;
+    sessionId: string | null;
+    data: unknown;
+};
+
 export type SessionFrame =
-    | { type: "snapshot"; active: string[]; tasks: NovaBackgroundTask[] }
+    | {
+          type: "snapshot";
+          active: string[];
+          tasks: NovaBackgroundTask[];
+          plugins: PluginFrame[];
+      }
     | { type: "state"; sessionId: string; state: string }
     | { type: "task"; task: NovaBackgroundTask }
     | { type: "title"; sessionId: string; title: string }
-    | { type: "plan"; sessionId: string; plan: NovaPlan };
+    | { type: "plan"; sessionId: string; plan: NovaPlan }
+    | PluginFrame;
+
+/**
+ * Decode one raw plugin frame (a live `plugin` event or a retained entry in
+ * a snapshot's `plugins` array) into a typed frame.
+ *
+ * @param raw The parsed JSON value to validate.
+ * @returns The decoded plugin frame, or `null` when `plugin_id`/`kind` are
+ * not strings or `session_id` is neither a string, `null`, nor absent.
+ * `data` passes through untouched; an absent `data` normalizes to `null`.
+ */
+export function parsePluginFrame(raw: unknown): PluginFrame | null {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return null;
+    }
+    const frame = raw as Record<string, unknown>;
+    // Retained snapshot entries may omit `type`; a live frame reaches this
+    // parser only from the `plugin` case below, so absence is safe here.
+    if (
+        (frame.type !== undefined && frame.type !== "plugin") ||
+        typeof frame.plugin_id !== "string" ||
+        typeof frame.kind !== "string"
+    ) {
+        return null;
+    }
+    if (
+        frame.session_id !== undefined &&
+        frame.session_id !== null &&
+        typeof frame.session_id !== "string"
+    ) {
+        return null;
+    }
+    return {
+        type: "plugin",
+        pluginId: frame.plugin_id,
+        kind: frame.kind,
+        sessionId:
+            typeof frame.session_id === "string" ? frame.session_id : null,
+        data: frame.data === undefined ? null : frame.data,
+    };
+}
 
 /**
  * Decode one SSE `data:` payload into a typed frame.
@@ -45,7 +99,16 @@ export function parseSessionFrame(data: string): SessionFrame | null {
                 tasks: Array.isArray(frame.tasks)
                     ? (frame.tasks as NovaBackgroundTask[])
                     : [],
+                plugins: Array.isArray(frame.plugins)
+                    ? frame.plugins.flatMap((entry) => {
+                          const parsed = parsePluginFrame(entry);
+                          return parsed ? [parsed] : [];
+                      })
+                    : [],
             };
+        case "plugin": {
+            return parsePluginFrame(frame);
+        }
         case "state":
             if (
                 typeof frame.session_id !== "string" ||

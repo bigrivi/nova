@@ -28,6 +28,7 @@ from nova.plugins.context import (
     HookSpec,
     PluginContext,
     PromptSection,
+    RouteSpec,
     ToolSpec,
     UiPanelSpec,
     validate_agent_spec,
@@ -317,6 +318,7 @@ class PluginManager:
         self._cleanups: list[tuple[str, Callable[..., object]]] = []
         self._status: dict[str, dict[str, object]] = {}
         self._ui_panels: list[tuple[str, UiPanelSpec]] = []
+        self._routes: list[tuple[str, RouteSpec]] = []
         self._mcp_servers: dict[str, dict] = {}
         self._mcp_sources: dict[str, str] = {}
         self._bundle_plugins: set[str] = set()
@@ -469,6 +471,7 @@ class PluginManager:
         self._cleanups = []
         self._status = {}
         self._ui_panels = []
+        self._routes = []
         self._memory_registry = {}
         self._mcp_servers = pending_mcp
         self._mcp_sources = pending_mcp_sources
@@ -800,6 +803,25 @@ class PluginManager:
             self._cleanups.append((plugin_name, cleanup))
         for panel in ctx.ui_panels:
             self._ui_panels.append((plugin_name, panel))
+        self._bind_plugin_publisher(plugin_name, ctx)
+        seen_routes: set[tuple[str, str]] = set()
+        duplicate_route = False
+        for route in ctx.routes:
+            identity = (route.method, route.path)
+            if identity in seen_routes:
+                log.warning(
+                    "Plugin '%s': duplicate route %s %s; dropping all of "
+                    "this plugin's routes",
+                    plugin_name,
+                    route.method,
+                    route.path,
+                )
+                duplicate_route = True
+                break
+            seen_routes.add(identity)
+        if not duplicate_route:
+            for route in ctx.routes:
+                self._routes.append((plugin_name, route))
         self._status[plugin_name] = {
             "agents": [a.key for a in ctx.agents],
             "skills": [s.name for s in ctx.skills],
@@ -883,6 +905,72 @@ class PluginManager:
                 }
             )
         return items
+
+    def _resolve_event_bus(self) -> object | None:
+        """The session event bus bound to the running app, when reachable.
+
+        The manager is process-level while the bus is app-level, so this is
+        best-effort: it asks the process chat service for a
+        ``session_event_bus`` (directly or via its context) and gives up
+        quietly when serving is not running in this process.
+        """
+        try:
+            from nova.server.service_ref import get_chat_service
+
+            service = get_chat_service()
+        except Exception:
+            log.debug("Plugin publisher: cannot resolve chat service", exc_info=True)
+            return None
+        if service is None:
+            return None
+        bus = getattr(service, "session_event_bus", None)
+        if bus is None:
+            bus = getattr(getattr(service, "context", None), "session_event_bus", None)
+        if bus is None or not callable(getattr(bus, "publish_plugin", None)):
+            return None
+        return bus
+
+    def _bind_plugin_publisher(self, plugin_name: str, ctx: PluginContext) -> None:
+        """Bind ``ctx.plugin_publisher`` to the session event bus, if any.
+
+        Plugins that captured their context keep the bound closure, so
+        ``ctx.publish_plugin(...)`` reaches subscribers for the life of
+        this scan; a reload rebinds a fresh context.
+        """
+        bus = self._resolve_event_bus()
+        if bus is None:
+            return
+
+        def publish(
+            kind: str,
+            data: object,
+            session_id: str | None,
+            retained: bool,
+            _bus: object = bus,
+            _plugin: str = plugin_name,
+        ) -> None:
+            _bus.publish_plugin(  # type: ignore[attr-defined]
+                _plugin, kind, data, session_id=session_id, retained=retained
+            )
+
+        ctx.plugin_publisher = publish
+
+    def routes(self) -> list[dict[str, object]]:
+        """Server routes from enabled plugins, for the proxy router.
+
+        Each entry carries ``plugin``, ``method``, ``path`` and the
+        ``handler`` callable. Handlers stay server-side only and are never
+        serialized to clients.
+        """
+        return [
+            {
+                "plugin": plugin_name,
+                "method": spec.method,
+                "path": spec.path,
+                "handler": spec.handler,
+            }
+            for plugin_name, spec in self._routes
+        ]
 
     def status(self) -> dict[str, dict[str, object]]:
         return {name: dict(info) for name, info in self._status.items()}

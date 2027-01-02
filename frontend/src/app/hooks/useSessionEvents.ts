@@ -5,7 +5,11 @@ import {
     getSessionPlan,
     sessionEventsUrl,
 } from "../../lib/nova-api";
-import { matchingPlan, parseSessionFrame } from "../../lib/session-events";
+import {
+    matchingPlan,
+    parseSessionFrame,
+    type PluginFrame,
+} from "../../lib/session-events";
 import type { StreamController } from "../../lib/stream-controller";
 import {
     nextRunningMap,
@@ -16,6 +20,7 @@ import { decideTailOnActive } from "../../lib/thread-tail";
 import { useBackgroundTaskStore } from "../../stores/background-task-store";
 import { useConversationStore } from "../../stores/conversation-store";
 import { usePlanStore } from "../../stores/plan-store";
+import { usePluginFrameStore } from "../../stores/plugin-frame-store";
 import type { NovaBackgroundTask } from "../../types/nova";
 
 export interface SessionEventsParams {
@@ -45,6 +50,7 @@ export function useSessionEvents(params: SessionEventsParams): void {
         function applySnapshot(
             active: string[],
             tasks: NovaBackgroundTask[],
+            plugins: PluginFrame[],
         ) {
             const seenNow = new Set(active);
             const seenBefore = prevActiveSnapshotRef.current;
@@ -57,6 +63,9 @@ export function useSessionEvents(params: SessionEventsParams): void {
             // Tasks are pushed, not polled: this snapshot is the resync point
             // and the "task" frames below keep it current from here on.
             useBackgroundTaskStore.getState().replaceTasks(tasks);
+            // Retained plugin frames ride the snapshot the same way tasks do;
+            // an old server sends none, which correctly reseeds to empty.
+            usePluginFrameStore.getState().replaceRetained(plugins);
             // Plan frames are not replayed on reconnect, so refetch the plan.
             const threadId = currentThreadIdRef.current;
             if (threadId) {
@@ -118,7 +127,12 @@ export function useSessionEvents(params: SessionEventsParams): void {
             }
             switch (frame.type) {
                 case "snapshot":
-                    applySnapshot(frame.active, frame.tasks);
+                    applySnapshot(frame.active, frame.tasks, frame.plugins);
+                    break;
+                case "plugin":
+                    usePluginFrameStore
+                        .getState()
+                        .applyPluginFrame(frame);
                     break;
                 case "state":
                     applyDelta(frame.sessionId, frame.state);

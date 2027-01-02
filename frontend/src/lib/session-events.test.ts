@@ -54,6 +54,7 @@ describe("parseSessionFrame", () => {
             type: "snapshot",
             active: ["a", "b"],
             tasks: [task("t-1")],
+            plugins: [],
         });
     });
 
@@ -62,6 +63,7 @@ describe("parseSessionFrame", () => {
             type: "snapshot",
             active: [],
             tasks: [],
+            plugins: [],
         });
     });
 
@@ -70,7 +72,7 @@ describe("parseSessionFrame", () => {
             parseSessionFrame(
                 JSON.stringify({ type: "snapshot", active: "a", tasks: 3 }),
             ),
-        ).toEqual({ type: "snapshot", active: [], tasks: [] });
+        ).toEqual({ type: "snapshot", active: [], tasks: [], plugins: [] });
     });
 
     it("decodes a state delta frame", () => {
@@ -190,6 +192,138 @@ describe("parseSessionFrame", () => {
                 }),
             ),
         ).toBeNull();
+    });
+
+    it("decodes a plugin frame with session and data passthrough", () => {
+        expect(
+            parseSessionFrame(
+                JSON.stringify({
+                    type: "plugin",
+                    plugin_id: "board",
+                    kind: "tasks",
+                    session_id: "s-1",
+                    data: { rows: [1, 2] },
+                }),
+            ),
+        ).toEqual({
+            type: "plugin",
+            pluginId: "board",
+            kind: "tasks",
+            sessionId: "s-1",
+            data: { rows: [1, 2] },
+        });
+    });
+
+    it("normalizes a null or absent plugin session_id and data", () => {
+        expect(
+            parseSessionFrame(
+                JSON.stringify({
+                    type: "plugin",
+                    plugin_id: "board",
+                    kind: "tasks",
+                    session_id: null,
+                    data: null,
+                }),
+            ),
+        ).toEqual({
+            type: "plugin",
+            pluginId: "board",
+            kind: "tasks",
+            sessionId: null,
+            data: null,
+        });
+        expect(
+            parseSessionFrame(
+                JSON.stringify({
+                    type: "plugin",
+                    plugin_id: "board",
+                    kind: "tasks",
+                }),
+            ),
+        ).toEqual({
+            type: "plugin",
+            pluginId: "board",
+            kind: "tasks",
+            sessionId: null,
+            data: null,
+        });
+    });
+
+    it("passes scalar plugin data through untouched", () => {
+        expect(
+            parseSessionFrame(
+                JSON.stringify({
+                    type: "plugin",
+                    plugin_id: "p",
+                    kind: "counter",
+                    data: 0,
+                }),
+            ),
+        ).toEqual({
+            type: "plugin",
+            pluginId: "p",
+            kind: "counter",
+            sessionId: null,
+            data: 0,
+        });
+    });
+
+    it("drops malformed plugin frames", () => {
+        const bad = [
+            { type: "plugin", kind: "k", data: 1 },
+            { type: "plugin", plugin_id: "p", data: 1 },
+            { type: "plugin", plugin_id: 3, kind: "k", data: 1 },
+            { type: "plugin", plugin_id: "p", kind: null, data: 1 },
+            { type: "plugin", plugin_id: "p", kind: "k", session_id: 7 },
+            { type: "plugin", plugin_id: "p", kind: "k", session_id: {} },
+            { type: "plugin", plugin_id: "p", kind: "k", session_id: [] },
+        ];
+        for (const entry of bad) {
+            expect(parseSessionFrame(JSON.stringify(entry))).toBeNull();
+        }
+    });
+
+    it("parses and filters snapshot plugins, keeping only well-formed frames", () => {
+        const frame = parseSessionFrame(
+            JSON.stringify({
+                type: "snapshot",
+                plugins: [
+                    {
+                        type: "plugin",
+                        plugin_id: "board",
+                        kind: "tasks",
+                        session_id: "s-1",
+                        data: [1],
+                    },
+                    { plugin_id: "board", kind: "meta", data: "ok" },
+                    { type: "plugin", plugin_id: 1, kind: "x", data: null },
+                    { type: "task", task: {} },
+                    "nope",
+                    null,
+                ],
+            }),
+        );
+        expect(frame).toEqual({
+            type: "snapshot",
+            active: [],
+            tasks: [],
+            plugins: [
+                {
+                    type: "plugin",
+                    pluginId: "board",
+                    kind: "tasks",
+                    sessionId: "s-1",
+                    data: [1],
+                },
+                {
+                    type: "plugin",
+                    pluginId: "board",
+                    kind: "meta",
+                    sessionId: null,
+                    data: "ok",
+                },
+            ],
+        });
     });
 });
 

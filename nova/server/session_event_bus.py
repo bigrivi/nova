@@ -19,17 +19,37 @@ blocking the registry's turn path.
 from __future__ import annotations
 
 import asyncio
+import logging
+from collections import OrderedDict
+from typing import Any
+
+log = logging.getLogger(__name__)
 
 CONNECTION_QUEUE_MAXSIZE = 256
+# Retained plugin frames are capped per (session_id, plugin_id) pair.
+RETAINED_PLUGIN_KINDS_PER_SESSION_PLUGIN = 32
 
 
 class SessionEventBus:
     def __init__(self) -> None:
         self._active: set[str] = set()
         self._subscribers: list[asyncio.Queue] = []
+        # (session_id, plugin_id, kind) -> frame, in least-recently-used order.
+        self._retained_plugins: OrderedDict[
+            tuple[str | None, str, str], dict[str, Any]
+        ] = OrderedDict()
 
     def publish(self, session_id: str, state: str) -> None:
-        """Record an active/idle transition and broadcast it to subscribers."""
+        """Record an active/idle transition and broadcast it to subscribers.
+
+        On an actual active->idle transition the session's retained plugin
+        frames are dropped: a session that finished its turn no longer
+        needs them replayed into the snapshot. Retained plugin frames are
+        session-scoped UI state, so this is the cleanup point for session
+        close; DETACHED slot expiry funnels through the same idle path
+        wherever the registry reports it, and ``clear_retained`` covers
+        explicit cleanup.
+        """
         if state == "active":
             if session_id in self._active:
                 return
@@ -38,6 +58,7 @@ class SessionEventBus:
             if session_id not in self._active:
                 return
             self._active.discard(session_id)
+            self.clear_retained(session_id=session_id)
         self._broadcast({"type": "state", "session_id": session_id, "state": state})
 
     def publish_title(self, session_id: str, title: str) -> None:
@@ -79,6 +100,82 @@ class SessionEventBus:
         ``steps`` with snake_case keys).
         """
         self._broadcast({"type": "plan", "session_id": session_id, "plan": plan})
+
+    def publish_plugin(
+        self,
+        plugin_id: str,
+        kind: str,
+        data: Any,
+        *,
+        session_id: str | None = None,
+        retained: bool = False,
+    ) -> None:
+        """Broadcast one plugin frame and optionally retain it for snapshots.
+
+        Frame shape: ``{"type": "plugin", "plugin_id", "kind",
+        "session_id", "data"}``. When ``retained`` is true the frame is
+        stored under ``(session_id, plugin_id, kind)`` so clients that
+        connect later receive it in the snapshot; republishing a kind
+        replaces its frame and refreshes its recency.
+        """
+        frame: dict[str, Any] = {
+            "type": "plugin",
+            "plugin_id": plugin_id,
+            "kind": kind,
+            "session_id": session_id,
+            "data": data,
+        }
+        if retained:
+            self._retain_plugin_frame(frame)
+        self._broadcast(frame)
+
+    def _retain_plugin_frame(self, frame: dict[str, Any]) -> None:
+        key = (frame["session_id"], frame["plugin_id"], frame["kind"])
+        retained = self._retained_plugins
+        if key in retained:
+            retained[key] = dict(frame)
+            retained.move_to_end(key)
+            return
+        siblings = [
+            existing
+            for existing in retained
+            if existing[0] == key[0] and existing[1] == key[1]
+        ]
+        while len(siblings) >= RETAINED_PLUGIN_KINDS_PER_SESSION_PLUGIN:
+            oldest = siblings.pop(0)
+            del retained[oldest]
+            log.debug(
+                "Evicting retained plugin frame %r: over the %d-kind cap "
+                "for session %r / plugin %r",
+                oldest[2],
+                RETAINED_PLUGIN_KINDS_PER_SESSION_PLUGIN,
+                oldest[0],
+                oldest[1],
+            )
+        retained[key] = dict(frame)
+
+    def plugin_snapshot(self) -> list[dict[str, Any]]:
+        """Copies of the retained plugin frames, oldest retained first."""
+        return [dict(frame) for frame in self._retained_plugins.values()]
+
+    def clear_retained(
+        self, session_id: str | None = None, plugin_id: str | None = None
+    ) -> None:
+        """Drop retained plugin frames matching the given filters.
+
+        ``None`` matches any session/plugin, so calling with no arguments
+        clears every retained plugin frame.
+        """
+        for key in list(self._retained_plugins):
+            if session_id is not None and key[0] != session_id:
+                continue
+            if plugin_id is not None and key[1] != plugin_id:
+                continue
+            del self._retained_plugins[key]
+
+    def clear_plugin_retained(self, plugin_id: str) -> None:
+        """Drop every retained plugin frame belonging to ``plugin_id``."""
+        self.clear_retained(plugin_id=plugin_id)
 
     def _broadcast(self, frame: dict) -> None:
         for queue in self._subscribers:

@@ -4,6 +4,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { StreamController } from "../../lib/stream-controller";
+import { usePluginFrameStore } from "../../stores/plugin-frame-store";
 import { useSessionEvents } from "./useSessionEvents";
 
 class FakeEventSource {
@@ -49,6 +50,7 @@ function renderEvents() {
 
 beforeEach(() => {
     cleanup();
+    usePluginFrameStore.getState().clear();
     FakeEventSource.instances = [];
     visibilityState = "visible";
     vi.stubGlobal("EventSource", FakeEventSource);
@@ -100,6 +102,51 @@ describe("useSessionEvents reconnect on visibility return", () => {
 
         expect(FakeEventSource.instances).toHaveLength(1);
         expect(FakeEventSource.instances[0].closed).toBe(false);
+    });
+
+    it("seeds plugin data from the snapshot and applies live plugin frames", () => {
+        renderEvents();
+        const source = FakeEventSource.instances[0];
+        expect(source).toBeDefined();
+        const send = (payload: unknown) =>
+            act(() => {
+                source.onmessage?.({
+                    data: JSON.stringify(payload),
+                } as MessageEvent);
+            });
+
+        send({
+            type: "snapshot",
+            active: [],
+            tasks: [],
+            plugins: [
+                {
+                    type: "plugin",
+                    plugin_id: "board",
+                    kind: "tasks",
+                    session_id: "s-1",
+                    data: { from: "snapshot" },
+                },
+            ],
+        });
+        expect(usePluginFrameStore.getState().dataByKey).toEqual({
+            "board::tasks::s-1": { from: "snapshot" },
+        });
+
+        send({
+            type: "plugin",
+            plugin_id: "board",
+            kind: "tasks",
+            session_id: "s-1",
+            data: { from: "live" },
+        });
+        expect(usePluginFrameStore.getState().dataByKey).toEqual({
+            "board::tasks::s-1": { from: "live" },
+        });
+
+        // An old-server snapshot without plugins reseeds to empty.
+        send({ type: "snapshot", active: [], tasks: [] });
+        expect(usePluginFrameStore.getState().dataByKey).toEqual({});
     });
 
     it("unmount closes whichever source is current", () => {

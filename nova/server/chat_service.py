@@ -97,6 +97,7 @@ class ChatService:
             Callable[[str, dict[str, object] | None], None] | None
         ) = None,
         on_plan_changed: Callable[[str, dict[str, Any]], None] | None = None,
+        session_event_bus: Any | None = None,
     ) -> None:
         self._settings = settings
         self._request_registry = request_registry or RequestRegistry()
@@ -112,6 +113,7 @@ class ChatService:
         self._on_title_updated = on_title_updated
         self._on_goal_changed = on_goal_changed
         self._on_plan_changed = on_plan_changed
+        self._session_event_bus = session_event_bus
         from nova.server.goal_runner import GoalRunner
 
         goals = getattr(self._settings, "goals", None)
@@ -188,6 +190,11 @@ class ChatService:
         """
         self._settings = settings
         self.session_service.update_settings(settings)
+
+    @property
+    def session_event_bus(self) -> Any | None:
+        """The app's session event bus, when wired (for plugin publishers)."""
+        return self._session_event_bus
 
     @property
     def request_registry(self) -> RequestRegistry:

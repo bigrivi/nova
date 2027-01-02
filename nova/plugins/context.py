@@ -8,6 +8,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+ROUTE_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+
+# Publisher signature: (kind, data, session_id, retained) -> None. The
+# manager binds a closure per plugin that supplies the plugin id.
+PluginPublisher = Callable[[str, Any, str | None, bool], None]
+
+
+@dataclass
+class RouteSpec:
+    """One server route a plugin registers under ``/api/plugins/<plugin>/``."""
+
+    method: str
+    path: str
+    handler: Callable[..., Any]
+
 
 @dataclass
 class AgentSpec:
@@ -143,6 +158,10 @@ class PluginContext:
         self.hooks: list[HookSpec] = []
         self.ui_panels: list[UiPanelSpec] = []
         self.cleanups: list[Callable[..., object]] = []
+        self.routes: list[RouteSpec] = []
+        # Best-effort publisher bound by the manager when a session event
+        # bus can be resolved at seed time; None means publish is a no-op.
+        self.plugin_publisher: PluginPublisher | None = None
 
     def register_agent(self, spec: AgentSpec) -> None:
         """Register one agent spec, validating it first.
@@ -235,3 +254,73 @@ class PluginContext:
 
     def on_shutdown(self, callback: Callable[..., object]) -> None:
         self.cleanups.append(callback)
+
+    def register_route(
+        self, method: str, path: str, handler: Callable[..., Any]
+    ) -> RouteSpec:
+        """Register a server route served under ``/api/plugins/<plugin>/``.
+
+        Args:
+            method: HTTP method, case-insensitive; stored uppercased.
+            path: Route path starting with ``/`` (no ``/api`` prefix; the
+                host mounts it under ``/api/plugins/<plugin_id>``).
+            handler: Callable invoked as ``handler(request)`` when it accepts
+                a request, else ``handler()``; awaited when awaitable.
+
+        Returns:
+            The stored ``RouteSpec``.
+
+        Raises:
+            ValueError: When the method is not a supported HTTP method, the
+                path is empty or lacks a leading ``/`` (or carries an
+                ``/api`` prefix), or the handler is not callable.
+        """
+        if not isinstance(method, str) or method.upper() not in ROUTE_METHODS:
+            raise ValueError(
+                f"register_route method must be one of "
+                f"{sorted(ROUTE_METHODS)}, got {method!r}"
+            )
+        if (
+            not isinstance(path, str)
+            or not path
+            or not path.startswith("/")
+            or path == "/api"
+            or path.startswith("/api/")
+        ):
+            raise ValueError(
+                f"register_route path must start with '/' and carry no "
+                f"'/api' prefix, got {path!r}"
+            )
+        if not callable(handler):
+            raise ValueError(
+                f"register_route handler must be callable, got {handler!r}"
+            )
+        spec = RouteSpec(method=method.upper(), path=path, handler=handler)
+        self.routes.append(spec)
+        return spec
+
+    def publish_plugin(
+        self,
+        kind: str,
+        data: Any,
+        *,
+        session_id: str | None = None,
+        retained: bool = False,
+    ) -> None:
+        """Publish a plugin SSE frame via the manager-bound publisher.
+
+        A no-op when no publisher is bound (the manager binds one
+        best-effort at seed time when it can resolve a session event bus;
+        CLI and other non-server processes leave it unset).
+
+        Args:
+            kind: Frame kind; retained frames are keyed by it.
+            data: JSON-serializable payload carried by the frame.
+            session_id: Session the frame belongs to, if any.
+            retained: Keep the frame in the snapshot relayed to clients
+                that connect later.
+        """
+        publisher = self.plugin_publisher
+        if publisher is None:
+            return
+        publisher(kind, data, session_id, retained)

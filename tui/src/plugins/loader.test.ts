@@ -166,6 +166,43 @@ test("an illegal config shape is recorded without throwing", async () => {
     expect(result.errors).toHaveLength(1);
 });
 
+test("loading tui.json plugin paths logs the contributions deprecation", async () => {
+    const dir = makeTempDir();
+    pluginFile(
+        dir,
+        "good.ts",
+        'api.slots.register({ slots: { home_logo: () => null } });',
+    );
+    const configPath = writeConfig(dir, { plugin: ["./good.ts"] });
+    const info = spyOn(console, "info").mockImplementation(() => {});
+    try {
+        const result = await loadTuiPlugins({ configPath });
+        expect(result.loaded).toEqual(["test.p"]);
+        expect(info).toHaveBeenCalledTimes(1);
+        expect(String(info.mock.calls[0]?.[0])).toContain("deprecated");
+        expect(String(info.mock.calls[0]?.[0])).toContain(
+            "server contributions",
+        );
+    } finally {
+        info.mockRestore();
+    }
+});
+
+test("no deprecation log when tui.json lists no plugins", async () => {
+    const dir = makeTempDir();
+    const configPath = writeConfig(dir, {
+        statusline: { enabled: false, items: ["model"] },
+    });
+    const info = spyOn(console, "info").mockImplementation(() => {});
+    try {
+        const result = await loadTuiPlugins({ configPath });
+        expect(result).toEqual({ loaded: [], errors: [] });
+        expect(info).not.toHaveBeenCalled();
+    } finally {
+        info.mockRestore();
+    }
+});
+
 test("a tui.json with only a statusline key loads no plugins and no errors", async () => {
     const dir = makeTempDir();
     const configPath = writeConfig(dir, {

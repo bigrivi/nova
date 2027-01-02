@@ -139,6 +139,15 @@ export async function loadTuiPlugins(
         return { loaded, errors: [`${configPath}: ${entries}`] };
     }
 
+    if (entries.length > 0) {
+        // Compat fallback: server contributions are the primary discovery
+        // source now; the tui.json path list goes away after one version.
+        console.info(
+            "[tui plugin] tui.json plugin paths are deprecated in favour " +
+                "of server contributions; loading them as a compatibility fallback",
+        );
+    }
+
     for (const entry of entries) {
         const parsed = parseEntry(entry);
         if (!parsed) {

@@ -9,6 +9,7 @@ import { getChatState, sliceForSession } from "../stores/chat-store.ts";
 import { useGoalStore } from "../stores/goal-store.ts";
 import { useLoopStore } from "../stores/loop-store.ts";
 import { parsePlanWrite, usePlanStore } from "../stores/plan-store.ts";
+import { parsePluginFrame, usePluginFrameStore } from "../stores/plugin-frame-store.ts";
 import { useTaskStore } from "../stores/task-store.ts";
 import { tabForSession, useTabStore } from "../stores/tab-store.ts";
 import {
@@ -30,6 +31,10 @@ type SessionFrame = {
     plan?: unknown;
     tasks?: unknown;
     task?: unknown;
+    plugin_id?: unknown;
+    kind?: unknown;
+    data?: unknown;
+    plugins?: unknown;
 };
 
 function isTaskLike(value: unknown): value is NovaTask {
@@ -129,9 +134,26 @@ export function handleFrame(frame: SessionFrame): void {
                 .getState()
                 .replaceTasks(frame.tasks.filter(isTaskLike));
         }
+        // Retained plugin frames ride the snapshot; an old server sends
+        // none, which correctly reseeds the store to empty.
+        usePluginFrameStore.getState().replaceRetained(
+            Array.isArray(frame.plugins)
+                ? frame.plugins.flatMap((entry) => {
+                      const parsed = parsePluginFrame(entry);
+                      return parsed ? [parsed] : [];
+                  })
+                : [],
+        );
         refreshOpenGoal();
         refreshOpenLoop();
         refreshOpenPlan();
+        return;
+    }
+    if (frame.type === "plugin") {
+        const parsed = parsePluginFrame(frame);
+        if (parsed) {
+            usePluginFrameStore.getState().applyPluginFrame(parsed);
+        }
         return;
     }
     if (frame.type === "task") {

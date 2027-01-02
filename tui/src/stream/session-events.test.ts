@@ -3,6 +3,7 @@ import { useChatStore } from "../stores/chat-store.ts";
 import { useGoalStore } from "../stores/goal-store.ts";
 import { useLoopStore } from "../stores/loop-store.ts";
 import { usePlanStore } from "../stores/plan-store.ts";
+import { usePluginFrameStore } from "../stores/plugin-frame-store.ts";
 import type { Goal } from "../lib/goal.ts";
 import type { Loop } from "../lib/loop.ts";
 import { handleFrame } from "./session-events.ts";
@@ -107,6 +108,7 @@ beforeEach(() => {
     useGoalStore.getState().clear();
     useLoopStore.getState().clear();
     usePlanStore.getState().clear();
+    usePluginFrameStore.getState().clear();
 });
 
 afterEach(() => {
@@ -117,6 +119,7 @@ afterEach(() => {
     useGoalStore.getState().clear();
     useLoopStore.getState().clear();
     usePlanStore.getState().clear();
+    usePluginFrameStore.getState().clear();
 });
 
 describe("goal frames", () => {
@@ -361,5 +364,96 @@ describe("snapshot plan refresh", () => {
         await flush();
 
         expect(usePlanStore.getState().byId["s1"]).toEqual(seeded);
+    });
+});
+
+describe("plugin frames", () => {
+    test("a plugin frame stores its data under the plugin/kind/session key", () => {
+        handleFrame({
+            type: "plugin",
+            plugin_id: "board",
+            kind: "tasks",
+            session_id: "s1",
+            data: { rows: [1] },
+        });
+
+        expect(usePluginFrameStore.getState().dataByKey).toEqual({
+            "board::tasks::s1": { rows: [1] },
+        });
+    });
+
+    test("an absent session_id keys under the empty slot", () => {
+        handleFrame({
+            type: "plugin",
+            plugin_id: "board",
+            kind: "meta",
+            data: "global",
+        });
+
+        expect(usePluginFrameStore.getState().dataByKey).toEqual({
+            "board::meta::": "global",
+        });
+    });
+
+    test("malformed plugin frames are ignored without throwing", () => {
+        const bad = [
+            { type: "plugin", kind: "k", data: 1 },
+            { type: "plugin", plugin_id: "p", data: 1 },
+            { type: "plugin", plugin_id: 3, kind: "k", data: 1 },
+            { type: "plugin", plugin_id: "p", kind: null, data: 1 },
+            { type: "plugin", plugin_id: "p", kind: "k", session_id: 7, data: 1 },
+            { type: "plugin", plugin_id: "p", kind: "k", session_id: {}, data: 1 },
+        ];
+        for (const frame of bad) {
+            expect(() => handleFrame(frame)).not.toThrow();
+        }
+        expect(usePluginFrameStore.getState().dataByKey).toEqual({});
+    });
+
+    test("a snapshot replaces retained plugin data, filtering malformed entries", () => {
+        usePluginFrameStore.getState().applyPluginFrame({
+            type: "plugin",
+            pluginId: "board",
+            kind: "stale",
+            sessionId: null,
+            data: "old",
+        });
+
+        handleFrame({
+            type: "snapshot",
+            active: [],
+            plugins: [
+                {
+                    type: "plugin",
+                    plugin_id: "board",
+                    kind: "tasks",
+                    session_id: "s1",
+                    data: [1],
+                },
+                { plugin_id: "board", kind: "meta", data: "ok" },
+                { type: "plugin", plugin_id: 1, kind: "x", data: null },
+                { type: "task", task: {} },
+                "nope",
+            ],
+        });
+
+        expect(usePluginFrameStore.getState().dataByKey).toEqual({
+            "board::tasks::s1": [1],
+            "board::meta::": "ok",
+        });
+    });
+
+    test("a snapshot without plugins reseeds the plugin store to empty", () => {
+        usePluginFrameStore.getState().applyPluginFrame({
+            type: "plugin",
+            pluginId: "board",
+            kind: "tasks",
+            sessionId: "s1",
+            data: [1],
+        });
+
+        handleFrame({ type: "snapshot", active: [] });
+
+        expect(usePluginFrameStore.getState().dataByKey).toEqual({});
     });
 });
