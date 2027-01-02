@@ -1106,7 +1106,9 @@ Install with ``nova plugins install <dir>`` or copy this directory into
 the panel appears in the GUI right panel and the TUI sidebar.
 """
 
-from nova.plugins import AgentSpec, PluginContext
+from pathlib import Path
+
+from nova.plugins import AgentSpec, SkillSpec
 
 _ITEMS: list[dict[str, object]] = [
     {"id": "1", "title": "First item", "done": False},
@@ -1116,9 +1118,9 @@ _ITEMS: list[dict[str, object]] = [
 
 def register(ctx):
     """Register a memory agent, two routes, and a side-panel list."""
-    # Memory agent: lives in the plugin, no seeded file is written. The
-    # ``model`` field is "providerID/modelID"; drop it (or set None) to
-    # inherit the session model.
+    # Memory agent: lives in the plugin, no seeded file is written.
+    # ``model`` is omitted so the agent inherits the session model; set
+    # model="providerID/modelID" only with a real id.
     ctx.register_agent(
         AgentSpec(
             key="__NAME__-helper",
@@ -1126,7 +1128,15 @@ def register(ctx):
             description="Example memory agent from the scaffold",
             posture="read_only",
             identity_md="# __NAME__ helper\\nYou help with the example items.",
-            model="provider/model-id",
+        )
+    )
+
+    # Skill shipped in skills/<name>/SKILL.md. Anchor source_dir at this
+    # file: a relative path would resolve against the process cwd.
+    ctx.register_skill(
+        SkillSpec(
+            name="__NAME__",
+            source_dir=Path(__file__).parent / "skills" / "__NAME__",
         )
     )
 
@@ -1192,15 +1202,25 @@ def test_scaffold_loads_contributions_and_routes() -> None:
         manager.PluginManager._instance = None
         asyncio.run(manager.ensure_plugins_loaded())
         mgr = manager.PluginManager.get_shared()
-        panels = {item["id"] for item in mgr.contributions()}
+        contributions = mgr.contributions()
+        panels = {item["id"] for item in contributions}
+        panel_actions = {
+            action["id"]
+            for item in contributions
+            if item["id"] == "items"
+            for action in (item.get("actions") or [])
+        }
         routes = {(r["method"], r["path"]) for r in mgr.routes()}
         agents = {a["key"] for a in mgr.memory_agents()}
+        skill_files = [p for d in mgr.skill_dirs() for p in d.rglob("SKILL.md")]
         manager.PluginManager._instance = None
         get_settings.cache_clear()
     assert "items" in panels
+    assert "done" in panel_actions  # the panel action button is attached
     assert ("GET", "/items") in routes
     assert ("POST", "/items/{item_id}/done") in routes
     assert agents  # the example memory agent registered
+    assert skill_files  # the scaffolded skill loads
 '''
 
 
@@ -1219,8 +1239,9 @@ async def new_plugin(
     side-panel list example, a ``plugin.py`` registering a memory agent,
     ``GET /items`` / ``POST /items/{item_id}/done`` routes and a
     ``register_ui_panel`` panel that refreshes on the retained
-    ``items-changed`` frame published by the POST handler, a skills
-    placeholder, and a self-contained example test under ``tests/``.
+    ``items-changed`` frame published by the POST handler, a skill
+    registered from ``skills/<name>/SKILL.md``, and a self-contained
+    example test under ``tests/``.
 
     Args:
         name: Plugin name (``[a-z0-9][a-z0-9_-]*``).
@@ -1275,7 +1296,7 @@ async def new_plugin(
     readme = (
         f"# {name}\n\n"
         f"A Nova panel plugin scaffolded with `nova plugins new {name}`.\n\n"
-        "It registers a memory agent, `GET /items` and\n"
+        "It registers a memory agent, a skill, `GET /items` and\n"
         "`POST /items/{item_id}/done` routes, and a `list` panel in the\n"
         "`side-panel` slot (GUI right panel / TUI sidebar). The POST handler\n"
         "publishes a retained `items-changed` frame so the panel refreshes.\n\n"

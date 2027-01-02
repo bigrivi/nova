@@ -328,6 +328,56 @@ def _default_mode() -> str:
     return "tui" if _has_terminal() else "serve"
 
 
+_PLUGINS_SUBCOMMANDS: dict[str, str] = {
+    "list": "list installed plugins (--json for machine-readable output)",
+    "install": "install a plugin from a path or URL (--force, --consent)",
+    "remove": "remove an installed plugin (--keep-agents)",
+    "reload": "reload plugins in a fresh scan (--json)",
+    "disable": "disable a plugin (--scope user|project)",
+    "enable": "re-enable a disabled plugin (--scope user|project)",
+    "validate": "statically validate a plugin dir or installed name; nonzero exit on problems",
+    "doctor": "diagnose loaded plugins: skipped entries, conflicts, hints",
+    "new": "scaffold a runnable plugin template (--dir, --force)",
+}
+
+
+def _print_plugins_help(action: str | None) -> None:
+    """Print grouped plugins help (top level or one subcommand) and exit.
+
+    The top-level parser is a single flat parser (mode/target/subject
+    positionals), so ``nova plugins <action> --help`` would otherwise fall
+    through to the global usage. This lightweight interception — handled
+    before parse_args — keeps subcommand help honest without restructuring
+    the parser. ``nova plugins --help`` shows the subcommand list;
+    ``nova plugins <action> --help`` shows that action's own usage.
+    """
+    lines = [
+        "usage: nova plugins [-h|--help] <action> [args]",
+        "",
+        "Manage plugins (actions):",
+    ]
+    for name, desc in _PLUGINS_SUBCOMMANDS.items():
+        lines.append(f"  {name:<10} {desc}")
+    lines.append("")
+    lines.append("Run `nova plugins <action> --help` for one action's usage.")
+    if action is not None:
+        lines = [
+            f"usage: nova plugins {action} [-h|--help] [subject] [options]",
+            "",
+            _PLUGINS_SUBCOMMANDS[action],
+            "",
+            "Options:",
+            "  --json             machine-readable output (list|reload)",
+            "  --force            replace existing plugin / scaffold dir",
+            "  --consent          confirm install capability diff",
+            "  --keep-agents      keep seeded agents when removing",
+            "  --dir <dir>        scaffold destination (plugins new)",
+            "  --scope user|project  disable/enable record scope",
+        ]
+    print("\n".join(lines))
+    raise SystemExit(0)
+
+
 def main() -> None:
     # Internal flag: run a Python script and exit (no GUI).
     # Used by code_run in PyInstaller desktop builds where sys.executable
@@ -344,6 +394,17 @@ def main() -> None:
             {"__name__": "__main__", "__file__": script_path},
         )
         sys.exit(0)
+    # `nova plugins [--help|<action> --help]`: grouped help before argparse
+    # so the flat top-level parser never swallows it (see _print_plugins_help).
+    if len(sys.argv) >= 2 and sys.argv[1] == "plugins":
+        if len(sys.argv) >= 3 and sys.argv[2] in ("-h", "--help"):
+            _print_plugins_help(None)
+        if (
+            len(sys.argv) >= 4
+            and sys.argv[2] in _PLUGINS_SUBCOMMANDS
+            and sys.argv[3] in ("-h", "--help")
+        ):
+            _print_plugins_help(sys.argv[2])
     parser = argparse.ArgumentParser(description="Nova agent runtime")
     # Before the positional: `nova -v` must not need a mode.
     parser.add_argument(

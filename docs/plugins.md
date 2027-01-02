@@ -86,7 +86,20 @@ $NOVA_HOME/plugins/<name>/
 ## register(ctx)
 
 `plugin.py` must define `register(ctx)`. The context (`PluginContext`,
-`nova/plugins/context.py`) offers five methods:
+`nova/plugins/context.py`) offers these methods (`ctx.options`, a dict of
+resolved plugin settings, is an attribute -- see Plugin settings above):
+
+| Method | Signature / notes |
+|---|---|
+| `register_agent` | `register_agent(spec: AgentSpec) -> None`; validates the `model` shape first |
+| `register_skill` | `register_skill(spec: SkillSpec) -> None` |
+| `register_prompt_section` | `register_prompt_section(section: PromptSection) -> None` |
+| `register_tool` | `register_tool(spec: ToolSpec) -> None` |
+| `register_hook` | `register_hook(spec: HookSpec) -> None` |
+| `register_ui_panel` | `register_ui_panel(client="both", slot="", order=100, kind="", props=None, panel_id="", *, id="", data=None, actions=None) -> UiPanelSpec`; a ready `UiPanelSpec` as the first argument also works, and `id` aliases `panel_id` |
+| `register_route` | `register_route(method: str, path: str, handler) -> RouteSpec`; served under `/api/plugins/<plugin>/` |
+| `publish_plugin` | `publish_plugin(kind: str, data, *, session_id: str \| None = None, retained: bool = False) -> None` |
+| `on_shutdown` | `on_shutdown(callback) -> None`; sync or async cleanup callback |
 
 ```python
 def register(ctx):
@@ -144,6 +157,34 @@ Spec shapes:
   into `concurrent_safe=True`.
 - `HookSpec(event="tool.before" | "tool.after", match, func,`
   `sub_agent_visible=False, description="")` -- see [Hooks](#hooks).
+
+`SkillSpec.source_dir` is used as given: a relative path resolves against
+the server process's working directory, not the plugin directory. Anchor
+it -- `Path(__file__).parent / "skills" / "<name>"` -- so the skill loads
+regardless of where the server was started from.
+
+### Route handler contract {#route-handlers}
+
+`register_route(method, path, handler)` handlers are dispatched by arity
+(inspect.signature; a handler whose signature cannot be read, or a
+`*args`-only handler, receives just the request):
+
+- 0 positional parameters: `handler()`
+- 1 positional parameter: `handler(request)`
+- 2 or more: `handler(request, session_id)`, where `session_id` is the
+  `?session_id=` query value the host appends (or `None`)
+
+`async def` handlers are awaited. `request` is the host's
+FastAPI/Starlette request: `request.path_params` holds the `{name}`
+path segments, `request.query_params` the query string, and in an async
+handler `await request.json()` reads a JSON body. Return a
+JSON-serializable value (usually a dict); the host returns it as 200
+JSON. There is no supported contract for raising an HTTPException-like
+detail to set a custom status -- return dicts instead (see error
+conventions in [Panel data shapes](#panel-data)). An exception in a
+handler is logged and mapped to a generic
+`500 {"detail": "plugin handler failed"}`; an unmatched route or plugin
+gets `404 {"detail": "no plugin route for ..."}`.
 
 ## Namespaces and visibility
 
@@ -222,19 +263,121 @@ def register(ctx):
   `workspace_dir` its effective workspace; either is empty when no session is
   bound.
 
+## Panel data shapes, actions, and errors {#panel-data}
+
+A panel descriptor's `data` table (`{route, refresh_on?}`) and `actions`
+list are declared in the manifest (`[contributions.ui.data]`,
+`[[contributions.ui.actions]]`) or passed to
+`register_ui_panel(..., data=..., actions=...)`. The `data.route` handler
+is fetched from `/api/plugins/<plugin><route>` with `?session_id=`
+appended.
+
+### Data shapes by kind
+
+- `list`: returns `{"items": [{"id": ..., "title": ..., "subtitle": ..., "status": ...}]}`.
+  `id` (string or number) keys the row and fills `{item_id}` in
+  item-action routes; the heading reads `title` (falling back to
+  `label`, `name`, then `id`), `subtitle` falls back to `description`,
+  and `status` falls back to `state`. Extra keys are tolerated and
+  ignored. The host does not filter rows: the handler returns only the
+  items to show, already filtered server-side.
+- `key-value`: returns `{"entries": [{"key": ..., "value": ...}]}`;
+  non-string values are stringified (objects/arrays JSON-encoded).
+- `markdown`: returns `{"text": "..."}` (a route-less markdown panel may
+  instead carry `props.text`). The text is rendered as markdown with raw
+  HTML angle brackets escaped first, so HTML in it never becomes markup
+  and nothing in it executes.
+- `task-board`: no route is fetched; the host renders the current
+  session's background subagent tasks from its own task store (the panel
+  hides itself while the session has no such tasks).
+
+### Refresh contract
+
+The frame kind must equal `data.refresh_on` exactly; `retained=True` is
+recommended so reconnecting clients reseed. Concretely, a panel
+refetches `data.route` only when a `publish_plugin(kind, ...)` frame for
+the same plugin arrives whose `kind` string equals the descriptor's
+`data.refresh_on` exactly (case-sensitive). With `retained=True` the last
+frame is kept in the snapshot and replayed to clients that connect
+later, reseeding the panel without a new publish.
+
+### Actions and user input
+
+Action entries are `{id, label, route, method, scope}`. `scope="item"`
+puts a button on each row (the route's `{item_id}` is filled from the
+row's `id`); `scope="panel"` puts a button on the panel itself. Panel
+action buttons currently fire with no request body and there is no input
+prompting: the host sends only the action's method. A rename-style
+action that needs new text therefore cannot collect it from a panel
+button today; such a handler can still read a JSON body when called
+directly:
+
+```python
+async def rename_item(request):
+    body = await request.json()
+    return {"id": request.path_params.get("item_id", ""), "title": body.get("title", "")}
+```
+
+### Error responses
+
+Handlers return dicts. For a lookup miss, check existence first and
+return a dict instead of raising -- `return {"error": "no such item"}` --
+and do not publish a refresh frame for the miss. Be precise about what
+the host does with that dict:
+
+- A 200 `{"error": ...}` payload is **not** special-cased by the
+  clients. A data panel parses it as data (a `list` panel shows its
+  empty state); an action button treats it as success. It is the quiet
+  no-op outcome.
+- The error state with a Retry button appears only when the data fetch
+  gets a non-2xx response: a handler exception mapped to
+  `500 {"detail": "plugin handler failed"}`, or an unknown route's 404.
+  The client shows a generic `Request failed with status <code>` message
+  (the `detail` body is not displayed) with a Retry button. A failed
+  action (non-2xx) shows that message above the panel and leaves the
+  loaded data untouched.
+
+So return `{"error": ...}` to fail quietly, and raise only when you want
+the visible error + Retry state -- accepting the generic message.
+
+### Manifest vs `register_ui_panel()` merge contract
+
+Manifest `[[contributions.ui]]` entries and `register_ui_panel()` calls
+are keyed by `(id, client)`:
+
+- Identical `(id, client)` in both: the manifest descriptor replaces the
+  `register()` one **entirely**. There is no field-level merge -- a
+  field or action present only in `register()` does not survive, and
+  nothing is backfilled from it.
+- Different `client` (e.g. `gui` vs `tui`): separate entries; both
+  coexist.
+- If you declare a panel in the manifest, a `register_ui_panel()` call
+  for it is redundant but harmless. It is not a substitute for
+  `register()` itself: you still need the `register(ctx)` calls that
+  register routes, agents, skills, and other side effects.
+
+Pick one source of truth: declare static panels in the manifest, and use
+`register_ui_panel()` only when computing ids/props/actions dynamically.
+Note that `validate` never imports `plugin.py`, so it cannot detect the
+two sides disagreeing -- the scaffold smoke test and `doctor` cover the
+loaded result instead.
+
 ## Plugin system v2 (approved design, phased rollout)
 
-Status: approved design, **not yet implemented**. Everything in this section
-is planned; the sections after it (and above) describe today's (v1) behaviour
-where they differ.
+Status: Phases 0-3 are implemented (memory agents, the contributions
+endpoint, the `side-panel` slot with the `task-board`/`list`/`key-value`/
+`markdown` kinds, server routes, and plugin SSE frames with retained
+state). `plugin-screen`/`statusline-item` rendering and Phase 4
+per-surface code entrypoints remain planned, and are marked as such
+below; everything else in this section describes current behaviour.
 
-### Direction and names (planned)
+### Direction and names
 
 - Three surfaces: `server`, `tui`, `gui`. Web and desktop share **one** `gui`
   frontend and subpackage; the legacy `web`-named surfaces are retired.
 - One plugin package = one manifest (`plugin.toml`) plus per-surface
   entrypoint segments under `[entrypoints]` (`server` / `tui` / `gui`;
-  default `server = "plugin.py"`).
+  default `server = "plugin.py"`) -- planned (Phase 4), not honoured yet.
 - JSON is wire format only — contributions descriptors, cross-client options,
   and SSE plugin frames — not per-surface files.
 
@@ -246,7 +389,7 @@ Rejected alternatives:
 | OpenCode-style npm `exports` multi-entry | Requires prebuilt CJS; Nova has no npm distribution chain |
 | Separate plugin-owned model config file | Owner decision: the `IDENTITY.md` overlay stays the editing authority |
 
-### Memory agents and priority (planned)
+### Memory agents and priority
 
 `AgentSpec` becomes a template; user files are an overlay and always win.
 Priority: `builtin < plugin (memory) < user-file < project`.
@@ -267,15 +410,18 @@ Priority: `builtin < plugin (memory) < user-file < project`.
 - Session pin rule: a memory source overrides a pinned agent only when the
   spec fingerprint changes, not on load time.
 
-### Contributions and trust (planned)
+### Contributions and trust
 
 - `GET /api/plugins/contributions` returns descriptors: manifest
   `[[contributions.ui]]` entries merged with `register_ui_panel()`
-  registrations; the manifest wins on a duplicate id. Sensitive settings are
-  never served.
-- Phase 1–3: descriptors plus a host component catalog only. `kind` must be
-  in the closed catalog, validated on the server and re-validated on the
-  client; unknown kinds are rejected and logged. **No dynamic import of
+  registrations; on a duplicate `(id, client)` the manifest descriptor
+  replaces the registered one entirely (see the merge contract under
+  [Panel data shapes](#panel-data)). Sensitive settings are never served.
+- Descriptors plus a host component catalog only (Phases 1-3,
+  implemented). `kind` must be in the closed catalog (see Slots and kinds
+  below): `validate` rejects unknown slots/kinds, the contributions
+  endpoint serves descriptors as declared, and the GUI/TUI eligibility
+  checks skip unknown slots/kinds at render time. **No dynamic import of
   plugin code in `gui`.**
 - Trust statement: plugins are trusted local code. `gui` descriptors are
   data, not code. Any future per-surface code entrypoint (Phase 4) is a
@@ -286,7 +432,7 @@ Priority: `builtin < plugin (memory) < user-file < project`.
   becomes a one-version compatibility fallback, then is removed (planned,
   not done).
 
-### SDK packaging (planned)
+### SDK packaging
 
 `@nova/gui-sdk` and `@nova/tui-sdk` live **in this repo** as
 `packages/gui-sdk/` and `packages/tui-sdk/` — top-level sibling packages
@@ -298,18 +444,39 @@ releases and independent repos would drift (the same model as
 SDK types and primitives; SDK availability does not by itself enable browser
 code execution.
 
-### Slots (planned)
+### Slots and kinds
 
-- `gui-right-panel` — a new right-side region in the `thread.tsx` layout
-  (narrow screens degrade to a drawer/overlay) — is the **default** plugin
-  panel slot. Above-composer stays host-only (`QueuedPromptsStrip` etc.).
-- TUI: `sidebar-panel` and `composer-above`. `plugin-screen`,
-  `setting-section`, and `statusline-item` come in later phases.
+- `gui-right-panel` — the right-side region in the `thread.tsx` layout
+  (narrow screens degrade to a drawer/overlay) — is the **default** GUI
+  plugin panel slot. Above-composer stays host-only in the GUI
+  (`QueuedPromptsStrip` etc.).
+- TUI: `sidebar-panel` and `composer-above`. The logical `side-panel`
+  slot maps to `gui-right-panel` in the GUI and `sidebar-panel` in the
+  TUI, so one registration serves both.
+
+| Name | Type | Status |
+|---|---|---|
+| `side-panel` | slot (logical) | Implemented: maps to `gui-right-panel` (GUI) / `sidebar-panel` (TUI) |
+| `gui-right-panel` | slot | Implemented (GUI right column) |
+| `sidebar-panel` | slot | Implemented (TUI) |
+| `composer-above` | slot | Implemented (TUI, above the composer) |
+| `plugin-screen` | slot | Planned: accepted by `validate`, not rendered yet |
+| `setting-section` | slot | Planned: accepted by `validate`, not rendered yet |
+| `statusline-item` | slot | Planned: accepted by `validate`, not rendered yet |
+| `task-board` | kind | Implemented: host task store, no route |
+| `list` | kind | Implemented: see [Panel data shapes](#panel-data) |
+| `key-value` | kind | Implemented: see [Panel data shapes](#panel-data) |
+| `markdown` | kind | Implemented: see [Panel data shapes](#panel-data) |
+
+Validation behaviour: `validate` rejects an unknown slot or kind. At
+runtime an unknown slot/kind descriptor may still be served by the
+contributions endpoint, but the GUI/TUI eligibility checks skip it, so
+it is not rendered.
 - Conflict semantics: panels stack by `order` ascending, then plugin id
   lexicographically; a duplicate panel id disables the later registration
   and logs it; `home_logo` keeps last-wins.
 
-### SSE plugin frames (planned)
+### SSE plugin frames
 
 Frame shape: `{type: "plugin", plugin_id, kind, data, session_id?}`.
 Retained frames are keyed `(session, plugin, kind)` and merged into the
@@ -317,21 +484,21 @@ snapshot; they are cleaned up on session close or plugin disable, capped at
 32 kinds per session (LRU), and DETACHED slots follow slot expiry. Publish
 defaults to retained/background only (anti-flood, mirroring `publish_task`).
 
-### Server routes (planned, Phase 3)
+### Server routes
 
 A single proxy router at `/api/plugins/{plugin_id}`; handlers resolve
 dependencies via `app.state.context` at runtime. Registering a duplicate
 route disables the plugin at load.
 
-### Phased rollout (planned)
+### Phased rollout
 
 | Phase | Scope |
 |---|---|
 | 0 | This document: freeze the contract |
-| 1 | Subagent board MVP: contributions endpoint + `gui-right-panel` + TUI `sidebar-panel`; zero server data-plane change, reuses background task stores |
-| 2 | Memory agents + host component catalog + migration; flag `NOVA_PLUGIN_MEMORY_AGENTS`, default on, one-version rollback |
-| 3 | Routes, SSE frames/retained state, `plugin-screen`, `statusline-item`, discovery unification |
-| 4 | Optional per-surface code entrypoints (TUI cheap; `gui` only on explicit opt-in) |
+| 1 | Done: contributions endpoint + `gui-right-panel`/`side-panel` + TUI `sidebar-panel`; zero server data-plane change, reuses background task stores |
+| 2 | Done: memory agents + host component catalog (`list`/`key-value`/`markdown`/`task-board`) + migration; flag `NOVA_PLUGIN_MEMORY_AGENTS`, default on, one-version rollback |
+| 3 | Mostly done: routes and SSE frames/retained state implemented; `plugin-screen`/`statusline-item` rendering and discovery unification remain planned |
+| 4 | Planned: optional per-surface code entrypoints (TUI cheap; `gui` only on explicit opt-in) |
 
 `requires_nova` is major-only: `"2"` means Phase 2 or later. Unknown
 manifest sections are ignored with a warning.
@@ -448,8 +615,17 @@ nova plugins doctor                  # in-process load diagnostics (exit 0)
 
 ### 1. Manifest
 
-`plugin.toml` carries identity plus a declarative panel descriptor. The
-manifest wins over a `register_ui_panel()` call with the same `id`:
+`plugin.toml` carries identity plus a declarative panel descriptor.
+Merge contract (full text under [Panel data shapes](#panel-data)): the
+manifest and `register_ui_panel()` are keyed by `(id, client)`; on an
+identical `(id, client)` the manifest descriptor replaces the
+`register()` one entirely -- no field-level merge -- while a different
+`client` keeps both entries. Declare static panels in the manifest
+only, and use `register_ui_panel()` only when computing ids/props
+dynamically; a duplicate `register_ui_panel()` call for a
+manifest-declared panel is redundant but harmless (you still need the
+`register(ctx)` calls for routes/agents). The descriptor below is
+declared in the manifest:
 
 ```toml
 name = "example-todo"
@@ -477,17 +653,18 @@ scope = "item"
 
 ### 2. register(): agent, routes, panel
 
-`plugin.py` registers a memory agent (its `model` is
-`"providerID/modelID"`), the routes the panel fetches, and the panel
-itself. The POST handler publishes a retained frame so the panel
-re-fetches on `items-changed`:
+`plugin.py` registers a memory agent, the routes the panel fetches, and
+the panel itself. The agent omits `model`, so it inherits the session
+model -- set `model="providerID/modelID"` only with a real id; a literal
+placeholder value would point the agent at a model that does not exist.
+The POST handler publishes a retained frame so the panel re-fetches on
+`items-changed` (the frame kind must equal `data.refresh_on` exactly):
 
 ```python
 def register(ctx):
     ctx.register_agent(AgentSpec(
         key="example-todo-helper", name="example-todo helper",
         posture="read_only", identity_md="# helper\n...",
-        model="provider/model-id",
     ))
 
     def list_items(request):
@@ -513,11 +690,16 @@ def register(ctx):
 
 ### 3. See the panel
 
-Restart Nova and open a new session. The logical `side-panel` slot maps
-to `gui-right-panel` in the GUI and `sidebar-panel` in the TUI, so one
-registration serves both. The scaffold ships `tests/test_plugin.py`, a
-self-contained example that loads the plugin through `PluginManager`
-from a tmp home and asserts the contributions, routes, and agent.
+If you scaffolded into a directory other than
+`$NOVA_HOME/plugins/<name>/`, install it first -- `nova plugins install
+<dir>` or copy the directory to `$NOVA_HOME/plugins/<name>/` -- then
+restart Nova (restart `nova web` if you run the web server) and open a
+new session. The panel appears in the GUI right column / TUI sidebar.
+The logical `side-panel` slot maps to `gui-right-panel` in the GUI and
+`sidebar-panel` in the TUI, so one registration serves both. The scaffold
+ships `tests/test_plugin.py`, a self-contained example that loads the
+plugin through `PluginManager` from a tmp home and asserts the
+contributions (including the panel's actions), routes, skill, and agent.
 
 ### 4. Check before you ship
 

@@ -85,7 +85,20 @@ $NOVA_HOME/plugins/<name>/
 ## register(ctx)
 
 `plugin.py` 必须定义 `register(ctx)`。上下文对象（`PluginContext`，
-`nova/plugins/context.py`）提供五个方法：
+`nova/plugins/context.py`）提供以下方法（`ctx.options` 是解析后的插件配置
+dict 属性，见上文"插件配置"）：
+
+| 方法 | 签名 / 说明 |
+|---|---|
+| `register_agent` | `register_agent(spec: AgentSpec) -> None`；先校验 `model` 形状 |
+| `register_skill` | `register_skill(spec: SkillSpec) -> None` |
+| `register_prompt_section` | `register_prompt_section(section: PromptSection) -> None` |
+| `register_tool` | `register_tool(spec: ToolSpec) -> None` |
+| `register_hook` | `register_hook(spec: HookSpec) -> None` |
+| `register_ui_panel` | `register_ui_panel(client="both", slot="", order=100, kind="", props=None, panel_id="", *, id="", data=None, actions=None) -> UiPanelSpec`；第一个参数也可以直接传现成的 `UiPanelSpec`，`id` 是 `panel_id` 的别名 |
+| `register_route` | `register_route(method: str, path: str, handler) -> RouteSpec`；挂在 `/api/plugins/<plugin>/` 下 |
+| `publish_plugin` | `publish_plugin(kind: str, data, *, session_id: str \| None = None, retained: bool = False) -> None` |
+| `on_shutdown` | `on_shutdown(callback) -> None`；同步或 async 清理回调 |
 
 ```python
 def register(ctx):
@@ -141,6 +154,32 @@ def register(ctx):
   `concurrent_safe=True` 才允许并发。
 - `HookSpec(event="tool.before" | "tool.after", match, func,`
   `sub_agent_visible=False, description="")` —— 见[钩子](#hooks)。
+
+`SkillSpec.source_dir` 按原样使用：相对路径按 server 进程的工作目录解析，
+而不是按插件目录。请把它锚定到插件文件上——
+`Path(__file__).parent / "skills" / "<name>"`——这样无论 server 在哪个目录
+启动，skill 都能加载。
+
+### 路由 handler 契约 {#route-handlers}
+
+`register_route(method, path, handler)` 的 handler 按参数个数分发
+（用 inspect.signature 判断；签名读不出、或只有 `*args` 的 handler 只会
+收到 `request`）：
+
+- 0 个位置参数：`handler()`
+- 1 个位置参数：`handler(request)`
+- 2 个及以上：`handler(request, session_id)`，`session_id` 是宿主附加的
+  `?session_id=` 查询值（没有时为 `None`）
+
+`async def` handler 会被 await。`request` 是宿主的 FastAPI/Starlette
+请求对象：`request.path_params` 是 `{name}` 路径段，
+`request.query_params` 是查询串，在 async handler 里可以用
+`await request.json()` 读 JSON body。返回值必须是 JSON 可序列化的
+（通常是 dict），宿主以 200 JSON 返回。不支持"抛一个 HTTPException
+之类的 detail 来设置自定义状态码"的契约——请返回 dict（错误约定见
+[面板数据形状](#panel-data)）。handler 抛异常会被记录日志并映射为通用的
+`500 {"detail": "plugin handler failed"}`；路由或插件不匹配时返回
+`404 {"detail": "no plugin route for ..."}`。
 
 ## 命名空间与可见性
 
@@ -212,17 +251,104 @@ def register(ctx):
   `workspace_dir="")`：`session_id` 是调用方会话，`workspace_dir` 是其生效
   工作目录；没有绑定会话时两者为空。
 
+## 面板数据形状、动作与错误 {#panel-data}
+
+面板描述符的 `data` 表（`{route, refresh_on?}`）与 `actions` 列表可以在
+清单里声明（`[contributions.ui.data]`、`[[contributions.ui.actions]]`），
+也可以传给 `register_ui_panel(..., data=..., actions=...)`。
+`data.route` 的 handler 从 `/api/plugins/<plugin><route>` 拉取，并附加
+`?session_id=`。
+
+### 各 kind 的数据形状
+
+- `list`：返回 `{"items": [{"id": ..., "title": ..., "subtitle": ..., "status": ...}]}`。
+  `id`（字符串或数字）是行键，也用于填充 item 动作路由里的 `{item_id}`；
+  标题依次取 `title`、`label`、`name`、`id`；`subtitle` 回退到
+  `description`；`status` 回退到 `state`。多余的键被容忍并忽略。宿主不
+  做过滤：handler 必须只返回要展示的条目，过滤在服务端完成。
+- `key-value`：返回 `{"entries": [{"key": ..., "value": ...}]}`；
+  非字符串值会被转成字符串（对象/数组 JSON 编码）。
+- `markdown`：返回 `{"text": "..."}`（没有路由的 markdown 面板也可以用
+  `props.text`）。文本按 markdown 渲染，但原始 HTML 的尖括号会先被
+  转义，所以其中的 HTML 永远不会变成标记、也不会被执行。
+- `task-board`：不拉取任何路由；宿主从自己的任务存储渲染当前会话的
+  后台 subagent 任务（会话没有这类任务时面板自动隐藏）。
+
+### 刷新契约
+
+帧的 kind 必须与 `data.refresh_on` 完全相等；建议用 `retained=True`，
+这样重连的客户端也能重新播种。具体说：只有当同一插件的
+`publish_plugin(kind, ...)` 帧的 `kind` 字符串与描述符的
+`data.refresh_on` 完全相等（大小写敏感）时，面板才会重新拉取
+`data.route`。`retained=True` 时，最后一帧会保留在 snapshot 里并回放给
+后来接入的客户端，让面板无需新 publish 就能恢复数据。
+
+### 动作与用户输入
+
+动作条目为 `{id, label, route, method, scope}`。`scope="item"` 在每行
+放一个按钮（路由里的 `{item_id}` 由该行的 `id` 填充）；
+`scope="panel"` 在面板本身放一个按钮。当前面板动作按钮发出请求时不带
+body，宿主也没有任何输入提示：只发送动作声明的 method。因此需要新
+文本的 rename 类动作今天无法通过面板按钮收集输入；这类 handler 仍然
+可以在被直接调用时读取 JSON body：
+
+```python
+async def rename_item(request):
+    body = await request.json()
+    return {"id": request.path_params.get("item_id", ""), "title": body.get("title", "")}
+```
+
+### 错误响应
+
+handler 返回 dict。查不到条目时先检查存在性，然后返回 dict 而不是抛
+异常——`return {"error": "no such item"}`——并且不要为这次未命中发布
+刷新帧。需要说清宿主对这个 dict 的实际行为：
+
+- 200 的 `{"error": ...}` 载荷**不会**被客户端特殊处理：数据面板会把它
+  当普通数据解析（`list` 面板显示空状态）；动作按钮把它当成功。这是
+  安静失败的结果。
+- 带 Retry 按钮的错误状态只在数据拉取拿到非 2xx 时出现：handler 异常被
+  映射为 `500 {"detail": "plugin handler failed"}`，或未知路由的 404。
+  客户端显示通用的 `Request failed with status <code>` 消息（`detail`
+  正文不会显示）并提供 Retry 按钮。动作失败（非 2xx）时同一条消息显示
+  在面板上方，已加载的数据保持不变。
+
+所以：想安静失败就返回 `{"error": ...}`；想看到带 Retry 的错误状态才
+抛异常——并接受那条通用消息。
+
+### 清单与 `register_ui_panel()` 的合并契约
+
+清单 `[[contributions.ui]]` 条目与 `register_ui_panel()` 调用按
+`(id, client)` 为键合并：
+
+- 两边 `(id, client)` 完全相同：清单描述符**完整替换** `register()` 的
+  版本。不做字段级合并——只在 `register()` 里有的字段或动作不会保留，
+  也不会从它回填。
+- `client` 不同（例如 `gui` 与 `tui`）：是两个独立条目，两者共存。
+- 面板已在清单里声明时，再写一次 `register_ui_panel()` 是冗余但无害的。
+  它不能替代 `register()` 本身：注册路由、agent、skill 等副作用的
+  `register(ctx)` 调用仍然必要。
+
+只选一个数据源：静态面板写在清单里；只有在需要动态计算
+id/props/actions 时才用 `register_ui_panel()`。注意 `validate` 从不
+导入 `plugin.py`，因此查不出两边不一致——加载后的结果由脚手架的 smoke
+test 与 `doctor` 覆盖。
+
 ## 插件系统 v2（已批准设计，分阶段落地） {#plugin-system-v2}
 
-状态：已批准的设计，**尚未实现**。本节内容均为规划项；本节之后（及之前）
-各节描述的是现行（v1）行为，两者不一致时以现行章节为准。
+状态：Phase 0–3 已实现（内存 agent、contributions 端点、`side-panel`
+slot 及 `task-board`/`list`/`key-value`/`markdown` kinds、server 路由、
+带 retained 状态的插件 SSE 帧）。`plugin-screen`/`statusline-item` 渲染与
+Phase 4 的按界面代码入口仍为规划项，下文会明确标注；本节其余内容描述
+的都是现行行为。
 
-### 方向与命名（规划）
+### 方向与命名
 
 - 三个界面：`server`、`tui`、`gui`。Web 与桌面端共用**同一个** `gui`
   前端与子包；十一个 `web` 命名界面退役。
 - 一个插件包 = 一份清单（`plugin.toml`）加按界面划分的入口段
-  `[entrypoints]`（`server` / `tui` / `gui`，默认 `server = "plugin.py"`）。
+  `[entrypoints]`（`server` / `tui` / `gui`，默认 `server = "plugin.py"`）
+  ——规划中（Phase 4），目前未被处理。
 - JSON 只作传输格式——contributions 描述符、跨客户端 options、SSE 插件帧——
   不按界面拆文件。
 
@@ -234,7 +360,7 @@ def register(ctx):
 | OpenCode 式 npm `exports` 多入口 | 需要预构建 CJS；Nova 没有 npm 分发链 |
 | 插件自有独立模型配置文件 | 所有者决定：`IDENTITY.md` overlay 保持唯一的编辑权威 |
 
-### 内存 agent 与优先级（规划）
+### 内存 agent 与优先级
 
 `AgentSpec` 成为模板；用户文件是 overlay 且永远优先。
 优先级：`builtin < plugin (memory) < user-file < project`。
@@ -254,14 +380,16 @@ def register(ctx):
 - Session pin 规则：只有 spec 指纹变化时，内存来源才覆盖已 pin 的 agent，
   加载时不覆盖。
 
-### Contributions 与信任（规划）
+### Contributions 与信任
 
 - `GET /api/plugins/contributions` 返回描述符：清单
-  `[[contributions.ui]]` 与 `register_ui_panel()` 注册合并，id 重复时清单
-  优先。敏感设置永不下发。
-- Phase 1–3：只提供描述符 + 宿主组件目录。`kind` 必须属于封闭目录，
-  server 端校验通过后 client 再校验一次；未知 kind 一律拒绝并记录日志。
-  **`gui` 不做插件代码的动态 import。**
+  `[[contributions.ui]]` 与 `register_ui_panel()` 注册合并，
+  `(id, client)` 重复时清单描述符完整替换注册版本（见
+  [面板数据形状](#panel-data) 的合并契约）。敏感设置永不下发。
+- 只提供描述符 + 宿主组件目录（Phase 1–3，已实现）。`kind` 必须属于
+  封闭目录（见下方 Slots 与 kinds）：`validate` 拒绝未知 slot/kind，
+  contributions 端点按声明原样下发描述符，GUI/TUI 的资格检查在渲染时
+  跳过未知 slot/kind。**`gui` 不做插件代码的动态 import。**
 - 信任声明：插件是受信任的本地代码。`gui` 的描述符是数据，不是代码。
   未来任何按界面加载代码的入口（Phase 4）都是单独的显式 opt-in——
   `gui` 默认永不开启。
@@ -269,7 +397,7 @@ def register(ctx):
   contributions 端点 / manager 状态成为唯一的发现来源；`tui.json` 路径
   列表先作一个版本的兼容回退，再移除（规划中，未完成）。
 
-### SDK 打包（规划）
+### SDK 打包
 
 `@nova/gui-sdk` 与 `@nova/tui-sdk` 放在**本仓库内**，作为
 `packages/gui-sdk/` 与 `packages/tui-sdk/`——与 `frontend/`、`tui/` 平级的
@@ -279,37 +407,56 @@ lockstep 版本，**不**拆独立仓库：slot/store/`SessionFrame` 形状会�
 同一模式）。插件子包 import SDK 的类型与基础组件；SDK 可用本身不等于
 允许浏览器执行代码。
 
-### Slots（规划）
+### Slots 与 kinds
 
-- `gui-right-panel`——`thread.tsx` 布局中新加的右侧区域（窄屏降级为
-  drawer/overlay）——是插件面板的**默认** slot。composer 上方保持宿主
-  专属（`QueuedPromptsStrip` 等）。
-- TUI：`sidebar-panel` 与 `composer-above`。`plugin-screen`、
-  `setting-section`、`statusline-item` 在后续阶段。
+- `gui-right-panel`——`thread.tsx` 布局中的右侧区域（窄屏降级为
+  drawer/overlay）——是 GUI 插件面板的**默认** slot。GUI 里 composer
+  上方保持宿主专属（`QueuedPromptsStrip` 等）。
+- TUI：`sidebar-panel` 与 `composer-above`。逻辑 slot `side-panel` 在
+  GUI 映射为 `gui-right-panel`、在 TUI 映射为 `sidebar-panel`，一次注册
+  两端通用。
+
+| 名称 | 类型 | 状态 |
+|---|---|---|
+| `side-panel` | slot（逻辑名） | 已实现：映射为 `gui-right-panel`（GUI）/ `sidebar-panel`（TUI） |
+| `gui-right-panel` | slot | 已实现（GUI 右栏） |
+| `sidebar-panel` | slot | 已实现（TUI） |
+| `composer-above` | slot | 已实现（TUI，composer 上方） |
+| `plugin-screen` | slot | 规划中：`validate` 接受，尚未渲染 |
+| `setting-section` | slot | 规划中：`validate` 接受，尚未渲染 |
+| `statusline-item` | slot | 规划中：`validate` 接受，尚未渲染 |
+| `task-board` | kind | 已实现：宿主任务存储，无路由 |
+| `list` | kind | 已实现：见[面板数据形状](#panel-data) |
+| `key-value` | kind | 已实现：见[面板数据形状](#panel-data) |
+| `markdown` | kind | 已实现：见[面板数据形状](#panel-data) |
+
+校验行为：`validate` 拒绝未知的 slot 或 kind。运行时未知 slot/kind 的
+描述符仍可能被 contributions 端点下发，但 GUI/TUI 的资格检查会跳过
+它，因此不会被渲染。
 - 冲突语义：面板按 `order` 升序、同级按插件 id 字典序堆叠；panel id
   重复时禁用后注册者并记录日志；`home_logo` 保持 last-wins。
 
-### SSE 插件帧（规划）
+### SSE 插件帧
 
 帧形状：`{type: "plugin", plugin_id, kind, data, session_id?}`。保留帧以
 `(session, plugin, kind)` 为键合并进 snapshot；session 关闭或插件禁用时
 清理，每 session 上限 32 个 kind（LRU），DETACHED slot 随 slot 过期处理。
 publish 默认只走 retained/background（防洪泛，与 `publish_task` 一致）。
 
-### Server 路由（规划，Phase 3）
+### Server 路由
 
 单一代理路由 `/api/plugins/{plugin_id}`；handler 在运行时经
 `app.state.context` 解析依赖。重复注册同一路由的插件在加载时被禁用。
 
-### 分阶段落地（规划）
+### 分阶段落地
 
 | 阶段 | 范围 |
 |---|---|
 | 0 | 本文档：冻结契约 |
-| 1 | Subagent board MVP：contributions 端点 + `gui-right-panel` + TUI `sidebar-panel`；server 数据面零改动，复用 background task stores |
-| 2 | 内存 agent + 宿主组件目录 + 迁移；开关 `NOVA_PLUGIN_MEMORY_AGENTS`，默认开启，一个版本可回滚 |
-| 3 | 路由、SSE 帧/保留状态、`plugin-screen`、`statusline-item`、发现统一 |
-| 4 | 可选的按界面代码入口（TUI 成本低；`gui` 仅显式 opt-in） |
+| 1 | 已完成：contributions 端点 + `gui-right-panel`/`side-panel` + TUI `sidebar-panel`；server 数据面零改动，复用 background task stores |
+| 2 | 已完成：内存 agent + 宿主组件目录（`list`/`key-value`/`markdown`/`task-board`）+ 迁移；开关 `NOVA_PLUGIN_MEMORY_AGENTS`，默认开启，一个版本可回滚 |
+| 3 | 大部分完成：路由与 SSE 帧/保留状态已实现；`plugin-screen`/`statusline-item` 渲染与发现统一仍为规划项 |
+| 4 | 规划中：可选的按界面代码入口（TUI 成本低；`gui` 仅显式 opt-in） |
 
 `requires_nova` 只看 major：`"2"` 表示需要 Phase 2 及以后。未知清单段
 被忽略并告警。
@@ -410,8 +557,14 @@ nova plugins doctor                  # 进程内加载诊断（exit 0）
 
 ### 1. 清单
 
-`plugin.toml` 带有身份信息和一个声明式面板描述符。清单与
-`register_ui_panel()` 同 `id` 时以清单为准：
+`plugin.toml` 带有身份信息和一个声明式面板描述符。合并契约（全文见
+[面板数据形状](#panel-data)）：清单与 `register_ui_panel()` 按
+`(id, client)` 为键；`(id, client)` 完全相同时，清单描述符完整替换
+`register()` 的版本——不做字段级合并——`client` 不同则两个条目共存。
+静态面板只写在清单里；只有动态计算 id/props 时才用
+`register_ui_panel()`；面板已在清单声明时再重复调用一次是冗余但无害的
+（路由/agent 的 `register(ctx)` 调用仍然必要）。下面的描述符就声明在
+清单里：
 
 ```toml
 name = "example-todo"
@@ -439,16 +592,17 @@ scope = "item"
 
 ### 2. register()：agent、路由、面板
 
-`plugin.py` 注册一个内存 agent（`model` 为 `"providerID/modelID"`）、面板
-要拉的路由和面板本身。POST handler 发布 retained 帧，面板在收到
-`items-changed` 后重新拉取：
+`plugin.py` 注册一个内存 agent、面板要拉的路由和面板本身。这个 agent
+不写 `model`，因此继承会话模型——只有在有真实 id 时才写
+`model="providerID/modelID"`；字面占位符会让 agent 指向一个不存在的
+模型。POST handler 发布 retained 帧，面板在收到 `items-changed` 后重新
+拉取（帧的 kind 必须与 `data.refresh_on` 完全相等）：
 
 ```python
 def register(ctx):
     ctx.register_agent(AgentSpec(
         key="example-todo-helper", name="example-todo helper",
         posture="read_only", identity_md="# helper\n...",
-        model="provider/model-id",
     ))
 
     def list_items(request):
@@ -474,10 +628,13 @@ def register(ctx):
 
 ### 3. 看到面板
 
-重启 Nova 并新开会话。逻辑 slot `side-panel` 会映射到 GUI 的
+如果脚手架生成的目录不在 `$NOVA_HOME/plugins/<name>/` 下，先安装它——
+`nova plugins install <dir>`，或把目录复制到 `$NOVA_HOME/plugins/<name>/`——
+然后重启 Nova（跑 web server 时重启 `nova web`）并新开会话。面板会出现在
+GUI 右栏 / TUI 侧边栏。逻辑 slot `side-panel` 会映射到 GUI 的
 `gui-right-panel` 与 TUI 的 `sidebar-panel`，一次注册两端通用。脚手架自带
 `tests/test_plugin.py`：一个自包含示例，在 tmp home 里经 `PluginManager`
-加载插件并断言 contributions、路由与 agent。
+加载插件并断言 contributions（含面板的 actions）、路由、skill 与 agent。
 
 ### 4. 发布前检查
 
