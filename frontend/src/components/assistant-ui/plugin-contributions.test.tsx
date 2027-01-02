@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
 
-import { render, screen, waitFor } from "@testing-library/react";
+import {
+    act,
+    cleanup,
+    fireEvent,
+    render,
+    screen,
+    waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { fetchPluginContributions } from "../../lib/nova-api";
 import { useBackgroundTaskStore } from "../../stores/background-task-store";
 import { useConversationStore } from "../../stores/conversation-store";
+import { usePluginFrameStore } from "../../stores/plugin-frame-store";
 import type {
     NovaBackgroundTask,
     NovaPluginContribution,
@@ -18,6 +26,10 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("../../lib/nova-api", () => ({
     fetchPluginContributions: vi.fn(),
+    // Delegate to the stubbed global fetch so panel requests stay observable.
+    apiFetch: vi.fn((path: string, init?: RequestInit) =>
+        globalThis.fetch(path, init),
+    ),
     listMessagesPage: vi.fn(async () => ({ items: [], cursor: null })),
 }));
 
@@ -68,8 +80,26 @@ function seed(tasks: NovaBackgroundTask[]) {
     });
 }
 
+function jsonResponse(body: unknown, status = 200): Response {
+    return new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json" },
+    });
+}
+
+function stubFetch(
+    impl: (url: string, init?: RequestInit) => Promise<Response>,
+) {
+    const fetchMock = vi.fn(impl);
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+}
+
 afterEach(() => {
+    cleanup();
     vi.mocked(fetchPluginContributions).mockReset();
+    vi.unstubAllGlobals();
+    usePluginFrameStore.getState().clear();
     useBackgroundTaskStore.setState({ tasksById: {}, tasksBySession: {} });
 });
 
@@ -162,5 +192,210 @@ describe("PluginContributionsPanel", () => {
             expect(fetchPluginContributions).toHaveBeenCalledTimes(1),
         );
         expect(container.firstChild).toBeNull();
+    });
+
+    it("renders task-board from the logical side-panel slot", async () => {
+        vi.mocked(fetchPluginContributions).mockResolvedValue([
+            descriptor({ slot: "side-panel" }),
+        ]);
+        seed([task({ task_id: "t1", label: "Side lane" })]);
+        render(<PluginContributionsPanel />);
+
+        expect(await screen.findByText("Side lane")).toBeTruthy();
+    });
+
+    it("renders list rows and runs an item action once, then refetches", async () => {
+        vi.mocked(fetchPluginContributions).mockResolvedValue([
+            descriptor({
+                id: "list-1",
+                slot: "side-panel",
+                kind: "list",
+                data: { route: "/items" },
+                actions: [
+                    {
+                        id: "done",
+                        label: "Done",
+                        route: "/items/{item_id}/done",
+                        method: "POST",
+                        scope: "item",
+                    },
+                ],
+            }),
+        ]);
+        seed([]);
+        let getCount = 0;
+        const fetchMock = stubFetch(async (_url, init) => {
+            if (init?.method === "POST") return jsonResponse({});
+            getCount += 1;
+            return jsonResponse({
+                items: [
+                    {
+                        id: "42",
+                        title: getCount === 1 ? "First" : "First done",
+                        subtitle: "sub",
+                        status: "open",
+                    },
+                ],
+            });
+        });
+        render(<PluginContributionsPanel />);
+
+        expect(await screen.findByText("First")).toBeTruthy();
+        expect(screen.getByText("sub")).toBeTruthy();
+        expect(screen.getByText("open")).toBeTruthy();
+        expect(fetchMock).toHaveBeenCalledWith(
+            "/api/plugins/test-plugin/items?session_id=s1",
+            undefined,
+        );
+
+        fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+        expect(await screen.findByText("First done")).toBeTruthy();
+        const posts = fetchMock.mock.calls.filter(
+            ([, init]) => init?.method === "POST",
+        );
+        expect(posts).toHaveLength(1);
+        expect(posts[0][0]).toBe(
+            "/api/plugins/test-plugin/items/42/done?session_id=s1",
+        );
+        expect(getCount).toBe(2);
+    });
+
+    it("renders key-value rows", async () => {
+        vi.mocked(fetchPluginContributions).mockResolvedValue([
+            descriptor({
+                id: "kv-1",
+                kind: "key-value",
+                data: { route: "/meta" },
+            }),
+        ]);
+        seed([]);
+        stubFetch(async () =>
+            jsonResponse({
+                entries: [
+                    { key: "owner", value: "ada" },
+                    { key: "count", value: 3 },
+                ],
+            }),
+        );
+        render(<PluginContributionsPanel />);
+
+        expect(await screen.findByText("owner")).toBeTruthy();
+        expect(screen.getByText("ada")).toBeTruthy();
+        expect(screen.getByText("count")).toBeTruthy();
+        expect(screen.getByText("3")).toBeTruthy();
+    });
+
+    it("renders markdown text without creating a script element", async () => {
+        vi.mocked(fetchPluginContributions).mockResolvedValue([
+            descriptor({
+                id: "md-1",
+                kind: "markdown",
+                data: { route: "/notes" },
+            }),
+        ]);
+        seed([]);
+        stubFetch(async () =>
+            jsonResponse({
+                text: "# Hello\n\n<script>alert(1)</script>\n\nplain text",
+            }),
+        );
+        const { container } = render(<PluginContributionsPanel />);
+
+        expect(await screen.findByText("Hello")).toBeTruthy();
+        expect(screen.getByText(/plain text/)).toBeTruthy();
+        expect(container.querySelector("script")).toBeNull();
+    });
+
+    it("shows an error only in the failing panel", async () => {
+        vi.mocked(fetchPluginContributions).mockResolvedValue([
+            descriptor({
+                id: "bad-1",
+                kind: "list",
+                data: { route: "/bad" },
+            }),
+            descriptor({
+                id: "good-1",
+                kind: "list",
+                data: { route: "/good" },
+            }),
+        ]);
+        seed([]);
+        stubFetch(async (url) =>
+            url.includes("/bad")
+                ? jsonResponse({ detail: "boom" }, 500)
+                : jsonResponse({ items: [{ id: "1", title: "Kept" }] }),
+        );
+        render(<PluginContributionsPanel />);
+
+        expect(await screen.findByText("Kept")).toBeTruthy();
+        expect(
+            await screen.findByText(/plugins\.failedToLoad/),
+        ).toBeTruthy();
+        expect(
+            screen.getByRole("button", { name: "plugins.retry" }),
+        ).toBeTruthy();
+    });
+
+    it("refetches on a refresh_on plugin frame for any session", async () => {
+        vi.mocked(fetchPluginContributions).mockResolvedValue([
+            descriptor({
+                id: "list-refresh",
+                kind: "list",
+                data: { route: "/items", refresh_on: "items-changed" },
+            }),
+        ]);
+        seed([]);
+        let getCount = 0;
+        const fetchMock = stubFetch(async () => {
+            getCount += 1;
+            return jsonResponse({
+                items: [
+                    {
+                        id: "1",
+                        title: getCount === 1 ? "Before" : "After",
+                    },
+                ],
+            });
+        });
+        render(<PluginContributionsPanel />);
+
+        expect(await screen.findByText("Before")).toBeTruthy();
+        act(() => {
+            usePluginFrameStore.getState().applyPluginFrame({
+                type: "plugin",
+                pluginId: "test-plugin",
+                kind: "items-changed",
+                sessionId: "other-session",
+                data: {},
+            });
+        });
+        expect(await screen.findByText("After")).toBeTruthy();
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows loading, then the empty state", async () => {
+        vi.mocked(fetchPluginContributions).mockResolvedValue([
+            descriptor({
+                id: "list-empty",
+                kind: "list",
+                data: { route: "/items" },
+            }),
+        ]);
+        seed([]);
+        let resolveFetch: ((response: Response) => void) | undefined;
+        stubFetch(
+            () =>
+                new Promise<Response>((resolve) => {
+                    resolveFetch = resolve;
+                }),
+        );
+        render(<PluginContributionsPanel />);
+
+        expect(await screen.findByText("plugins.loading")).toBeTruthy();
+        act(() => {
+            resolveFetch?.(jsonResponse({ items: [] }));
+        });
+        expect(await screen.findByText("plugins.noItems")).toBeTruthy();
     });
 });

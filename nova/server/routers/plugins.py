@@ -4,16 +4,90 @@ from __future__ import annotations
 
 import inspect
 import logging
+import re
+from functools import lru_cache
 from typing import Any
+from urllib.parse import unquote
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+
+from nova.plugins.context import is_plugin_relative_route
 
 log = logging.getLogger(__name__)
 
 _PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 
 router = APIRouter()
+
+
+def _handler_positional_count(handler: Any) -> int:
+    """How many positional arguments *handler* declares.
+
+    Decided via ``inspect.signature`` so a handler's own ``TypeError``
+    propagates to the 500 path instead of triggering a second,
+    argument-less invocation. Handlers whose signature cannot be read
+    default to receiving the request (count 1); a ``*args``-only handler
+    likewise receives just the request.
+    """
+    try:
+        signature = inspect.signature(handler)
+    except (TypeError, ValueError):
+        return 1
+    count = sum(
+        1
+        for parameter in signature.parameters.values()
+        if parameter.kind
+        in {
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        }
+    )
+    if count == 0 and any(
+        parameter.kind is inspect.Parameter.VAR_POSITIONAL
+        for parameter in signature.parameters.values()
+    ):
+        return 1
+    return count
+
+
+_SEGMENT_PARAM_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)(?::[^}]+)?\}")
+
+
+@lru_cache(maxsize=256)
+def _compile_route_template(template: str) -> re.Pattern[str]:
+    parts: list[str] = []
+    for segment in template.split("/"):
+        match = _SEGMENT_PARAM_RE.fullmatch(segment)
+        if match:
+            parts.append(f"(?P<{match.group(1)}>[^/]+)")
+        else:
+            parts.append(re.escape(segment))
+    return re.compile("^" + "/".join(parts) + "$")
+
+
+def _match_route_template(template: str, wanted_path: str) -> dict[str, str] | None:
+    """Path params if *wanted_path* matches *template*, else None."""
+    match = _compile_route_template(template).match(wanted_path)
+    if match is None:
+        return None
+    return {name: unquote(value) for name, value in match.groupdict().items()}
+
+
+def _is_safe_dispatch(plugin_id: str, wanted_path: str) -> bool:
+    """Whether the dispatch path stays under /api/plugins/<plugin_id>/."""
+    if (
+        not plugin_id
+        or "/" in plugin_id
+        or "\\" in plugin_id
+        or unquote(plugin_id) in {"..", "."}
+    ):
+        return False
+    if "\\" in wanted_path or "//" in wanted_path:
+        return False
+    return all(
+        unquote(segment) not in {"..", "."} for segment in wanted_path.split("/")
+    )
 
 
 def _resolve_manager(request: Request) -> Any:
@@ -84,7 +158,10 @@ async def plugin_route_proxy(request: Request, plugin_id: str, path: str) -> Any
             log.warning("Plugin loading failed before route proxy", exc_info=True)
     routes_fn = getattr(manager, "routes", None)
     wanted_path = "/" + path
+    if not _is_safe_dispatch(plugin_id, wanted_path):
+        return JSONResponse({"detail": "plugin route not found"}, status_code=404)
     handler: Any = None
+    path_params: dict[str, str] = {}
     if callable(routes_fn):
         try:
             entries = routes_fn()
@@ -94,12 +171,18 @@ async def plugin_route_proxy(request: Request, plugin_id: str, path: str) -> Any
             log.warning("Plugin routes() failed", exc_info=True)
             entries = []
         for entry in entries or []:
+            template = entry.get("path")
             if (
-                entry.get("plugin") == plugin_id
-                and str(entry.get("method", "")).upper() == request.method
-                and entry.get("path") == wanted_path
+                entry.get("plugin") != plugin_id
+                or str(entry.get("method", "")).upper() != request.method
+                or not isinstance(template, str)
+                or not is_plugin_relative_route(template)
             ):
+                continue
+            matched = _match_route_template(template, wanted_path)
+            if matched is not None:
                 handler = entry.get("handler")
+                path_params = matched
                 break
     if handler is None or not callable(handler):
         return JSONResponse(
@@ -111,10 +194,23 @@ async def plugin_route_proxy(request: Request, plugin_id: str, path: str) -> Any
             },
             status_code=404,
         )
+    if path_params:
+        request.scope["path_params"] = {
+            **request.scope.get("path_params", {}),
+            **path_params,
+        }
+    session_id = request.query_params.get("session_id")
     try:
-        try:
+        request.state.plugin_session_id = session_id
+    except Exception:
+        log.debug("Stashing plugin_session_id on request state failed", exc_info=True)
+    try:
+        arity = _handler_positional_count(handler)
+        if arity >= 2:
+            result = handler(request, session_id)
+        elif arity == 1:
             result = handler(request)
-        except TypeError:
+        else:
             result = handler()
         if inspect.isawaitable(result):
             result = await result

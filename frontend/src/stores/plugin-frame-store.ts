@@ -13,6 +13,10 @@ export function pluginFrameKey(
 
 type PluginFrameStore = {
     dataByKey: Record<string, unknown>;
+    /** Per-key monotonic arrival counter; bumped on every applied frame,
+     * even when the payload is identical, so refresh_on subscribers can
+     * detect repeated frames by sequence rather than value. */
+    seqByKey: Record<string, number>;
     applyPluginFrame: (frame: PluginFrame) => void;
     replaceRetained: (frames: PluginFrame[]) => void;
     clear: () => void;
@@ -20,30 +24,43 @@ type PluginFrameStore = {
 
 export const usePluginFrameStore = create<PluginFrameStore>((set) => ({
     dataByKey: {},
+    seqByKey: {},
     applyPluginFrame: (frame) =>
-        set((state) => ({
-            dataByKey: {
-                ...state.dataByKey,
-                [pluginFrameKey(frame.pluginId, frame.kind, frame.sessionId)]:
-                    frame.data,
-            },
-        })),
+        set((state) => {
+            const key = pluginFrameKey(
+                frame.pluginId,
+                frame.kind,
+                frame.sessionId,
+            );
+            return {
+                dataByKey: { ...state.dataByKey, [key]: frame.data },
+                seqByKey: {
+                    ...state.seqByKey,
+                    [key]: (state.seqByKey[key] ?? 0) + 1,
+                },
+            };
+        }),
     /**
      * Replace everything from the events-stream connect snapshot, which is
      * the server's retained plugin truth. Rebuilding drops frames the server
      * has evicted since the last snapshot.
      */
     replaceRetained: (frames) =>
-        set(() => {
+        set((state) => {
             const dataByKey: Record<string, unknown> = {};
+            const seqByKey: Record<string, number> = {};
             for (const frame of frames) {
-                dataByKey[
-                    pluginFrameKey(frame.pluginId, frame.kind, frame.sessionId)
-                ] = frame.data;
+                const key = pluginFrameKey(
+                    frame.pluginId,
+                    frame.kind,
+                    frame.sessionId,
+                );
+                dataByKey[key] = frame.data;
+                seqByKey[key] = (state.seqByKey[key] ?? 0) + 1;
             }
-            return { dataByKey };
+            return { dataByKey, seqByKey };
         }),
-    clear: () => set({ dataByKey: {} }),
+    clear: () => set({ dataByKey: {}, seqByKey: {} }),
 }));
 
 /** The latest data published for one (plugin, kind, session), if any. */

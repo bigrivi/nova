@@ -234,6 +234,210 @@ async def test_endpoint_enabled_only_and_no_sensitive_settings(
     assert "options" not in response.text
 
 
+DATA_ACTIONS_PY = """\
+def register(ctx):
+    ctx.register_ui_panel(
+        client="both", slot="side-panel", order=10, kind="list",
+        panel_id="both-panel",
+        data={"route": "/items", "refresh_on": "items-changed"},
+        actions=[
+            {
+                "id": "done", "label": "Done",
+                "route": "/items/{item_id}/done", "method": "post",
+                "scope": "item",
+            },
+            {"id": "broken", "route": "/x", "method": "POST"},
+        ],
+    )
+    ctx.register_ui_panel(
+        client="gui", slot="gui-right-panel", order=20, kind="list",
+        panel_id="bad-data",
+        data={"route": "https://evil.example/items"},
+        actions=[
+            {"id": "x", "label": "X", "route": "../escape", "method": "GET"},
+        ],
+    )
+"""
+
+MANIFEST_DATA_ACTIONS = """
+
+[[contributions.ui]]
+id = "manifest-panel"
+client = "tui"
+slot = "sidebar-panel"
+kind = "list"
+data = {route = "/things", refresh_on = "things-changed"}
+actions = [
+    {id = "go", label = "Go", route = "/things/run", method = "GET"},
+]
+"""
+
+
+@pytest.mark.asyncio
+async def test_data_actions_round_trip_and_malformed_dropped(
+    _plugin_env: Path,
+) -> None:
+    _write_plugin(
+        _plugin_env,
+        "data-actions",
+        manifest_extra=MANIFEST_DATA_ACTIONS,
+        plugin_py=DATA_ACTIONS_PY,
+    )
+    await plugin_manager.ensure_plugins_loaded()
+
+    items = plugin_manager.get_shared().contributions()
+    both_panel = [i for i in items if i["id"] == "both-panel"]
+    assert [i["slot"] for i in both_panel] == ["gui-right-panel", "sidebar-panel"]
+    for item in both_panel:
+        assert item["data"] == {
+            "route": "/items",
+            "refresh_on": "items-changed",
+        }
+        assert item["actions"] == [
+            {
+                "id": "done",
+                "label": "Done",
+                "route": "/items/{item_id}/done",
+                "method": "POST",
+                "scope": "item",
+            }
+        ]
+
+    bad = next(i for i in items if i["id"] == "bad-data")
+    assert "data" not in bad
+    assert "actions" not in bad
+
+    manifest_panel = next(i for i in items if i["id"] == "manifest-panel")
+    assert manifest_panel["data"] == {
+        "route": "/things",
+        "refresh_on": "things-changed",
+    }
+    assert manifest_panel["actions"] == [
+        {
+            "id": "go",
+            "label": "Go",
+            "route": "/things/run",
+            "method": "GET",
+            "scope": "panel",
+        }
+    ]
+    json.dumps(items)
+
+
+def test_slot_normalization_matrix() -> None:
+    from nova.plugins.context import UiPanelSpec
+
+    manager = plugin_manager.PluginManager()
+    cases = [
+        ("both-side", "both", "side-panel"),
+        ("gui-side", "gui", "side-panel"),
+        ("tui-side", "tui", "side-panel"),
+        ("gui-legacy", "gui", "gui-right-panel"),
+        ("tui-legacy", "tui", "sidebar-panel"),
+        ("both-gui-legacy", "both", "gui-right-panel"),
+        ("both-tui-legacy", "both", "sidebar-panel"),
+        ("tui-composer", "tui", "composer-above"),
+        ("both-composer", "both", "composer-above"),
+        ("gui-unknown", "gui", "weird-slot"),
+    ]
+    manager._ui_panels = [
+        (
+            "plug",
+            UiPanelSpec(panel_id=panel_id, client=client, slot=slot, kind="list"),
+        )
+        for panel_id, client, slot in cases
+    ]
+    # Same id declared for gui and tui variants stays two items.
+    manager._ui_panels.append(
+        (
+            "plug",
+            UiPanelSpec(
+                panel_id="shared", client="gui", slot="side-panel", kind="list"
+            ),
+        )
+    )
+    manager._ui_panels.append(
+        (
+            "plug",
+            UiPanelSpec(
+                panel_id="shared", client="tui", slot="side-panel", kind="list"
+            ),
+        )
+    )
+
+    by_id: dict[str, list[tuple[str, str]]] = {}
+    for item in manager.contributions():
+        by_id.setdefault(str(item["id"]), []).append(
+            (str(item["client"]), str(item["slot"]))
+        )
+
+    assert by_id["both-side"] == [
+        ("both", "gui-right-panel"),
+        ("both", "sidebar-panel"),
+    ]
+    assert by_id["gui-side"] == [("gui", "gui-right-panel")]
+    assert by_id["tui-side"] == [("tui", "sidebar-panel")]
+    assert by_id["gui-legacy"] == [("gui", "gui-right-panel")]
+    assert by_id["tui-legacy"] == [("tui", "sidebar-panel")]
+    assert by_id["both-gui-legacy"] == [("both", "gui-right-panel")]
+    assert by_id["both-tui-legacy"] == [("both", "sidebar-panel")]
+    assert by_id["tui-composer"] == [("tui", "composer-above")]
+    assert by_id["both-composer"] == [("both", "composer-above")]
+    assert by_id["gui-unknown"] == [("gui", "weird-slot")]
+    assert by_id["shared"] == [
+        ("gui", "gui-right-panel"),
+        ("tui", "sidebar-panel"),
+    ]
+
+
+def test_register_ui_panel_data_actions_kwargs() -> None:
+    ctx = PluginContext()
+    spec = ctx.register_ui_panel(
+        client="both",
+        slot="side-panel",
+        order=10,
+        kind="list",
+        panel_id="kw",
+        data={"route": "/items", "refresh_on": 42, "extra": "dropped"},
+        actions=[
+            {
+                "id": "refresh",
+                "label": "Refresh",
+                "route": "/items",
+                "method": "get",
+            },
+            {
+                "id": "bad-scope",
+                "label": "Bad",
+                "route": "/items",
+                "method": "GET",
+                "scope": "session",
+            },
+        ],
+    )
+    assert spec.data == {"route": "/items"}
+    assert spec.actions == [
+        {
+            "id": "refresh",
+            "label": "Refresh",
+            "route": "/items",
+            "method": "GET",
+            "scope": "panel",
+        }
+    ]
+    # Legacy data-as-props alias still lands in props.
+    legacy = ctx.register_ui_panel(
+        client="gui",
+        slot="gui-right-panel",
+        order=10,
+        kind="board",
+        panel_id="legacy",
+        data={"note": "hi"},
+    )
+    assert legacy.props == {"note": "hi"}
+    assert legacy.data is None
+
+
 @pytest.mark.asyncio
 async def test_endpoint_returns_empty_without_context() -> None:
     from nova.server.routers.plugins import list_plugin_contributions

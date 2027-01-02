@@ -62,6 +62,8 @@ export function parsePluginFrame(raw: unknown): PluginFrame | null {
 
 export type PluginFrameState = {
     dataByKey: Record<string, unknown>;
+    /** Per-key arrival counter, bumped on every frame even if data is identical. */
+    seqByKey: Record<string, number>;
     applyPluginFrame: (frame: PluginFrame) => void;
     replaceRetained: (frames: PluginFrame[]) => void;
     clear: () => void;
@@ -69,24 +71,38 @@ export type PluginFrameState = {
 
 export const usePluginFrameStore = create<PluginFrameState>((set) => ({
     dataByKey: {},
+    seqByKey: {},
     applyPluginFrame: (frame) =>
-        set((state) => ({
-            dataByKey: {
-                ...state.dataByKey,
-                [pluginFrameKey(frame.pluginId, frame.kind, frame.sessionId)]:
-                    frame.data,
-            },
-        })),
-    replaceRetained: (frames) => {
-        const dataByKey: Record<string, unknown> = {};
-        for (const frame of frames) {
-            dataByKey[
-                pluginFrameKey(frame.pluginId, frame.kind, frame.sessionId)
-            ] = frame.data;
-        }
-        set({ dataByKey });
-    },
-    clear: () => set({ dataByKey: {} }),
+        set((state) => {
+            const key = pluginFrameKey(
+                frame.pluginId,
+                frame.kind,
+                frame.sessionId,
+            );
+            return {
+                dataByKey: { ...state.dataByKey, [key]: frame.data },
+                seqByKey: {
+                    ...state.seqByKey,
+                    [key]: (state.seqByKey[key] ?? 0) + 1,
+                },
+            };
+        }),
+    replaceRetained: (frames) =>
+        set((state) => {
+            const dataByKey: Record<string, unknown> = {};
+            const seqByKey: Record<string, number> = {};
+            for (const frame of frames) {
+                const key = pluginFrameKey(
+                    frame.pluginId,
+                    frame.kind,
+                    frame.sessionId,
+                );
+                dataByKey[key] = frame.data;
+                seqByKey[key] = (seqByKey[key] ?? state.seqByKey[key] ?? 0) + 1;
+            }
+            return { dataByKey, seqByKey };
+        }),
+    clear: () => set({ dataByKey: {}, seqByKey: {} }),
 }));
 
 /** The latest data published for one (plugin, kind, session), if any. */

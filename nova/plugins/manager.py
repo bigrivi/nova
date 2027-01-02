@@ -18,6 +18,7 @@ import re
 import time
 import tomllib
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
@@ -31,6 +32,8 @@ from nova.plugins.context import (
     RouteSpec,
     ToolSpec,
     UiPanelSpec,
+    sanitize_panel_actions,
+    sanitize_panel_data,
     validate_agent_spec,
 )
 from nova.settings import Settings, _load_config_payload, get_settings
@@ -51,6 +54,25 @@ def _memory_agents_enabled() -> bool:
     """
     raw = os.environ.get(_MEMORY_FLAG_ENV, "").strip().lower()
     return raw not in _MEMORY_DISABLED_VALUES
+
+
+def _body_hash(body: str) -> str:
+    """sha256 hex digest of *body* stripped, for seeded-file comparisons."""
+    return hashlib.sha256(body.strip().encode("utf-8")).hexdigest()
+
+
+@dataclass
+class _PluginSnapshot:
+    """One plugin's collected contributions from its last successful scan.
+
+    Kept so a plugin that fails to load on a later scan retains its
+    previous registrations instead of vanishing.
+    """
+
+    ctx: PluginContext
+    bundle_mcp: dict[str, dict]
+    is_bundle: bool
+    marker: str
 
 
 def _spec_fingerprint(spec: AgentSpec) -> str:
@@ -145,9 +167,21 @@ def _manifest_ui_panels(
                 order,
             )
             continue
-        props: object = entry["props"] if "props" in entry else entry.get("data")
+        # UiPanelSpec validates data/actions defensively (invalid shapes
+        # dropped with a warning, panel kept) and keeps the legacy
+        # data-as-props alias for entries without route/refresh_on keys.
+        spec = UiPanelSpec(
+            panel_id=panel_id,
+            client=client,
+            slot=slot,
+            order=order,
+            kind=kind,
+            props=entry.get("props"),
+            data=entry.get("data"),
+            actions=entry.get("actions"),
+        )
         try:
-            json.dumps(props)
+            json.dumps(spec.props)
         except (TypeError, ValueError):
             log.warning(
                 "Plugin '%s': skipping contributions.ui entry %r whose "
@@ -156,16 +190,7 @@ def _manifest_ui_panels(
                 panel_id,
             )
             continue
-        panels.append(
-            UiPanelSpec(
-                panel_id=panel_id,
-                client=client,
-                slot=slot,
-                order=order,
-                kind=kind,
-                props=props,
-            )
-        )
+        panels.append(spec)
     return panels
 
 
@@ -329,6 +354,11 @@ class PluginManager:
         # only: a restart re-baselines, so a spec changed while Nova was down
         # does not override a pin on the first load after restart.
         self._plugin_fingerprint_baseline: dict[str, str] = {}
+        # Last successful per-plugin contributions, keyed by plugin name.
+        # A plugin that fails a later scan reuses its snapshot; disabled or
+        # removed plugins are evicted from this dict on that scan.
+        self._previous_plugins: dict[str, _PluginSnapshot] = {}
+        self._agent_conflicts: list[dict[str, object]] = []
         register_memory_source(lambda: type(self).get_shared().memory_agents())
 
     @classmethod
@@ -371,6 +401,7 @@ class PluginManager:
                 )
 
     async def _scan(self) -> None:
+        before_contributions = self._serialized_contributions()
         settings = get_settings()
         home = settings.home
         disabled = _disabled_plugins(settings)
@@ -380,6 +411,24 @@ class PluginManager:
         pending_mcp: dict[str, dict] = {}
         pending_mcp_sources: dict[str, str] = {}
         pending_bundle: set[str] = set()
+        previous = self._previous_plugins
+        current: dict[str, _PluginSnapshot] = {}
+
+        def retain(name: str) -> _PluginSnapshot | None:
+            """Reuse *name*'s previous snapshot after a load failure.
+
+            Returns:
+                The snapshot from the previous successful scan, or None
+                for a never-loaded plugin. Its cleanups are dropped:
+                reload already ran them, so retained registrations must
+                not re-arm them.
+            """
+            snapshot = previous.get(name)
+            if snapshot is None:
+                return None
+            snapshot.ctx.cleanups = []
+            return snapshot
+
         if root.is_dir():
             for entry in sorted(root.iterdir()):
                 if not entry.is_dir():
@@ -388,6 +437,25 @@ class PluginManager:
                     continue
                 manifest = self._read_manifest(entry)
                 if manifest is None:
+                    # The manifest name is unreadable; the directory name
+                    # is the only key a previous snapshot can be found by.
+                    if entry.name not in disabled:
+                        snapshot = retain(entry.name)
+                        if snapshot is not None:
+                            contexts[entry.name] = snapshot.ctx
+                            current[entry.name] = snapshot
+                            markers.append(snapshot.marker)
+                            if snapshot.is_bundle:
+                                pending_bundle.add(entry.name)
+                            for server, config in snapshot.bundle_mcp.items():
+                                if server not in pending_mcp:
+                                    pending_mcp[server] = config
+                                    pending_mcp_sources[server] = entry.name
+                            log.warning(
+                                "Plugin '%s' failed to load; retaining "
+                                "previous registrations",
+                                entry.name,
+                            )
                     continue
                 name = str(manifest.get("name") or entry.name)
                 if name in disabled:
@@ -400,41 +468,90 @@ class PluginManager:
                 module_path = entry / "plugin.py"
                 bundle = False
                 bundle_mcp: dict[str, dict] = {}
+                ctx: PluginContext | None = None
+                failed = False
                 if module_path.is_file():
                     module = _load_module(name, module_path)
                     if module is None:
-                        continue
-                    register = getattr(module, "register", None)
-                    if not callable(register):
-                        log.warning(
-                            "Skipping plugin '%s': register(ctx) is missing", name
-                        )
-                        continue
-                    ctx = PluginContext(
-                        options=_plugin_options(manifest, settings, name)
-                    )
+                        failed = True
+                    else:
+                        register = getattr(module, "register", None)
+                        if not callable(register):
+                            log.warning(
+                                "Skipping plugin '%s': register(ctx) is missing",
+                                name,
+                            )
+                            failed = True
+                        else:
+                            candidate = PluginContext(
+                                options=_plugin_options(manifest, settings, name)
+                            )
+                            try:
+                                register(candidate)
+                            except Exception:
+                                log.warning(
+                                    "Skipping plugin '%s': register() raised",
+                                    name,
+                                    exc_info=True,
+                                )
+                                failed = True
+                            else:
+                                ctx = candidate
+                elif bundle_loader.is_bundle_dir(entry):
+                    bundle = True
                     try:
-                        register(ctx)
+                        ctx, bundle_mcp = bundle_loader.load_bundle(entry, name)
                     except Exception:
                         log.warning(
-                            "Skipping plugin '%s': register() raised",
+                            "Skipping plugin '%s': bundle load raised",
                             name,
                             exc_info=True,
                         )
-                        continue
-                elif bundle_loader.is_bundle_dir(entry):
-                    bundle = True
-                    ctx = PluginContext(
-                        options=_plugin_options(manifest, settings, name)
-                    )
-                    ctx, bundle_mcp = bundle_loader.load_bundle(entry, name)
+                        failed = True
                 else:
                     log.warning("Skipping plugin '%s': plugin.py is missing", name)
-                    continue
-                ctx.ui_panels = _merge_ui_panels(
-                    list(ctx.ui_panels), _manifest_ui_panels(manifest, name)
-                )
+                    failed = True
+                marker = ""
+                if failed or ctx is None:
+                    snapshot = retain(name)
+                    if snapshot is None:
+                        continue
+                    ctx = snapshot.ctx
+                    bundle_mcp = dict(snapshot.bundle_mcp)
+                    bundle = snapshot.is_bundle
+                    marker = snapshot.marker
+                    log.warning(
+                        "Plugin '%s' failed to load; retaining previous "
+                        "registrations",
+                        name,
+                    )
+                else:
+                    ctx.ui_panels = _merge_ui_panels(
+                        list(ctx.ui_panels), _manifest_ui_panels(manifest, name)
+                    )
+                    version = str(manifest.get("version") or "0")
+                    try:
+                        mtime_toml = int((entry / "plugin.toml").stat().st_mtime)
+                    except OSError:
+                        mtime_toml = 0
+                    if bundle:
+                        mtime_py = bundle_loader.bundle_mtime(entry)
+                    else:
+                        try:
+                            mtime_py = int((entry / "plugin.py").stat().st_mtime)
+                        except OSError:
+                            mtime_py = 0
+                    marker = f"{name}@{version}:{mtime_toml}:{mtime_py}"
                 contexts[name] = ctx
+                current[name] = _PluginSnapshot(
+                    ctx=ctx,
+                    bundle_mcp=dict(bundle_mcp),
+                    is_bundle=bundle,
+                    marker=marker,
+                )
+                markers.append(marker)
+                if bundle:
+                    pending_bundle.add(name)
                 for server, config in bundle_mcp.items():
                     if server in pending_mcp:
                         log.warning(
@@ -446,21 +563,7 @@ class PluginManager:
                         continue
                     pending_mcp[server] = config
                     pending_mcp_sources[server] = name
-                version = str(manifest.get("version") or "0")
-                try:
-                    mtime_toml = int((entry / "plugin.toml").stat().st_mtime)
-                except OSError:
-                    mtime_toml = 0
-                if bundle:
-                    mtime_py = bundle_loader.bundle_mtime(entry)
-                else:
-                    try:
-                        mtime_py = int((entry / "plugin.py").stat().st_mtime)
-                    except OSError:
-                        mtime_py = 0
-                markers.append(f"{name}@{version}:{mtime_toml}:{mtime_py}")
-                if bundle:
-                    pending_bundle.add(name)
+        self._previous_plugins = current
         self._marker = ",".join(sorted(markers))
         if disabled:
             self._marker += "|disabled:" + ",".join(sorted(disabled))
@@ -476,8 +579,14 @@ class PluginManager:
         self._mcp_servers = pending_mcp
         self._mcp_sources = pending_mcp_sources
         self._bundle_plugins = pending_bundle
-        for name, ctx in contexts.items():
-            await self._seed(name, ctx, bundle=name in pending_bundle)
+        self._agent_conflicts = []
+        # Plugin-id order makes the lexicographically smallest plugin win
+        # agent-key conflicts regardless of directory/scan order.
+        for name in sorted(contexts):
+            await self._seed(name, contexts[name], bundle=name in pending_bundle)
+        after_items = self.contributions()
+        if self._serialize_contributions(after_items) != before_contributions:
+            self._publish_contributions_changed(len(after_items))
 
     def _memory_agents_for(
         self,
@@ -485,15 +594,21 @@ class PluginManager:
         ctx: PluginContext,
         owned_paths: set[Path],
         home: Path,
+        seed_hashes: dict[str, str],
     ) -> tuple[list[str], list[str], list[str]]:
         """Register memory specs and migrate v1 seeded files.
 
-        A sidecar-owned seeded file whose body still equals the spec and
-        whose frontmatter carries no keys beyond what seeding emits is
+        A sidecar-owned seeded file whose body still equals the seed body
+        and whose frontmatter carries no keys beyond what seeding emits is
         deleted (the memory spec takes over; the key stays in the seeded
-        list). Any other existing user file is adopted as a user overlay:
-        never deleted, recorded in the adopted list, and still registered
-        (catalog priority user > plugin makes the file win).
+        list). When *seed_hashes* records the hash ``_seed`` stored at
+        seed time, the comparison is against that hash, never against the
+        current spec, so a plugin update does not orphan an untouched
+        seed file. Pre-existing sidecars without a recorded hash fall
+        back to comparing against the current spec. Any other existing
+        user file is adopted as a user overlay: never deleted, recorded
+        in the adopted list, and still registered (catalog priority
+        user > plugin makes the file win).
 
         Returns:
             ``(seeded_files, seeded_agents, adopted_agents)`` for the sidecar.
@@ -549,11 +664,13 @@ class PluginManager:
                         extra_keys = set(frontmatter) - _SEED_FRONTMATTER_KEYS
                     except (OSError, ValueError):
                         extra_keys = {""}
-                    pure = (
-                        not extra_keys
-                        and read_identity_body(user_file).strip()
-                        == spec.identity_md.strip()
-                    )
+                    body = read_identity_body(user_file)
+                    recorded_hash = seed_hashes.get(spec.key)
+                    if recorded_hash is not None:
+                        untouched = _body_hash(body) == recorded_hash
+                    else:
+                        untouched = body.strip() == spec.identity_md.strip()
+                    pure = not extra_keys and untouched
                 if pure:
                     user_file.unlink(missing_ok=True)
                     try:
@@ -564,14 +681,38 @@ class PluginManager:
                     seeded_agents.append(spec.key)
                 elif spec.key not in adopted_agents:
                     adopted_agents.append(spec.key)
+            # Preserve a hash recorded at seed time; only fill in a
+            # missing one so future scans compare against the seed body.
+            seed_hashes.setdefault(spec.key, _body_hash(spec.identity_md))
             fingerprint = _spec_fingerprint(spec)
             if spec.key in self._memory_registry:
+                winner = self._memory_registry[spec.key][0]
                 log.warning(
-                    "Plugin '%s': agent '%s' already provided by '%s'; skipping",
+                    "Plugin '%s': agent '%s' already provided by "
+                    "'%s'; skipping",
                     plugin_name,
                     spec.key,
-                    self._memory_registry[spec.key][0],
+                    winner,
                 )
+                if plugin_name != winner:
+                    entry: dict[str, object] | None = None
+                    for conflict in self._agent_conflicts:
+                        if (
+                            conflict.get("key") == spec.key
+                            and conflict.get("winner") == winner
+                        ):
+                            entry = conflict
+                            break
+                    if entry is None:
+                        entry = {
+                            "key": spec.key,
+                            "winner": winner,
+                            "losers": [],
+                        }
+                        self._agent_conflicts.append(entry)
+                    losers = entry.get("losers")
+                    if isinstance(losers, list) and plugin_name not in losers:
+                        losers.append(plugin_name)
                 continue
             self._memory_registry[spec.key] = (
                 plugin_name,
@@ -617,6 +758,26 @@ class PluginManager:
                 }
             )
         return agents
+
+    def agent_conflicts(self) -> list[dict[str, object]]:
+        """Agent-key conflicts recorded during the last scan.
+
+        Returns:
+            Dicts with ``key``, ``winner`` (the plugin whose agent was
+            registered) and ``losers`` (plugins whose registration of the
+            same key was skipped). Empty when there were no conflicts.
+        """
+        conflicts: list[dict[str, object]] = []
+        for entry in self._agent_conflicts:
+            losers = entry.get("losers")
+            conflicts.append(
+                {
+                    "key": entry.get("key"),
+                    "winner": entry.get("winner"),
+                    "losers": list(losers) if isinstance(losers, list) else [],
+                }
+            )
+        return conflicts
 
     def plugin_fingerprint_changed(self, key: str, fingerprint: str) -> bool:
         """Whether *fingerprint* differs from the first-seen baseline for *key*.
@@ -679,6 +840,7 @@ class PluginManager:
         sidecar_path = home / "plugins" / ".seeded" / f"{plugin_name}.json"
         owned_files: list[str] = []
         owned_agents: list[str] = []
+        seed_hashes: dict[str, str] = {}
         if sidecar_path.is_file():
             try:
                 previous = json.loads(sidecar_path.read_text(encoding="utf-8"))
@@ -699,6 +861,13 @@ class PluginManager:
                         for key in raw_agents
                         if isinstance(key, str) and key.strip()
                     ]
+                raw_hashes = previous.get("seed_hashes")
+                if isinstance(raw_hashes, dict):
+                    seed_hashes = {
+                        str(key): value
+                        for key, value in raw_hashes.items()
+                        if isinstance(key, str) and isinstance(value, str) and value
+                    }
         owned_paths = {
             (
                 Path(entry).parent if Path(entry).name == "IDENTITY.md" else Path(entry)
@@ -741,6 +910,10 @@ class PluginManager:
                         seeded_files.append(existing_file)
                     if spec.key not in seeded_agents:
                         seeded_agents.append(spec.key)
+                    seed_hashes[spec.key] = _body_hash(spec.identity_md)
+                seed_hashes.setdefault(
+                    spec.key, _body_hash(read_identity_body(existing.source_path))
+                )
                 continue
             mode = spec.mode if spec.mode in {"primary", "subagent"} else "subagent"
             if mode != spec.mode:
@@ -764,9 +937,10 @@ class PluginManager:
                 seeded_files.append(path_str)
             if spec.key not in seeded_agents:
                 seeded_agents.append(spec.key)
+            seed_hashes[spec.key] = _body_hash(spec.identity_md)
         if memory_mode:
             seeded_files, seeded_agents, adopted_agents = self._memory_agents_for(
-                plugin_name, ctx, owned_paths, home
+                plugin_name, ctx, owned_paths, home, seed_hashes
             )
         roots: list[Path] = []
         for skill in ctx.skills:
@@ -839,6 +1013,7 @@ class PluginManager:
             sidecar_payload: dict[str, object] = {
                 "agents": seeded_agents,
                 "agent_files": seeded_files,
+                "seed_hashes": dict(seed_hashes),
                 "skills": [s.name for s in ctx.skills],
             }
             if memory_mode:
@@ -875,6 +1050,46 @@ class PluginManager:
     def is_bundle_plugin(self, name: str) -> bool:
         return name in self._bundle_plugins
 
+    @staticmethod
+    def _serialize_contributions(items: list[dict[str, object]]) -> str:
+        """Stable serialization of a contributions list, for change detection."""
+        try:
+            return json.dumps(items, sort_keys=True, ensure_ascii=False)
+        except (TypeError, ValueError):
+            return repr(items)
+
+    def _serialized_contributions(self) -> str:
+        return self._serialize_contributions(self.contributions())
+
+    def _publish_contributions_changed(self, count: int) -> None:
+        """Best-effort ``contributions-changed`` frame on the event bus."""
+        bus = self._resolve_event_bus()
+        if bus is None:
+            return
+        try:
+            bus.publish_plugin(  # type: ignore[attr-defined]
+                "nova", "contributions-changed", {"count": count}, retained=False
+            )
+        except Exception:
+            log.debug("Publishing contributions-changed frame failed", exc_info=True)
+
+    @staticmethod
+    def _normalized_slots(client: str, slot: str) -> list[str]:
+        """Expand the logical ``side-panel`` slot to concrete client slots.
+
+        gui/both + side-panel|gui-right-panel -> gui-right-panel;
+        tui/both + side-panel|sidebar-panel -> sidebar-panel. A ``both``
+        panel on the logical slot therefore emits one item per client
+        surface. Every other slot (including composer-above) passes
+        through unchanged, one item.
+        """
+        slots: list[str] = []
+        if client in {"gui", "both"} and slot in {"side-panel", "gui-right-panel"}:
+            slots.append("gui-right-panel")
+        if client in {"tui", "both"} and slot in {"side-panel", "sidebar-panel"}:
+            slots.append("sidebar-panel")
+        return slots or [slot]
+
     def contributions(self) -> list[dict[str, object]]:
         """JSON-serializable UI panel descriptors for loaded (enabled)
         plugins only. Descriptors only -- plugin options/settings (above
@@ -893,17 +1108,25 @@ class PluginManager:
                         spec.panel_id or spec.id,
                     )
                     continue
-            items.append(
-                {
+            client = spec.client or "both"
+            label = repr(spec.panel_id or spec.id)
+            panel_data = sanitize_panel_data(spec.data, label)
+            panel_actions = sanitize_panel_actions(spec.actions, label)
+            for slot in self._normalized_slots(client, spec.slot):
+                item: dict[str, object] = {
                     "plugin": plugin_name,
                     "id": spec.panel_id or spec.id,
-                    "client": spec.client or "both",
-                    "slot": spec.slot,
+                    "client": client,
+                    "slot": slot,
                     "order": spec.order,
                     "kind": spec.kind,
                     "props": props,
                 }
-            )
+                if panel_data is not None:
+                    item["data"] = dict(panel_data)
+                if panel_actions is not None:
+                    item["actions"] = [dict(a) for a in panel_actions]
+                items.append(item)
         return items
 
     def _resolve_event_bus(self) -> object | None:

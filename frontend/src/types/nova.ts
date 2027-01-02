@@ -562,6 +562,21 @@ export type NovaPlan = {
     steps: NovaPlanStep[];
 };
 
+/** Data source for a generic plugin panel: plugin-relative proxy route. */
+export type NovaPluginContributionData = {
+    route: string;
+    refresh_on?: string;
+};
+
+/** One action a generic plugin panel can run through the proxy. */
+export type NovaPluginContributionAction = {
+    id: string;
+    label: string;
+    route: string;
+    method: string;
+    scope?: string;
+};
+
 /** One plugin UI descriptor from `GET /api/plugins/contributions`. */
 export type NovaPluginContribution = {
     plugin: string;
@@ -571,6 +586,8 @@ export type NovaPluginContribution = {
     order: number;
     kind: string;
     props?: Record<string, unknown>;
+    data?: NovaPluginContributionData;
+    actions?: NovaPluginContributionAction[];
 };
 
 export type NovaStreamEvent = {

@@ -251,7 +251,10 @@ export async function fetchAppVersion(): Promise<string | null> {
     }
 }
 
-async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+export async function apiFetch(
+    path: string,
+    init?: RequestInit,
+): Promise<Response> {
     const authHeader = getAuthHeader();
     let headers: HeadersInit | undefined = init?.headers;
     if (Object.keys(authHeader).length > 0) {

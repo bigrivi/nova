@@ -1,8 +1,9 @@
 /** Plugin contributions from GET /api/plugins/contributions.
  *
- *  Phase 1 fetches once at startup. Only descriptors the TUI can render
- *  survive parsing: client both|tui, a known panel slot, and the built-in
- *  "task-board" kind; everything else is skipped silently.
+ *  Only descriptors the TUI can render survive parsing: client both|tui, a
+ *  known panel slot (the logical "side-panel" maps to sidebar-panel), and a
+ *  known kind (task-board, list, key-value, markdown). Malformed data or
+ *  actions entries are dropped without dropping the contribution.
  */
 import {
     TUI_COMPOSER_ABOVE_SLOT,
@@ -12,23 +13,90 @@ import { createElement } from "react";
 
 import { request } from "../api/client.ts";
 import { SubagentBoard } from "../components/SubagentBoard.tsx";
+import { PluginKeyValuePanel } from "../components/PluginKeyValuePanel.tsx";
+import { PluginListPanel } from "../components/PluginListPanel.tsx";
+import { PluginMarkdownPanel } from "../components/PluginMarkdownPanel.tsx";
 import { registerSlot } from "../plugins/registry.ts";
 import type { TuiPanelSlotKind } from "../plugins/types.ts";
+
+export type PluginContributionData = {
+    route: string;
+    refresh_on?: string;
+};
+
+export type PluginContributionAction = {
+    id: string;
+    label: string;
+    route: string;
+    method: string;
+    scope?: string;
+};
+
+export type PluginContributionKind =
+    | "task-board"
+    | "list"
+    | "key-value"
+    | "markdown";
 
 export type PluginContribution = {
     plugin: string;
     id: string;
     slot: TuiPanelSlotKind;
     order: number;
-    kind: "task-board";
+    kind: PluginContributionKind;
     props: Record<string, unknown>;
+    data?: PluginContributionData;
+    actions?: PluginContributionAction[];
 };
 
-const PANEL_SLOTS = new Set<string>([
-    TUI_SIDEBAR_PANEL_SLOT,
-    TUI_COMPOSER_ABOVE_SLOT,
+const PANEL_SLOTS = new Map<string, TuiPanelSlotKind>([
+    [TUI_SIDEBAR_PANEL_SLOT, TUI_SIDEBAR_PANEL_SLOT],
+    [TUI_COMPOSER_ABOVE_SLOT, TUI_COMPOSER_ABOVE_SLOT],
+    ["side-panel", TUI_SIDEBAR_PANEL_SLOT],
 ]);
 const TUI_CLIENTS = new Set<string>(["both", "tui"]);
+const KINDS = new Set<string>(["task-board", "list", "key-value", "markdown"]);
+
+function parseData(raw: unknown): PluginContributionData | undefined {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+        return undefined;
+    }
+    const record = raw as Record<string, unknown>;
+    if (typeof record.route !== "string" || !record.route) return undefined;
+    const data: PluginContributionData = { route: record.route };
+    if (typeof record.refresh_on === "string" && record.refresh_on) {
+        data.refresh_on = record.refresh_on;
+    }
+    return data;
+}
+
+function parseActions(raw: unknown): PluginContributionAction[] | undefined {
+    if (!Array.isArray(raw)) return undefined;
+    const actions: PluginContributionAction[] = [];
+    for (const entry of raw) {
+        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+            continue;
+        }
+        const record = entry as Record<string, unknown>;
+        if (
+            typeof record.id !== "string" || !record.id ||
+            typeof record.label !== "string" || !record.label ||
+            typeof record.route !== "string" || !record.route ||
+            typeof record.method !== "string" || !record.method
+        ) {
+            continue;
+        }
+        const action: PluginContributionAction = {
+            id: record.id,
+            label: record.label,
+            route: record.route,
+            method: record.method,
+            ...(typeof record.scope === "string" ? { scope: record.scope } : {}),
+        };
+        actions.push(action);
+    }
+    return actions.length > 0 ? actions : undefined;
+}
 
 /** Usable TUI contributions from a raw payload, unknown entries dropped. */
 export function parsePluginContributions(raw: unknown): PluginContribution[] {
@@ -43,18 +111,24 @@ export function parsePluginContributions(raw: unknown): PluginContribution[] {
         if (typeof plugin !== "string" || !plugin) continue;
         if (typeof id !== "string" || !id) continue;
         if (typeof client !== "string" || !TUI_CLIENTS.has(client)) continue;
-        if (typeof slot !== "string" || !PANEL_SLOTS.has(slot)) continue;
-        if (kind !== "task-board") continue;
+        if (typeof slot !== "string") continue;
+        const panelSlot = PANEL_SLOTS.get(slot);
+        if (panelSlot === undefined) continue;
+        if (typeof kind !== "string" || !KINDS.has(kind)) continue;
+        const data = parseData(record.data);
+        const actions = parseActions(record.actions);
         contributions.push({
             plugin,
             id,
-            slot: slot as TuiPanelSlotKind,
+            slot: panelSlot,
             order: typeof order === "number" && Number.isFinite(order) ? order : 0,
-            kind,
+            kind: kind as PluginContributionKind,
             props:
                 props !== null && typeof props === "object" && !Array.isArray(props)
                     ? (props as Record<string, unknown>)
                     : {},
+            ...(data ? { data } : {}),
+            ...(actions ? { actions } : {}),
         });
     }
     return contributions;
@@ -71,18 +145,45 @@ export async function getPluginContributions(): Promise<PluginContribution[]> {
 export function registerPluginContributions(
     contributions: PluginContribution[],
 ): Array<() => void> {
-    return contributions.map((contribution) =>
-        registerSlot(
+    return contributions.map((contribution) => {
+        const title =
+            typeof contribution.props.title === "string"
+                ? contribution.props.title
+                : contribution.id;
+        return registerSlot(
             contribution.slot,
-            (context) =>
-                createElement(SubagentBoard, {
+            (context) => {
+                if (contribution.kind === "task-board") {
+                    return createElement(SubagentBoard, {
+                        sessionId: context.sessionId,
+                    });
+                }
+                const shared = {
+                    plugin: contribution.plugin,
+                    title,
+                    data: contribution.data,
+                    actions: contribution.actions,
                     sessionId: context.sessionId,
-                }),
+                };
+                if (contribution.kind === "list") {
+                    return createElement(PluginListPanel, shared);
+                }
+                if (contribution.kind === "key-value") {
+                    return createElement(PluginKeyValuePanel, shared);
+                }
+                return createElement(PluginMarkdownPanel, {
+                    ...shared,
+                    text:
+                        typeof contribution.props.text === "string"
+                            ? contribution.props.text
+                            : undefined,
+                });
+            },
             {
                 pluginId: contribution.plugin,
                 id: contribution.id,
                 order: contribution.order,
             },
-        ),
-    );
+        );
+    });
 }

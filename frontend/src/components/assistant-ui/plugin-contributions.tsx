@@ -6,16 +6,28 @@ import {
     Loader2Icon,
     XCircleIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import {
+    Component,
+    type ReactNode,
+    useEffect,
+    useMemo,
+    useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
+import { MarkdownBody } from "@/components/assistant-ui/markdown-text";
 import { fetchPluginContributions } from "@/lib/nova-api";
+import {
+    usePluginContributionData,
+    type PluginContributionDataState,
+} from "@/lib/plugin-data";
 import { useBackgroundTaskStore } from "@/stores/background-task-store";
 import { useConversationStore } from "@/stores/conversation-store";
 import type {
     NovaBackgroundTask,
     NovaBackgroundTaskStatus,
     NovaPluginContribution,
+    NovaPluginContributionAction,
 } from "@/types/nova";
 
 const KNOWN_STATUSES = new Set<string>([
@@ -26,6 +38,15 @@ const KNOWN_STATUSES = new Set<string>([
     "cancelled",
     "timed_out",
     "interrupted",
+]);
+
+/** Right-column slots: logical "side-panel" and the legacy GUI slot. */
+const SIDE_PANEL_SLOTS = new Set<string>(["side-panel", GUI_RIGHT_PANEL_SLOT]);
+const KNOWN_KINDS = new Set<string>([
+    "task-board",
+    "list",
+    "key-value",
+    "markdown",
 ]);
 
 function stringField(
@@ -128,12 +149,434 @@ function TaskBoard({ tasks }: { tasks: NovaBackgroundTask[] }) {
     );
 }
 
+/** Escape angle brackets so raw HTML never becomes markup (as in the TUI). */
+function escapeHtmlAngles(text: string): string {
+    return text.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function textValue(item: Record<string, unknown>, ...keys: string[]): string {
+    for (const key of keys) {
+        const value = item[key];
+        if (typeof value === "string" && value) return value;
+        if (typeof value === "number" || typeof value === "boolean") {
+            return String(value);
+        }
+    }
+    return "";
+}
+
+function parseListItems(payload: unknown): Record<string, unknown>[] {
+    if (!isRecord(payload) || !Array.isArray(payload.items)) return [];
+    return payload.items.filter(isRecord);
+}
+
+function parseKeyValueEntries(
+    payload: unknown,
+): Array<{ key: string; value: string }> {
+    if (!isRecord(payload) || !Array.isArray(payload.entries)) return [];
+    const entries: Array<{ key: string; value: string }> = [];
+    for (const entry of payload.entries) {
+        if (!isRecord(entry) || typeof entry.key !== "string") continue;
+        const value = entry.value;
+        entries.push({
+            key: entry.key,
+            value:
+                typeof value === "string"
+                    ? value
+                    : value === null || value === undefined
+                      ? ""
+                      : typeof value === "object"
+                        ? JSON.stringify(value)
+                        : String(value),
+        });
+    }
+    return entries;
+}
+
+function parseMarkdownText(payload: unknown): string {
+    return isRecord(payload) && typeof payload.text === "string"
+        ? payload.text
+        : "";
+}
+
+function validActions(
+    descriptor: NovaPluginContribution,
+): NovaPluginContributionAction[] {
+    if (!Array.isArray(descriptor.actions)) return [];
+    return descriptor.actions.filter(
+        (action) =>
+            isRecord(action) &&
+            typeof action.id === "string" &&
+            action.id !== "" &&
+            typeof action.label === "string" &&
+            action.label !== "" &&
+            typeof action.route === "string" &&
+            action.route !== "" &&
+            typeof action.method === "string" &&
+            action.method !== "",
+    );
+}
+
+function panelTitle(descriptor: NovaPluginContribution): string {
+    return stringField(descriptor.props, "title") || descriptor.id;
+}
+
+/** One broken panel must not take its siblings down with it. */
+class PluginPanelErrorBoundary extends Component<
+    { fallbackLabel: string; children: ReactNode },
+    { failed: boolean }
+> {
+    state = { failed: false };
+
+    static getDerivedStateFromError(): { failed: boolean } {
+        return { failed: true };
+    }
+
+    componentDidCatch(error: unknown): void {
+        console.error("plugin panel failed to render", error);
+    }
+
+    render(): ReactNode {
+        if (this.state.failed) {
+            return (
+                <section
+                    data-slot="plugin-panel-error"
+                    className="rounded-lg border border-border bg-card p-3 text-sm text-muted-foreground"
+                >
+                    {this.props.fallbackLabel}
+                </section>
+            );
+        }
+        return this.props.children;
+    }
+}
+
+function PanelShell({
+    descriptor,
+    children,
+}: {
+    descriptor: NovaPluginContribution;
+    children: ReactNode;
+}) {
+    return (
+        <section
+            data-slot={`plugin-${descriptor.kind}`}
+            data-plugin={descriptor.plugin}
+            data-plugin-id={descriptor.id}
+            className="rounded-lg border border-border bg-card p-3 shadow-[0_1px_2px_rgba(20,20,18,0.04),0_8px_20px_rgba(20,20,18,0.05)]"
+        >
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {panelTitle(descriptor)}
+            </h3>
+            <div className="mt-2">{children}</div>
+        </section>
+    );
+}
+
+function DataStateView({
+    state,
+    actionError,
+    children,
+}: {
+    state: PluginContributionDataState;
+    actionError: string | null;
+    children: ReactNode;
+}) {
+    const { t } = useTranslation();
+    if (state.status === "loading") {
+        return (
+            <p className="text-sm text-muted-foreground">
+                {t("plugins.loading")}
+            </p>
+        );
+    }
+    if (state.status === "error") {
+        return (
+            <div className="text-sm">
+                <p className="text-danger">
+                    {t("plugins.failedToLoad")}
+                    {state.error ? `: ${state.error}` : ""}
+                </p>
+                <button
+                    type="button"
+                    onClick={() => state.refetch()}
+                    className="mt-2 rounded-md border border-border px-2 py-1 text-xs hover:bg-muted"
+                >
+                    {t("plugins.retry")}
+                </button>
+            </div>
+        );
+    }
+    return (
+        <>
+            {actionError ? (
+                <p className="mb-2 text-sm text-danger">{actionError}</p>
+            ) : null}
+            {children}
+        </>
+    );
+}
+
+function PanelActions({
+    actions,
+    busyId,
+    onRun,
+}: {
+    actions: NovaPluginContributionAction[];
+    busyId: string | null;
+    onRun: (action: NovaPluginContributionAction) => void;
+}) {
+    if (actions.length === 0) return null;
+    return (
+        <div className="mt-2 flex flex-wrap gap-2">
+            {actions.map((action) => (
+                <button
+                    key={action.id}
+                    type="button"
+                    disabled={busyId !== null}
+                    onClick={() => onRun(action)}
+                    className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+                >
+                    {action.label}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+function useRunAction(state: PluginContributionDataState) {
+    const [busyId, setBusyId] = useState<string | null>(null);
+    const [actionError, setActionError] = useState<string | null>(null);
+    const run = (
+        action: NovaPluginContributionAction,
+        item?: Record<string, unknown>,
+    ) => {
+        if (busyId !== null) return;
+        setBusyId(action.id);
+        setActionError(null);
+        void state
+            .runAction(action, item)
+            .catch((err: unknown) => {
+                setActionError(
+                    err instanceof Error ? err.message : String(err),
+                );
+            })
+            .finally(() => setBusyId(null));
+    };
+    return { busyId, actionError, run };
+}
+
+function ListPanel({
+    descriptor,
+    sessionId,
+}: {
+    descriptor: NovaPluginContribution;
+    sessionId: string | null;
+}) {
+    const { t } = useTranslation();
+    const state = usePluginContributionData(descriptor, sessionId);
+    const { busyId, actionError, run } = useRunAction(state);
+    const items = parseListItems(state.data);
+    const actions = validActions(descriptor);
+    const itemActions = actions.filter((a) => a.scope === "item");
+    const panelActions = actions.filter((a) => a.scope !== "item");
+    return (
+        <PanelShell descriptor={descriptor}>
+            <DataStateView state={state} actionError={actionError}>
+                {items.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                        {t("plugins.noItems")}
+                    </p>
+                ) : (
+                    <ul className="space-y-2">
+                        {items.map((item, index) => {
+                            const rowId =
+                                typeof item.id === "string" ||
+                                typeof item.id === "number"
+                                    ? String(item.id)
+                                    : String(index);
+                            const heading =
+                                textValue(item, "title", "label", "name", "id") ||
+                                "Untitled";
+                            const subtitle = textValue(
+                                item,
+                                "subtitle",
+                                "description",
+                            );
+                            const status = textValue(item, "status", "state");
+                            return (
+                                <li
+                                    key={rowId}
+                                    data-item-id={item.id !== undefined ? String(item.id) : undefined}
+                                    className="text-sm"
+                                >
+                                    <span className="flex items-start gap-2">
+                                        <span className="min-w-0 flex-1">
+                                            <span className="block break-words">
+                                                {heading}
+                                            </span>
+                                            {subtitle ? (
+                                                <span className="block truncate text-xs text-muted-foreground">
+                                                    {subtitle}
+                                                </span>
+                                            ) : null}
+                                        </span>
+                                        {status ? (
+                                            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                                                {status}
+                                            </span>
+                                        ) : null}
+                                    </span>
+                                    {itemActions.length > 0 ? (
+                                        <span className="mt-1 flex flex-wrap gap-2">
+                                            {itemActions.map((action) => (
+                                                <button
+                                                    key={action.id}
+                                                    type="button"
+                                                    disabled={busyId !== null}
+                                                    onClick={() =>
+                                                        run(action, item)
+                                                    }
+                                                    className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+                                                >
+                                                    {action.label}
+                                                </button>
+                                            ))}
+                                        </span>
+                                    ) : null}
+                                </li>
+                            );
+                        })}
+                    </ul>
+                )}
+                <PanelActions
+                    actions={panelActions}
+                    busyId={busyId}
+                    onRun={(action) => run(action)}
+                />
+            </DataStateView>
+        </PanelShell>
+    );
+}
+
+function KeyValuePanel({
+    descriptor,
+    sessionId,
+}: {
+    descriptor: NovaPluginContribution;
+    sessionId: string | null;
+}) {
+    const { t } = useTranslation();
+    const state = usePluginContributionData(descriptor, sessionId);
+    const { busyId, actionError, run } = useRunAction(state);
+    const entries = parseKeyValueEntries(state.data);
+    const panelActions = validActions(descriptor).filter(
+        (a) => a.scope !== "item",
+    );
+    return (
+        <PanelShell descriptor={descriptor}>
+            <DataStateView state={state} actionError={actionError}>
+                {entries.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                        {t("plugins.noEntries")}
+                    </p>
+                ) : (
+                    <dl className="space-y-1 text-sm">
+                        {entries.map((entry) => (
+                            <div
+                                key={entry.key}
+                                className="flex items-baseline gap-2"
+                            >
+                                <dt className="shrink-0 text-muted-foreground">
+                                    {entry.key}
+                                </dt>
+                                <dd className="min-w-0 flex-1 break-words">
+                                    {entry.value}
+                                </dd>
+                            </div>
+                        ))}
+                    </dl>
+                )}
+                <PanelActions
+                    actions={panelActions}
+                    busyId={busyId}
+                    onRun={(action) => run(action)}
+                />
+            </DataStateView>
+        </PanelShell>
+    );
+}
+
+function MarkdownPanel({
+    descriptor,
+    sessionId,
+}: {
+    descriptor: NovaPluginContribution;
+    sessionId: string | null;
+}) {
+    const { t } = useTranslation();
+    const state = usePluginContributionData(descriptor, sessionId);
+    const { busyId, actionError, run } = useRunAction(state);
+    const text =
+        parseMarkdownText(state.data) ||
+        stringField(descriptor.props, "text") ||
+        "";
+    const panelActions = validActions(descriptor).filter(
+        (a) => a.scope !== "item",
+    );
+    return (
+        <PanelShell descriptor={descriptor}>
+            <DataStateView state={state} actionError={actionError}>
+                {text ? (
+                    <MarkdownBody text={escapeHtmlAngles(text)} />
+                ) : (
+                    <p className="text-sm text-muted-foreground">
+                        {t("plugins.noContent")}
+                    </p>
+                )}
+                <PanelActions
+                    actions={panelActions}
+                    busyId={busyId}
+                    onRun={(action) => run(action)}
+                />
+            </DataStateView>
+        </PanelShell>
+    );
+}
+
+function isEligible(descriptor: NovaPluginContribution): boolean {
+    if (!isRecord(descriptor)) return false;
+    if (typeof descriptor.plugin !== "string" || descriptor.plugin === "") {
+        return false;
+    }
+    if (typeof descriptor.id !== "string" || descriptor.id === "") {
+        return false;
+    }
+    if (descriptor.client !== "both" && descriptor.client !== "gui") {
+        return false;
+    }
+    if (!SIDE_PANEL_SLOTS.has(descriptor.slot)) return false;
+    if (!KNOWN_KINDS.has(descriptor.kind)) return false;
+    if (descriptor.kind === "task-board") return true;
+    const route = descriptor.data?.route;
+    if (typeof route === "string" && route !== "") return true;
+    return (
+        descriptor.kind === "markdown" &&
+        stringField(descriptor.props, "text") !== ""
+    );
+}
+
 /**
  * Host-rendered plugin contributions for the right-hand slot.
  *
- * Closed catalog in Phase 1: only `gui-right-panel` + `task-board`
- * descriptors render, and only for `both`/`gui` clients. Fetches once on
- * mount; renders nothing until a descriptor and matching tasks exist.
+ * Closed catalog: `task-board` renders from the host task store; `list`,
+ * `key-value`, and `markdown` fetch through the plugin proxy (see
+ * lib/plugin-data). Both "side-panel" and the legacy "gui-right-panel"
+ * slots render here, for `both`/`gui` clients only.
  */
 export function PluginContributionsPanel() {
     const [descriptors, setDescriptors] = useState<NovaPluginContribution[]>(
@@ -158,13 +601,8 @@ export function PluginContributionsPanel() {
     const eligible = useMemo(
         () =>
             descriptors
-                .filter(
-                    (item) =>
-                        (item.client === "both" || item.client === "gui") &&
-                        item.slot === GUI_RIGHT_PANEL_SLOT &&
-                        item.kind === "task-board",
-                )
-                .sort((a, b) => a.order - b.order),
+                .filter(isEligible)
+                .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
         [descriptors],
     );
 
@@ -185,7 +623,10 @@ export function PluginContributionsPanel() {
             .sort((a, b) => b.created_at_ms - a.created_at_ms);
     }, [currentThreadId, tasksById, tasksBySession]);
 
-    if (eligible.length === 0 || tasks.length === 0) {
+    const visible = eligible.filter(
+        (item) => item.kind !== "task-board" || tasks.length > 0,
+    );
+    if (visible.length === 0) {
         return null;
     }
 
@@ -194,8 +635,30 @@ export function PluginContributionsPanel() {
             data-slot="plugin-contributions"
             className="hidden w-72 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-background p-3 lg:flex"
         >
-            {eligible.map((item) => (
-                <TaskBoard key={`${item.plugin}/${item.id}`} tasks={tasks} />
+            {visible.map((item) => (
+                <PluginPanelErrorBoundary
+                    key={`${item.plugin}/${item.id}`}
+                    fallbackLabel={item.id}
+                >
+                    {item.kind === "task-board" ? (
+                        <TaskBoard tasks={tasks} />
+                    ) : item.kind === "list" ? (
+                        <ListPanel
+                            descriptor={item}
+                            sessionId={currentThreadId}
+                        />
+                    ) : item.kind === "key-value" ? (
+                        <KeyValuePanel
+                            descriptor={item}
+                            sessionId={currentThreadId}
+                        />
+                    ) : (
+                        <MarkdownPanel
+                            descriptor={item}
+                            sessionId={currentThreadId}
+                        />
+                    )}
+                </PluginPanelErrorBoundary>
             ))}
         </aside>
     );

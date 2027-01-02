@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -224,3 +225,102 @@ async def test_agents_api_patch_creates_overlay_and_delete_conflicts(
 
     definition = get_agent_definition("mem-agent")
     assert definition is not None and definition.scope == "user"
+
+
+def _write_named_plugin(home: Path, dir_name: str, plugin_id: str, label: str) -> None:
+    target = home / "plugins" / dir_name
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "plugin.toml").write_text(
+        f'name = "{plugin_id}"\nversion = "1.0.0"\n', encoding="utf-8"
+    )
+    (target / "plugin.py").write_text(
+        "from nova.plugins import AgentSpec, PluginContext\n\n"
+        "def register(ctx: PluginContext) -> None:\n"
+        "    ctx.register_agent(AgentSpec(\n"
+        '        key="shared-agent",\n'
+        f'        name="{label}",\n'
+        f'        identity_md="# {label}\\nbody\\n",\n'
+        "    ))\n",
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.asyncio
+async def test_agent_conflict_winner_is_smallest_plugin_id(
+    _plugin_env: Path,
+) -> None:
+    # Directory "z-dir" holds the lexicographically smallest plugin id and
+    # is created first; directory "a-dir" (plugin "zzz-plugin") sorts
+    # first in a scan. The winner must still be "aaa-plugin".
+    _write_named_plugin(_plugin_env, "z-dir", "aaa-plugin", "Winner A")
+    _write_named_plugin(_plugin_env, "a-dir", "zzz-plugin", "Loser Z")
+
+    await plugin_manager.ensure_plugins_loaded()
+    manager = plugin_manager.get_shared()
+
+    agents = {agent["key"]: agent for agent in manager.memory_agents()}
+    assert agents["shared-agent"]["plugin"] == "aaa-plugin"
+    assert agents["shared-agent"]["name"] == "Winner A"
+    assert manager.agent_conflicts() == [
+        {"key": "shared-agent", "winner": "aaa-plugin", "losers": ["zzz-plugin"]}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_no_agent_conflicts_when_keys_unique(_plugin_env: Path) -> None:
+    await plugin_manager.ensure_plugins_loaded()
+
+    assert plugin_manager.get_shared().agent_conflicts() == []
+
+
+@pytest.mark.asyncio
+async def test_seed_hash_migrates_untouched_file_after_plugin_edit(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _seed_with_files(_plugin_env, monkeypatch)
+    expected_hash = hashlib.sha256(b"# Mem\nOriginal body.").hexdigest()
+    assert _sidecar(_plugin_env)["seed_hashes"] == {"mem-agent": expected_hash}
+
+    plugin_py = _plugin_env / "plugins" / "demo" / "plugin.py"
+    plugin_py.write_text(
+        PLUGIN_PY.replace("Original body.", "Updated plugin body."),
+        encoding="utf-8",
+    )
+
+    await plugin_manager.reload_plugins()
+    invalidate_catalog()
+
+    assert not _identity(_plugin_env).is_file()
+    definition = get_agent_definition("mem-agent")
+    assert definition is not None and definition.scope == "plugin"
+    assert "Updated plugin body." in definition.identity_md
+    sidecar = _sidecar(_plugin_env)
+    assert sidecar["adopted"] == []
+    assert sidecar["agents"] == ["mem-agent"]
+    # The recorded seed hash is preserved, not overwritten by the new spec.
+    assert sidecar["seed_hashes"] == {"mem-agent": expected_hash}
+
+
+@pytest.mark.asyncio
+async def test_seed_hash_does_not_migrate_hand_edited_file(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = await _seed_with_files(_plugin_env, monkeypatch)
+    edited = path.read_text(encoding="utf-8").replace(
+        "Original body.", "My edited body."
+    )
+    path.write_text(edited, encoding="utf-8")
+
+    plugin_py = _plugin_env / "plugins" / "demo" / "plugin.py"
+    plugin_py.write_text(
+        PLUGIN_PY.replace("Original body.", "Updated plugin body."),
+        encoding="utf-8",
+    )
+
+    await plugin_manager.reload_plugins()
+    invalidate_catalog()
+
+    assert path.read_text(encoding="utf-8") == edited
+    definition = get_agent_definition("mem-agent")
+    assert definition is not None and definition.scope == "user"
+    assert _sidecar(_plugin_env)["adopted"] == ["mem-agent"]

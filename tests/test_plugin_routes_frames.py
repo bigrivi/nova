@@ -101,6 +101,10 @@ def test_register_route_validates_and_normalizes() -> None:
         ("GET", "no-slash", handler),
         ("GET", "/api/x", handler),
         ("GET", "/api", handler),
+        ("GET", "https://evil.example/x", handler),
+        ("GET", "//evil.example/x", handler),
+        ("GET", "/a/../b", handler),
+        ("GET", "/a/%2e%2e/b", handler),
         ("GET", "/x", "not-callable"),
     ]:
         with pytest.raises(ValueError):
@@ -186,7 +190,7 @@ def test_retained_plugin_cap_evicts_oldest_kind_lru() -> None:
     assert len(bus.plugin_snapshot()) == 33
 
 
-def test_retained_plugin_frames_cleared_on_idle_and_explicitly() -> None:
+def test_retained_plugin_frames_survive_idle_and_clear_explicitly() -> None:
     bus = SessionEventBus()
     bus.publish("s1", "active")
     bus.publish_plugin("plug", "a", 1, session_id="s1", retained=True)
@@ -195,6 +199,17 @@ def test_retained_plugin_frames_cleared_on_idle_and_explicitly() -> None:
     bus.publish_plugin("plug", "d", 4, retained=True)
 
     bus.publish("s1", "idle")
+    remaining = {
+        (f["session_id"], f["plugin_id"], f["kind"]) for f in bus.plugin_snapshot()
+    }
+    assert remaining == {
+        ("s1", "plug", "a"),
+        ("s2", "plug", "b"),
+        ("s1", "other", "c"),
+        (None, "plug", "d"),
+    }
+
+    bus.clear_retained(session_id="s1")
     remaining = {
         (f["session_id"], f["plugin_id"], f["kind"]) for f in bus.plugin_snapshot()
     }
@@ -378,6 +393,249 @@ async def test_contributions_route_wins_over_proxy(_plugin_env: Path) -> None:
     response = client.get("/api/plugins/contributions")
     assert response.status_code == 200
     assert set(response.json()) == {"items"}
+
+
+RETAIN_PY = """\
+from nova.plugins import AgentSpec, PromptSection, ToolSpec, UiPanelSpec
+
+def _tool(args):
+    return "ok"
+
+def register(ctx):
+    ctx.register_agent(AgentSpec(
+        key="retain-agent", name="Retain", identity_md="# R\\nbody\\n"
+    ))
+    ctx.register_prompt_section(PromptSection(markdown="retain section", order=5))
+    ctx.register_tool(ToolSpec(name="retain_tool", description="t", func=_tool))
+    ctx.register_ui_panel(UiPanelSpec(
+        panel_id="retain-panel", slot="main", kind="board", props={"x": 1}
+    ))
+    ctx.register_route("GET", "/hello", lambda request: {"hello": "retained"})
+"""
+
+BROKEN_VARIANTS = [
+    # module load failure (top-level raise)
+    "raise RuntimeError('module boom')\n",
+    # missing register
+    "VALUE = 1\n",
+    # register() raises
+    "def register(ctx):\n    raise RuntimeError('register boom')\n",
+]
+
+
+@pytest.mark.asyncio
+async def test_reload_failure_retains_previous_registrations(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NOVA_PLUGIN_MEMORY_AGENTS", raising=False)
+    target = _write_plugin(_plugin_env, "retainplug", plugin_py=RETAIN_PY)
+    _write_plugin(
+        _plugin_env,
+        "newbad",
+        plugin_py="def register(ctx):\n    raise RuntimeError('new boom')\n",
+    )
+    await plugin_manager.ensure_plugins_loaded()
+    manager = plugin_manager.get_shared()
+
+    def assert_retained() -> None:
+        assert "retainplug" in manager.status()
+        assert [a["key"] for a in manager.memory_agents()] == ["retain-agent"]
+        assert "retain section" in manager.prompt_sections()
+        assert [t.name for _, t in manager.plugin_tools()] == ["retain_tool"]
+        assert [c["id"] for c in manager.contributions()] == ["retain-panel"]
+        assert [
+            (r["plugin"], r["path"]) for r in manager.routes()
+        ] == [("retainplug", "/hello")]
+        assert "retainplug" in manager.get_plugin_marker()
+        # A brand-new failing plugin contributes nothing.
+        assert "newbad" not in manager.status()
+        assert not any(r["plugin"] == "newbad" for r in manager.routes())
+
+    assert_retained()
+
+    for broken in BROKEN_VARIANTS:
+        (target / "plugin.py").write_text(broken, encoding="utf-8")
+        await plugin_manager.reload_plugins()
+        assert_retained()
+
+    # User-disabled plugins drop immediately, retained or not.
+    config = _plugin_env / "config.json"
+    payload = json.loads(config.read_text(encoding="utf-8"))
+    payload["disabled_plugins"] = ["retainplug"]
+    config.write_text(json.dumps(payload), encoding="utf-8")
+    get_settings.cache_clear()
+    await plugin_manager.reload_plugins()
+    assert "retainplug" not in manager.status()
+    assert manager.memory_agents() == []
+    assert manager.routes() == []
+    assert manager.contributions() == []
+    assert "retainplug" not in manager.get_plugin_marker().split("|")[0]
+
+
+TYPE_ERROR_PY = """\
+CALLS = {"n": 0}
+
+def bad(request):
+    CALLS["n"] += 1
+    raise TypeError("internal type boom")
+
+def register(ctx):
+    ctx.register_route("GET", "/bad-type", bad)
+    ctx.register_route(
+        "GET", "/calls", lambda request: {"n": CALLS["n"]}
+    )
+"""
+
+
+@pytest.mark.asyncio
+async def test_proxy_handler_type_error_invoked_exactly_once(
+    _plugin_env: Path,
+) -> None:
+    _write_plugin(_plugin_env, "typeplug", plugin_py=TYPE_ERROR_PY)
+    await plugin_manager.ensure_plugins_loaded()
+    client = _client()
+
+    response = client.get("/api/plugins/typeplug/bad-type")
+    assert response.status_code == 500
+    assert response.json() == {"detail": "plugin handler failed"}
+    assert "internal type boom" not in response.text
+
+    response = client.get("/api/plugins/typeplug/calls")
+    assert response.status_code == 200
+    assert response.json() == {"n": 1}
+
+
+PATHPARAM_PY = """\
+def register(ctx):
+    def done(request, session_id):
+        return {
+            "item_id": request.path_params.get("item_id"),
+            "session_id": session_id,
+            "state_session": getattr(request.state, "plugin_session_id", None),
+            "x": request.query_params.get("x"),
+        }
+
+    async def done_async(request, session_id):
+        return {
+            "item_id": request.path_params.get("item_id"),
+            "session_id": session_id,
+            "body": await request.json(),
+        }
+
+    ctx.register_route("POST", "/items/{item_id}/done", done)
+    ctx.register_route("POST", "/items/{item_id}/async-done", done_async)
+    ctx.register_route(
+        "GET", "/hello", lambda request: {"hello": "world"}
+    )
+"""
+
+
+@pytest.mark.asyncio
+async def test_proxy_path_params_and_session_id_dispatch(
+    _plugin_env: Path,
+) -> None:
+    _write_plugin(_plugin_env, "pathplug", plugin_py=PATHPARAM_PY)
+    await plugin_manager.ensure_plugins_loaded()
+    client = _client()
+
+    response = client.post("/api/plugins/pathplug/items/abc/done?session_id=s1&x=2")
+    assert response.status_code == 200
+    assert response.json() == {
+        "item_id": "abc",
+        "session_id": "s1",
+        "state_session": "s1",
+        "x": "2",
+    }
+
+    response = client.post(
+        "/api/plugins/pathplug/items/xyz/async-done?session_id=s9",
+        json={"note": "hi"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "item_id": "xyz",
+        "session_id": "s9",
+        "body": {"note": "hi"},
+    }
+
+    # Cross-plugin and escaping paths never reach another plugin's handler.
+    assert (
+        client.post("/api/plugins/otherplug/items/abc/done?session_id=s1").status_code
+        == 404
+    )
+    assert client.get("/api/plugins/pathplug/%2e%2e/hello").status_code == 404
+
+
+CONTRIBUTIONS_CHANGED_PY = """\
+def register(ctx):
+    ctx.register_ui_panel(
+        "both", "side-panel", 10, "list", panel_id="p1",
+        data={"route": "/items"},
+    )
+"""
+
+CONTRIBUTIONS_CHANGED_PY_V2 = """\
+def register(ctx):
+    ctx.register_ui_panel(
+        "both", "side-panel", 10, "list", panel_id="p1",
+        data={"route": "/items"},
+    )
+    ctx.register_ui_panel(
+        "both", "side-panel", 20, "list", panel_id="p2",
+        data={"route": "/things"},
+    )
+"""
+
+
+@pytest.mark.asyncio
+async def test_contributions_changed_published_on_scan_change(
+    _plugin_env: Path,
+) -> None:
+    from nova.server.service_ref import set_chat_service_provider
+
+    bus = SessionEventBus()
+    queue = bus.subscribe()
+    set_chat_service_provider(lambda: SimpleNamespace(session_event_bus=bus))
+    try:
+        target = _write_plugin(
+            _plugin_env, "changeplug", plugin_py=CONTRIBUTIONS_CHANGED_PY
+        )
+        await plugin_manager.ensure_plugins_loaded()
+
+        def drain() -> list[dict[str, Any]]:
+            frames: list[dict[str, Any]] = []
+            while not queue.empty():
+                frames.append(queue.get_nowait())
+            return frames
+
+        changed = [f for f in drain() if f.get("kind") == "contributions-changed"]
+        assert changed == [
+            {
+                "type": "plugin",
+                "plugin_id": "nova",
+                "kind": "contributions-changed",
+                "session_id": None,
+                "data": {"count": 2},
+            }
+        ]
+
+        await plugin_manager.reload_plugins()
+        assert drain() == []
+
+        (target / "plugin.py").write_text(CONTRIBUTIONS_CHANGED_PY_V2, encoding="utf-8")
+        await plugin_manager.reload_plugins()
+        changed = [f for f in drain() if f.get("kind") == "contributions-changed"]
+        assert changed == [
+            {
+                "type": "plugin",
+                "plugin_id": "nova",
+                "kind": "contributions-changed",
+                "session_id": None,
+                "data": {"count": 4},
+            }
+        ]
+    finally:
+        set_chat_service_provider(None)
 
 
 @pytest.mark.asyncio
