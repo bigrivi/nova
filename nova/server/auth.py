@@ -148,6 +148,15 @@ class BasicAuthMiddleware:
         )
         if isinstance(state_settings, Settings):
             return get_configured_credentials(state_settings)
+        # create_app never sets app.state.settings; this app's own settings
+        # live on its context (and refresh_settings replaces them there on
+        # reload). Without this, credentials from an explicit
+        # create_app(settings=...) are ignored and the process-global
+        # fallback decides instead.
+        context = getattr(app.state, "context", None) if app is not None else None
+        context_settings = getattr(context, "settings", None)
+        if isinstance(context_settings, Settings):
+            return get_configured_credentials(context_settings)
         return get_configured_credentials()
 
     @staticmethod
