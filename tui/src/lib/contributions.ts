@@ -18,6 +18,7 @@ import { PluginListPanel } from "../components/PluginListPanel.tsx";
 import { PluginMarkdownPanel } from "../components/PluginMarkdownPanel.tsx";
 import { registerSlot } from "../plugins/registry.ts";
 import type { TuiPanelSlotKind } from "../plugins/types.ts";
+import { usePluginFrameStore } from "../stores/plugin-frame-store.ts";
 
 export type PluginContributionData = {
     route: string;
@@ -134,7 +135,7 @@ export function parsePluginContributions(raw: unknown): PluginContribution[] {
     return contributions;
 }
 
-/** Fetch plugin contributions from the backend (once, at startup). */
+/** Fetch plugin contributions from the backend. */
 export async function getPluginContributions(): Promise<PluginContribution[]> {
     return parsePluginContributions(
         await request<unknown>("/api/plugins/contributions"),
@@ -185,5 +186,51 @@ export function registerPluginContributions(
                 order: contribution.order,
             },
         );
+    });
+}
+
+// Panels registered through the descriptor path only; a refresh replaces
+// exactly this set and never touches code-registered (registerSlot) panels.
+let descriptorDisposers: Array<() => void> = [];
+
+/**
+ * Refetch contributions and replace the descriptor-registered set.
+ *
+ * On fetch failure the last good set stays registered. Returns whether the
+ * set was replaced.
+ */
+export async function refreshPluginContributions(
+    fetcher: () => Promise<PluginContribution[]> = getPluginContributions,
+): Promise<boolean> {
+    let contributions: PluginContribution[];
+    try {
+        contributions = await fetcher();
+    } catch (error: unknown) {
+        console.error(
+            `[tui plugin] contributions refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return false;
+    }
+    for (const dispose of descriptorDisposers) dispose();
+    descriptorDisposers = registerPluginContributions(contributions);
+    return true;
+}
+
+/**
+ * Refresh contributions whenever a `nova` `contributions-changed` plugin
+ * frame arrives (any session). Returns the unsubscribe function.
+ */
+export function subscribeToContributionChanges(
+    fetcher: () => Promise<PluginContribution[]> = getPluginContributions,
+): () => void {
+    const prefix = "nova::contributions-changed::";
+    return usePluginFrameStore.subscribe((state, prev) => {
+        // Compare arrival counters, not payloads, like plugin-data refresh.
+        const changed = Object.keys(state.seqByKey).some(
+            (key) =>
+                key.startsWith(prefix) &&
+                state.seqByKey[key] !== prev.seqByKey[key],
+        );
+        if (changed) void refreshPluginContributions(fetcher);
     });
 }

@@ -296,6 +296,26 @@ def _disabled_plugins(settings: Settings) -> frozenset[str]:
     return frozenset(user)
 
 
+def _file_marker(path: Path | None) -> str:
+    if path is None:
+        return "-"
+    try:
+        stat = path.stat()
+    except OSError:
+        return "-"
+    return f"{stat.st_mtime_ns}:{stat.st_size}"
+
+
+def _disabled_source_fingerprint(settings: Settings) -> str:
+    """Stat markers of the files feeding ``disabled_plugins``.
+
+    Cheap per-request check (two stats, no reads): any rewrite of the
+    user config or the project plugins file changes the marker.
+    """
+    project = Path.cwd() / ".nova" / "plugins.json"
+    return f"{_file_marker(settings.config_path)}|{_file_marker(project)}"
+
+
 def _major(text: str) -> int | None:
     match = re.match(r"\s*v?(\d+)", text or "")
     return int(match.group(1)) if match else None
@@ -338,6 +358,7 @@ class PluginManager:
         self._loaded = False
         self._lock = asyncio.Lock()
         self._marker = ""
+        self._disabled_fingerprint = ""
         self._skill_dirs: list[Path] = []
         self._sections: list[PromptSection] = []
         self._tool_specs: list[tuple[str, ToolSpec]] = []
@@ -383,12 +404,43 @@ class PluginManager:
 
     async def reload_plugins(self) -> None:
         async with self._lock:
-            await self._run_cleanups()
-            await self._scan()
-            self._loaded = True
+            await self._reload_locked()
         from nova.app import runtime as _runtime
 
         _runtime._registry_cache.clear()
+
+    async def _reload_locked(self) -> None:
+        await self._run_cleanups()
+        await self._scan()
+        self._loaded = True
+
+    async def reload_if_disabled_changed(self) -> bool:
+        """Reload when the disabled-plugins sources changed since the last scan.
+
+        Called from the plugins request path so a ``nova plugins
+        disable``/``enable`` against a running server takes effect on the
+        next request instead of waiting for a restart. Single-flight via
+        ``self._lock`` with a re-check after acquiring it.
+
+        Returns:
+            True when a reload ran.
+        """
+        if not self._loaded:
+            await self.ensure_plugins_loaded()
+            return False
+        if _disabled_source_fingerprint(get_settings()) == self._disabled_fingerprint:
+            return False
+        async with self._lock:
+            if (
+                _disabled_source_fingerprint(get_settings())
+                == self._disabled_fingerprint
+            ):
+                return False
+            await self._reload_locked()
+        from nova.app import runtime as _runtime
+
+        _runtime._registry_cache.clear()
+        return True
 
     async def _run_cleanups(self) -> None:
         pending = list(self._cleanups)
@@ -408,6 +460,9 @@ class PluginManager:
     async def _scan(self) -> None:
         before_contributions = self._serialized_contributions()
         settings = get_settings()
+        # Captured before reading the sources: a change landing mid-scan
+        # leaves a stale marker for the next request to pick up.
+        self._disabled_fingerprint = _disabled_source_fingerprint(settings)
         home = settings.home
         disabled = _disabled_plugins(settings)
         root = home / "plugins"

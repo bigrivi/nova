@@ -1054,18 +1054,23 @@ export async function getSessionPlan(sessionId: string): Promise<NovaPlan> {
 }
 
 /** Plugin UI descriptors for host slots; never throws, [] on failure. */
+/**
+ * Fetch plugin contribution descriptors. Returns null on any failure so
+ * callers can distinguish "no plugins" ([]) from "could not load" (null)
+ * and keep the last good descriptor set on transient errors.
+ */
 export async function fetchPluginContributions(): Promise<
-    NovaPluginContribution[]
+    NovaPluginContribution[] | null
 > {
     try {
         const response = await apiFetch("/api/plugins/contributions");
         if (!response.ok) {
-            return [];
+            return null;
         }
         const payload = (await response.json()) as JsonResponse<NovaPluginContribution>;
         return Array.isArray(payload.items) ? payload.items : [];
     } catch {
-        return [];
+        return null;
     }
 }
 

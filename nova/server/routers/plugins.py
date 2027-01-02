@@ -109,6 +109,26 @@ def _resolve_manager(request: Request) -> Any:
     return manager
 
 
+async def _ensure_fresh(manager: Any, what: str) -> None:
+    """Load plugins, rescanning first when the disabled set changed on disk.
+
+    Prefers the manager's disabled-source check; managers without it fall
+    back to the plain load. Failures are logged and the request is served
+    from whatever state exists.
+    """
+    ensure = getattr(manager, "reload_if_disabled_changed", None) or getattr(
+        manager, "ensure_plugins_loaded", None
+    )
+    if not callable(ensure):
+        return
+    try:
+        pending = ensure()
+        if inspect.isawaitable(pending):
+            await pending
+    except Exception:
+        log.warning("Plugin loading failed before %s", what, exc_info=True)
+
+
 @router.get("/api/plugins/contributions")
 async def list_plugin_contributions(request: Request) -> dict[str, object]:
     """UI panel descriptors from enabled plugins; sensitive settings are
@@ -116,14 +136,7 @@ async def list_plugin_contributions(request: Request) -> dict[str, object]:
     manager = _resolve_manager(request)
     if manager is None:
         return {"items": []}
-    ensure = getattr(manager, "ensure_plugins_loaded", None)
-    if callable(ensure):
-        try:
-            pending = ensure()
-            if inspect.isawaitable(pending):
-                await pending
-        except Exception:
-            log.warning("Plugin loading failed before contributions", exc_info=True)
+    await _ensure_fresh(manager, "contributions")
     contributions = getattr(manager, "contributions", None)
     if not callable(contributions):
         return {"items": []}
@@ -148,14 +161,7 @@ async def plugin_route_proxy(request: Request, plugin_id: str, path: str) -> Any
     manager = _resolve_manager(request)
     if manager is None:
         return JSONResponse({"detail": "plugin route not found"}, status_code=404)
-    ensure = getattr(manager, "ensure_plugins_loaded", None)
-    if callable(ensure):
-        try:
-            pending = ensure()
-            if inspect.isawaitable(pending):
-                await pending
-        except Exception:
-            log.warning("Plugin loading failed before route proxy", exc_info=True)
+    await _ensure_fresh(manager, "route proxy")
     routes_fn = getattr(manager, "routes", None)
     wanted_path = "/" + path
     if not _is_safe_dispatch(plugin_id, wanted_path):

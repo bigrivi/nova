@@ -638,6 +638,83 @@ async def test_contributions_changed_published_on_scan_change(
         set_chat_service_provider(None)
 
 
+AC5_PY = """\
+from nova.plugins import AgentSpec, UiPanelSpec
+
+def register(ctx):
+    ctx.register_agent(AgentSpec(
+        key="ac5-agent", name="AC5", identity_md="# AC5\\nbody\\n"
+    ))
+    ctx.register_ui_panel(UiPanelSpec(
+        panel_id="ac5-panel", slot="main", kind="board", props={"x": 1}
+    ))
+    ctx.register_route("GET", "/hello", lambda request: {"hello": "ac5"})
+"""
+
+
+@pytest.mark.asyncio
+async def test_disable_enable_takes_effect_without_restart(
+    _plugin_env: Path,
+) -> None:
+    """AC5: writing disabled_plugins against a running server drops the
+    plugin's panels, routes and memory agents on the next request, and
+    re-enabling restores them; contributions-changed fires both ways."""
+    from nova.agent.catalog import get_agent_definition
+    from nova.cli import plugins as plugins_cli
+    from nova.server.service_ref import set_chat_service_provider
+
+    bus = SessionEventBus()
+    queue = bus.subscribe()
+    set_chat_service_provider(lambda: SimpleNamespace(session_event_bus=bus))
+    try:
+        _write_plugin(_plugin_env, "ac5plug", plugin_py=AC5_PY)
+        await plugin_manager.ensure_plugins_loaded()
+        client = _client()
+        # create_app rebinds the chat-service provider; point it back at
+        # the test bus so rescan publishes resolve to it.
+        set_chat_service_provider(lambda: SimpleNamespace(session_event_bus=bus))
+
+        def drain_changed() -> list[dict[str, Any]]:
+            frames: list[dict[str, Any]] = []
+            while not queue.empty():
+                frames.append(queue.get_nowait())
+            return [f for f in frames if f.get("kind") == "contributions-changed"]
+
+        assert [f["data"] for f in drain_changed()] == [{"count": 1}]
+        assert get_agent_definition("ac5-agent") is not None
+
+        response = client.get("/api/plugins/contributions")
+        assert [i["id"] for i in response.json()["items"]] == ["ac5-panel"]
+        assert client.get("/api/plugins/ac5plug/hello").status_code == 200
+        assert drain_changed() == []
+
+        # Disable exactly as the CLI does; no restart, no settings cache
+        # clear -- the running server must notice on the next request.
+        settings = get_settings()
+        assert await plugins_cli.disable_plugin("ac5plug", settings) == 0
+
+        response = client.get("/api/plugins/contributions")
+        assert response.status_code == 200
+        assert response.json() == {"items": []}
+        assert client.get("/api/plugins/ac5plug/hello").status_code == 404
+        assert get_agent_definition("ac5-agent") is None
+        changed = drain_changed()
+        assert len(changed) == 1
+        assert changed[0]["data"] == {"count": 0}
+
+        assert await plugins_cli.enable_plugin("ac5plug", settings) == 0
+
+        response = client.get("/api/plugins/contributions")
+        assert [i["id"] for i in response.json()["items"]] == ["ac5-panel"]
+        assert client.get("/api/plugins/ac5plug/hello").status_code == 200
+        assert get_agent_definition("ac5-agent") is not None
+        changed = drain_changed()
+        assert len(changed) == 1
+        assert changed[0]["data"] == {"count": 1}
+    finally:
+        set_chat_service_provider(None)
+
+
 @pytest.mark.asyncio
 async def test_ctx_publish_plugin_bound_to_bus_at_seed(_plugin_env: Path) -> None:
     from nova.server.service_ref import set_chat_service_provider

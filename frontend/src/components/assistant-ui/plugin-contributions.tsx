@@ -23,6 +23,7 @@ import {
 } from "@/lib/plugin-data";
 import { useBackgroundTaskStore } from "@/stores/background-task-store";
 import { useConversationStore } from "@/stores/conversation-store";
+import { usePluginFrameStore } from "@/stores/plugin-frame-store";
 import type {
     NovaBackgroundTask,
     NovaBackgroundTaskStatus,
@@ -593,13 +594,34 @@ export function PluginContributionsPanel() {
 
     useEffect(() => {
         let cancelled = false;
-        void fetchPluginContributions().then((items) => {
-            if (!cancelled) {
-                setDescriptors(items);
-            }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const refetch = () => {
+            void fetchPluginContributions().then((items) => {
+                // null = fetch failed; keep the last good descriptor set
+                // rather than hiding every panel on a transient error.
+                if (!cancelled && items !== null) {
+                    setDescriptors(items);
+                }
+            });
+        };
+        refetch();
+        // Any session's contributions-changed frame refreshes the descriptor
+        // set; debounced because a snapshot reseed can arrive in a burst.
+        const prefix = "nova::contributions-changed::";
+        const unsubscribe = usePluginFrameStore.subscribe((state, prev) => {
+            const changed = Object.keys(state.seqByKey).some(
+                (key) =>
+                    key.startsWith(prefix) &&
+                    state.seqByKey[key] !== prev.seqByKey[key],
+            );
+            if (!changed) return;
+            if (timer !== undefined) clearTimeout(timer);
+            timer = setTimeout(refetch, 250);
         });
         return () => {
             cancelled = true;
+            unsubscribe();
+            if (timer !== undefined) clearTimeout(timer);
         };
     }, []);
 

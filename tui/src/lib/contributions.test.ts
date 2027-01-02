@@ -1,13 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { listPanelSlots, resetTuiHost } from "../plugins/registry.ts";
+import {
+    listPanelSlots,
+    registerSlot,
+    resetTuiHost,
+} from "../plugins/registry.ts";
+import { usePluginFrameStore } from "../stores/plugin-frame-store.ts";
 import {
     parsePluginContributions,
+    refreshPluginContributions,
     registerPluginContributions,
+    subscribeToContributionChanges,
 } from "./contributions.ts";
 
 afterEach(() => {
     resetTuiHost();
+    usePluginFrameStore.getState().clear();
 });
 
 const BOARD = {
@@ -159,4 +167,86 @@ test("registering a list contribution puts it in the sidebar slot", () => {
     expect(listPanelSlots("sidebar-panel").map((e) => e.id)).toEqual(["items"]);
     unregister[0]?.();
     expect(listPanelSlots("sidebar-panel")).toEqual([]);
+});
+
+test("refresh replaces descriptor panels but keeps code-registered ones", async () => {
+    registerSlot("sidebar-panel", () => null, {
+        pluginId: "code-plugin",
+        id: "code-panel",
+    });
+    const board = parsePluginContributions({ items: [BOARD] });
+    const list = parsePluginContributions({ items: [LIST] });
+    expect(
+        await refreshPluginContributions(async () => board),
+    ).toBe(true);
+    expect(
+        listPanelSlots("sidebar-panel").map((e) => e.id),
+    ).toContain("board");
+
+    expect(await refreshPluginContributions(async () => list)).toBe(true);
+    const ids = listPanelSlots("sidebar-panel").map((e) => e.id);
+    expect(ids).toContain("items");
+    expect(ids).toContain("code-panel");
+    expect(ids).not.toContain("board");
+});
+
+test("refresh failure keeps the last good descriptor set", async () => {
+    const board = parsePluginContributions({ items: [BOARD] });
+    expect(
+        await refreshPluginContributions(async () => board),
+    ).toBe(true);
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+        expect(
+            await refreshPluginContributions(async () => {
+                throw new Error("down");
+            }),
+        ).toBe(false);
+    } finally {
+        console.error = originalError;
+    }
+    expect(listPanelSlots("sidebar-panel").map((e) => e.id)).toEqual([
+        "board",
+    ]);
+});
+
+test("a contributions-changed frame refreshes registrations for any session", async () => {
+    let next = parsePluginContributions({ items: [BOARD] });
+    let fetches = 0;
+    const fetcher = async () => {
+        fetches += 1;
+        return next;
+    };
+    const unsubscribe = subscribeToContributionChanges(fetcher);
+    try {
+        expect(await refreshPluginContributions(fetcher)).toBe(true);
+        expect(listPanelSlots("sidebar-panel").map((e) => e.id)).toEqual([
+            "board",
+        ]);
+
+        usePluginFrameStore.getState().applyPluginFrame({
+            type: "plugin",
+            pluginId: "other",
+            kind: "contributions-changed",
+            sessionId: "s1",
+            data: {},
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(fetches).toBe(1);
+
+        next = [];
+        usePluginFrameStore.getState().applyPluginFrame({
+            type: "plugin",
+            pluginId: "nova",
+            kind: "contributions-changed",
+            sessionId: "other-session",
+            data: {},
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(fetches).toBe(2);
+        expect(listPanelSlots("sidebar-panel")).toEqual([]);
+    } finally {
+        unsubscribe();
+    }
 });

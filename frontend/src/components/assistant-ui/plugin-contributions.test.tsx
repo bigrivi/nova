@@ -410,6 +410,38 @@ describe("PluginContributionsPanel", () => {
         expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
+    it("refetches descriptors on a contributions-changed frame", async () => {
+        vi.mocked(fetchPluginContributions).mockResolvedValue([descriptor()]);
+        seed([task({ task_id: "t1", label: "Board lane" })]);
+        const { container } = render(<PluginContributionsPanel />);
+
+        expect(await screen.findByText("Board lane")).toBeTruthy();
+
+        vi.mocked(fetchPluginContributions).mockResolvedValue([]);
+        act(() => {
+            usePluginFrameStore.getState().applyPluginFrame({
+                type: "plugin",
+                pluginId: "nova",
+                kind: "contributions-changed",
+                sessionId: "other-session",
+                data: {},
+            });
+        });
+        await waitFor(() => expect(container.firstChild).toBeNull());
+
+        vi.mocked(fetchPluginContributions).mockResolvedValue([descriptor()]);
+        act(() => {
+            usePluginFrameStore.getState().applyPluginFrame({
+                type: "plugin",
+                pluginId: "nova",
+                kind: "contributions-changed",
+                sessionId: null,
+                data: {},
+            });
+        });
+        expect(await screen.findByText("Board lane")).toBeTruthy();
+    });
+
     it("shows loading, then the empty state", async () => {
         vi.mocked(fetchPluginContributions).mockResolvedValue([
             descriptor({

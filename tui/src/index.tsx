@@ -19,8 +19,8 @@ import {
     hydrateComposerDrafts,
 } from "./lib/composer-drafts.ts";
 import {
-    getPluginContributions,
-    registerPluginContributions,
+    refreshPluginContributions,
+    subscribeToContributionChanges,
 } from "./lib/contributions.ts";
 import { loadTuiPlugins } from "./plugins/loader.ts";
 import { disposeTuiPlugins } from "./plugins/registry.ts";
@@ -88,14 +88,10 @@ async function main(): Promise<void> {
     }
 
     // Descriptor contributions (e.g. a task-board panel) register their
-    // built-in renderers once here; a missing endpoint is not fatal.
-    try {
-        registerPluginContributions(await getPluginContributions());
-    } catch (err: unknown) {
-        console.error(
-            `[tui plugin] contributions load failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
-    }
+    // built-in renderers here and refresh on contributions-changed frames;
+    // a missing endpoint is not fatal, and fetch failures keep the last set.
+    await refreshPluginContributions();
+    subscribeToContributionChanges();
 
     // The Composer/Filter inputs own focus; clicking a scrollbox or a message
     // must not steal it, otherwise typing stops after a wheel/selection.
