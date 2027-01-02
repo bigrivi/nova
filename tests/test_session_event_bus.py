@@ -46,6 +46,47 @@ def test_bus_idle_removes_and_broadcasts() -> None:
     ]
 
 
+def test_retained_plugin_frame_survives_active_to_idle() -> None:
+    bus = SessionEventBus()
+    bus.publish("s1", "active")
+    bus.publish_plugin("plug", "board", {"n": 1}, session_id="s1", retained=True)
+
+    bus.publish("s1", "idle")
+
+    assert bus.snapshot() == []
+    assert bus.plugin_snapshot() == [
+        {
+            "type": "plugin",
+            "plugin_id": "plug",
+            "kind": "board",
+            "session_id": "s1",
+            "data": {"n": 1},
+        }
+    ]
+
+    bus.clear_retained(session_id="s1")
+    assert bus.plugin_snapshot() == []
+
+    bus.publish_plugin("plug", "board", {"n": 2}, session_id="s1", retained=True)
+    bus.clear_plugin_retained("plug")
+    assert bus.plugin_snapshot() == []
+
+
+def test_retained_plugin_lru_cap_still_enforced_after_idle() -> None:
+    bus = SessionEventBus()
+    bus.publish("s1", "active")
+    for index in range(33):
+        bus.publish_plugin(
+            "plug", f"k{index}", {"i": index}, session_id="s1", retained=True
+        )
+    bus.publish("s1", "idle")
+
+    kinds = [frame["kind"] for frame in bus.plugin_snapshot()]
+    assert len(kinds) == 32
+    assert "k0" not in kinds
+    assert "k32" in kinds
+
+
 def test_bus_title_event_is_not_folded_into_state_dedupe() -> None:
     bus = SessionEventBus()
     queue = bus.subscribe()

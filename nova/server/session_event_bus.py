@@ -42,13 +42,11 @@ class SessionEventBus:
     def publish(self, session_id: str, state: str) -> None:
         """Record an active/idle transition and broadcast it to subscribers.
 
-        On an actual active->idle transition the session's retained plugin
-        frames are dropped: a session that finished its turn no longer
-        needs them replayed into the snapshot. Retained plugin frames are
-        session-scoped UI state, so this is the cleanup point for session
-        close; DETACHED slot expiry funnels through the same idle path
-        wherever the registry reports it, and ``clear_retained`` covers
-        explicit cleanup.
+        Retained plugin frames survive active->idle transitions: they are
+        session-scoped UI state that clients reconnecting later still need
+        in the snapshot. They are removed only by an explicit
+        ``clear_retained``/``clear_plugin_retained`` call, plugin removal,
+        the per-pair LRU cap, or process restart.
         """
         if state == "active":
             if session_id in self._active:
@@ -58,7 +56,6 @@ class SessionEventBus:
             if session_id not in self._active:
                 return
             self._active.discard(session_id)
-            self.clear_retained(session_id=session_id)
         self._broadcast({"type": "state", "session_id": session_id, "state": state})
 
     def publish_title(self, session_id: str, title: str) -> None:

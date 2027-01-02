@@ -19,6 +19,8 @@ function statusOf(task: NovaTask): { word: string; color: "running" | "success" 
             return { word: "Done", color: "success" };
         case "failed":
         case "cancelled":
+        case "timed_out":
+        case "interrupted":
             return { word: "Failed", color: "error" };
         default:
             return { word: "Running", color: "running" };

@@ -18,11 +18,15 @@ function defaultSpawnEditor(editor: string, filePath: string): number {
         process.platform === "win32"
             ? ["cmd.exe", "/c", `${editor} "${filePath}"`]
             : ["/bin/sh", "-c", `${editor} "$@"`, "nova-editor", filePath];
-    return Bun.spawnSync(argv, {
-        stdin: "inherit",
-        stdout: "inherit",
-        stderr: "inherit",
-    }).exitCode;
+    // Null exitCode means the editor was killed by a signal; treat it as a
+    // non-zero exit (cancelled), matching worktree.ts.
+    return (
+        Bun.spawnSync(argv, {
+            stdin: "inherit",
+            stdout: "inherit",
+            stderr: "inherit",
+        }).exitCode ?? 1
+    );
 }
 
 export type ExternalEditorDeps = {

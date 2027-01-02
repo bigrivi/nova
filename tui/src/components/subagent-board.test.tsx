@@ -101,6 +101,42 @@ test("the board shows running and done subagent rows for its session", async () 
     expect(frame).not.toContain("ghost");
 });
 
+test("timed_out and interrupted rows render Failed, not Running", async () => {
+    seed([
+        task({
+            task_id: "timed-out",
+            status: "timed_out",
+            metadata: {
+                child_session_id: "child-1",
+                target: "coder",
+                task_title: "Timed out job",
+            },
+        }),
+        task({
+            task_id: "interrupted",
+            status: "interrupted",
+            created_at_ms: 1,
+            metadata: {
+                child_session_id: "child-2",
+                target: "writer",
+                task_title: "Interrupted job",
+            },
+        }),
+    ]);
+
+    const setup = await testRender(<SubagentBoard sessionId="s1" />, {
+        width: 70,
+        height: 10,
+    });
+    await settle(setup);
+
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("Timed out job");
+    expect(frame).toContain("Interrupted job");
+    expect(frame.match(/Failed/g)).toHaveLength(2);
+    expect(frame).not.toContain("Running");
+});
+
 test("the board renders nothing when the session has no subagents", async () => {
     seed([]);
     const setup = await testRender(<SubagentBoard sessionId="s1" />, {
