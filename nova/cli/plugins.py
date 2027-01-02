@@ -828,6 +828,53 @@ def _contribution_problems(manifest: dict[str, object]) -> list[str]:
     return problems
 
 
+def _entrypoint_problems(manifest: dict[str, object], plugin_dir: Path) -> list[str]:
+    """Static ``[entrypoints]`` problems as ``plugin.toml: entrypoints...``.
+
+    Uses the same rules as the runtime scan (relative path, per-surface
+    suffix, no ``..``/URL/backslash/control chars) and additionally
+    requires the declared file to exist under *plugin_dir* so authors
+    catch typos early. ``server`` is type-checked only; its value is
+    the ``plugin.py`` convention and is ignored at runtime.
+    """
+    from nova.plugins.manager import entrypoint_path_problem
+
+    problems: list[str] = []
+    table = manifest.get("entrypoints")
+    if table is None:
+        return problems
+    if not isinstance(table, dict):
+        return ["plugin.toml: entrypoints: must be a table"]
+    for key in table:
+        if key not in ("server", "gui", "tui"):
+            problems.append(
+                f"plugin.toml: entrypoints.{key}: unknown entrypoint surface"
+            )
+    if "server" in table and not isinstance(table["server"], str):
+        problems.append("plugin.toml: entrypoints.server: must be a string")
+    base = plugin_dir.resolve()
+    for surface in ("gui", "tui"):
+        if surface not in table:
+            continue
+        raw = table[surface]
+        problem = entrypoint_path_problem(raw, surface)
+        if problem is not None:
+            problems.append(f"plugin.toml: entrypoints.{surface}: {problem}")
+            continue
+        assert isinstance(raw, str)
+        resolved = (plugin_dir / raw).resolve()
+        if resolved == base or not resolved.is_relative_to(base):
+            problems.append(
+                f"plugin.toml: entrypoints.{surface}: escapes the plugin dir"
+            )
+            continue
+        if not resolved.is_file():
+            problems.append(
+                f"plugin.toml: entrypoints.{surface}: file does not exist: {raw!r}"
+            )
+    return problems
+
+
 def _validate_plugin_dir(path: Path) -> tuple[str, list[str], list[str]]:
     """Statically check one plugin directory, without importing its code.
 
@@ -872,6 +919,7 @@ def _validate_plugin_dir(path: Path) -> tuple[str, list[str], list[str]]:
         ):
             problems.append("plugin.toml: sensitive: must be a list of strings")
         problems.extend(_contribution_problems(manifest))
+        problems.extend(_entrypoint_problems(manifest, path))
     plugin_py = path / "plugin.py"
     if not plugin_py.is_file():
         from nova.plugins import bundle as bundle_loader

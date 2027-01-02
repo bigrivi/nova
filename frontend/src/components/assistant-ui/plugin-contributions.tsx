@@ -18,6 +18,14 @@ import { useTranslation } from "react-i18next";
 import { MarkdownBody } from "@/components/assistant-ui/markdown-text";
 import { fetchPluginContributions } from "@/lib/nova-api";
 import {
+    disposeAllGuiCodeEntrypoints,
+    disposeCodePanel,
+    getCodePanels,
+    loadGuiCodeEntrypoints,
+    subscribeCodePanels,
+    type RegisteredCodePanel,
+} from "@/lib/plugin-code-loader";
+import {
     usePluginContributionData,
     type PluginContributionDataState,
 } from "@/lib/plugin-data";
@@ -554,6 +562,24 @@ function MarkdownPanel({
     );
 }
 
+/** A descriptor or code-registered panel (which carries a render factory). */
+type PanelItem = NovaPluginContribution & {
+    render?: (ctx: { sessionId: string | null }) => ReactNode;
+    code?: (ctx: { sessionId: string | null }) => ReactNode;
+};
+
+function isCodeEligible(item: PanelItem): boolean {
+    if (!isRecord(item)) return false;
+    if (typeof item.plugin !== "string" || item.plugin === "") return false;
+    if (typeof item.id !== "string" || item.id === "") return false;
+    if (item.client !== "both" && item.client !== "gui") return false;
+    if (!SIDE_PANEL_SLOTS.has(item.slot)) return false;
+    if (typeof item.render === "function" || typeof item.code === "function") {
+        return true;
+    }
+    return isEligible(item);
+}
+
 function isEligible(descriptor: NovaPluginContribution): boolean {
     if (!isRecord(descriptor)) return false;
     if (typeof descriptor.plugin !== "string" || descriptor.plugin === "") {
@@ -581,12 +607,18 @@ function isEligible(descriptor: NovaPluginContribution): boolean {
  *
  * Closed catalog: `task-board` renders from the host task store; `list`,
  * `key-value`, and `markdown` fetch through the plugin proxy (see
- * lib/plugin-data). Both "side-panel" and the legacy "gui-right-panel"
- * slots render here, for `both`/`gui` clients only.
+ * lib/plugin-data). GUI code entrypoints (lib/plugin-code-loader) register
+ * additional panels through the same pipeline; a descriptor with the same
+ * (plugin, id) as a code panel wins, mirroring the server manifest. Both
+ * "side-panel" and the legacy "gui-right-panel" slots render here, for
+ * `both`/`gui` clients only.
  */
 export function PluginContributionsPanel() {
     const [descriptors, setDescriptors] = useState<NovaPluginContribution[]>(
         [],
+    );
+    const [codePanels, setCodePanels] = useState<RegisteredCodePanel[]>(() =>
+        getCodePanels(),
     );
     const currentThreadId = useConversationStore((s) => s.currentThreadId);
     const tasksById = useBackgroundTaskStore((s) => s.tasksById);
@@ -625,6 +657,20 @@ export function PluginContributionsPanel() {
         };
     }, []);
 
+    useEffect(() => {
+        const unsubscribe = subscribeCodePanels(() =>
+            setCodePanels(getCodePanels()),
+        );
+        return () => {
+            unsubscribe();
+            disposeAllGuiCodeEntrypoints();
+        };
+    }, []);
+
+    useEffect(() => {
+        void loadGuiCodeEntrypoints(descriptors);
+    }, [descriptors]);
+
     const eligible = useMemo(
         () =>
             descriptors
@@ -632,6 +678,36 @@ export function PluginContributionsPanel() {
                 .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
         [descriptors],
     );
+
+    // Descriptor wins over a code panel with the same (plugin, id); dispose
+    // the shadowed registration so it does not linger in the loader.
+    useEffect(() => {
+        const descriptorKeys = new Set(
+            eligible.map((item) => `${item.plugin}/${item.id}`),
+        );
+        for (const panel of codePanels) {
+            if (!descriptorKeys.has(`${panel.plugin}/${panel.id}`)) continue;
+            if (disposeCodePanel(panel.plugin, panel.id)) {
+                console.warn(
+                    `plugin ${panel.plugin} code panel ${panel.id} ignored: descriptor with same id wins`,
+                );
+            }
+        }
+    }, [codePanels, eligible]);
+
+    const merged = useMemo<PanelItem[]>(() => {
+        const descriptorKeys = new Set(
+            eligible.map((item) => `${item.plugin}/${item.id}`),
+        );
+        const codeItems = codePanels.filter(
+            (panel) =>
+                !descriptorKeys.has(`${panel.plugin}/${panel.id}`) &&
+                isCodeEligible(panel),
+        );
+        return [...eligible, ...codeItems].sort(
+            (a, b) => (a.order ?? 0) - (b.order ?? 0),
+        );
+    }, [codePanels, eligible]);
 
     const tasks = useMemo(() => {
         const byId = new Map<string, NovaBackgroundTask>();
@@ -650,7 +726,7 @@ export function PluginContributionsPanel() {
             .sort((a, b) => b.created_at_ms - a.created_at_ms);
     }, [currentThreadId, tasksById, tasksBySession]);
 
-    const visible = eligible.filter(
+    const visible = merged.filter(
         (item) => item.kind !== "task-board" || tasks.length > 0,
     );
     if (visible.length === 0) {
@@ -662,31 +738,38 @@ export function PluginContributionsPanel() {
             data-slot="plugin-contributions"
             className="hidden w-72 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-background p-3 lg:flex"
         >
-            {visible.map((item) => (
-                <PluginPanelErrorBoundary
-                    key={`${item.plugin}/${item.id}`}
-                    fallbackLabel={item.id}
-                >
-                    {item.kind === "task-board" ? (
-                        <TaskBoard tasks={tasks} />
-                    ) : item.kind === "list" ? (
-                        <ListPanel
-                            descriptor={item}
-                            sessionId={currentThreadId}
-                        />
-                    ) : item.kind === "key-value" ? (
-                        <KeyValuePanel
-                            descriptor={item}
-                            sessionId={currentThreadId}
-                        />
-                    ) : (
-                        <MarkdownPanel
-                            descriptor={item}
-                            sessionId={currentThreadId}
-                        />
-                    )}
-                </PluginPanelErrorBoundary>
-            ))}
+            {visible.map((item) => {
+                const codeRender = item.render ?? item.code;
+                return (
+                    <PluginPanelErrorBoundary
+                        key={`${item.plugin}/${item.id}`}
+                        fallbackLabel={item.id}
+                    >
+                        {codeRender ? (
+                            <PanelShell descriptor={item}>
+                                {codeRender({ sessionId: currentThreadId })}
+                            </PanelShell>
+                        ) : item.kind === "task-board" ? (
+                            <TaskBoard tasks={tasks} />
+                        ) : item.kind === "list" ? (
+                            <ListPanel
+                                descriptor={item}
+                                sessionId={currentThreadId}
+                            />
+                        ) : item.kind === "key-value" ? (
+                            <KeyValuePanel
+                                descriptor={item}
+                                sessionId={currentThreadId}
+                            />
+                        ) : (
+                            <MarkdownPanel
+                                descriptor={item}
+                                sessionId={currentThreadId}
+                            />
+                        )}
+                    </PluginPanelErrorBoundary>
+                );
+            })}
         </aside>
     );
 }

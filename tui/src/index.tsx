@@ -18,6 +18,7 @@ import {
     flushComposerDrafts,
     hydrateComposerDrafts,
 } from "./lib/composer-drafts.ts";
+import { disposeCodeEntrypoints } from "./lib/code-entrypoints.ts";
 import {
     refreshPluginContributions,
     subscribeToContributionChanges,
@@ -39,6 +40,7 @@ async function exitApp(): Promise<void> {
     }
     exiting = true;
     flushComposerDrafts();
+    disposeCodeEntrypoints();
     disposeTuiPlugins();
     try {
         if (renderer && !renderer.isDestroyed) {
@@ -88,8 +90,9 @@ async function main(): Promise<void> {
     }
 
     // Descriptor contributions (e.g. a task-board panel) register their
-    // built-in renderers here and refresh on contributions-changed frames;
-    // a missing endpoint is not fatal, and fetch failures keep the last set.
+    // built-in renderers here, code entrypoints load from the same fetch,
+    // and both refresh on contributions-changed frames; a missing endpoint
+    // is not fatal, and fetch failures keep the last set.
     await refreshPluginContributions();
     subscribeToContributionChanges();
 

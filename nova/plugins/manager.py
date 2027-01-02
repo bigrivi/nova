@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
+from urllib.parse import unquote, urlparse
 
 from nova.agent.catalog import register_memory_source
 from nova.agent.posture import normalize_posture
@@ -61,6 +62,143 @@ def _body_hash(body: str) -> str:
     return hashlib.sha256(body.strip().encode("utf-8")).hexdigest()
 
 
+_ENTRYPOINT_SUFFIXES: dict[str, tuple[str, ...]] = {
+    "gui": (".js", ".mjs", ".ts", ".tsx"),
+    "tui": (".ts", ".tsx", ".js", ".mjs"),
+}
+
+
+@dataclass(frozen=True)
+class EntrypointSpec:
+    """One validated code entrypoint declared in ``[entrypoints]``.
+
+    Attributes:
+        plugin: Owning plugin name.
+        surface: ``"gui"`` or ``"tui"`` (``"server"`` is never recorded).
+        path: Plugin-directory-relative POSIX path of the entry file.
+    """
+
+    plugin: str
+    surface: str
+    path: str
+
+
+def entrypoint_path_problem(raw: object, surface: str) -> str | None:
+    """Return why *raw* is not a valid entrypoint path for *surface*.
+
+    Args:
+        raw: Candidate value from the manifest ``[entrypoints]`` table.
+        surface: ``"gui"`` or ``"tui"``; suffix rules differ per surface.
+
+    Returns:
+        A human-readable rejection reason, or None when *raw* is a
+        non-empty relative path with an allowed suffix and no ``..``
+        segment (after percent-decoding).
+    """
+    if not isinstance(raw, str):
+        return f"must be a string, got {raw!r}"
+    if not raw.strip():
+        return "must be a non-empty string"
+    if any(ord(char) < 32 or ord(char) == 127 for char in raw):
+        return "must not contain control characters"
+    if "\\" in raw:
+        return "must not contain backslashes"
+    if raw.startswith("/"):
+        return "must be a relative path, not an absolute path"
+    parsed = urlparse(raw)
+    if parsed.scheme or parsed.netloc:
+        return "must be a relative path, not a URL"
+    if ".." in unquote(raw).split("/"):
+        return "must not contain '..' segments"
+    suffixes = _ENTRYPOINT_SUFFIXES.get(surface, ())
+    if not raw.lower().endswith(suffixes):
+        allowed = ", ".join(suffixes) or "(none)"
+        return f"must end in one of {allowed} for the {surface!r} surface"
+    return None
+
+
+def _parse_entrypoints(
+    manifest: dict[str, object], plugin_name: str, plugin_dir: Path
+) -> list[EntrypointSpec]:
+    """Collect validated ``gui``/``tui`` entrypoints from *manifest*.
+
+    Invalid entries are warned about and skipped so one bad entry never
+    fails the plugin load. ``server`` is the ``plugin.py`` convention and
+    is ignored here. Each recorded path is plugin-directory-relative and
+    resolves strictly inside *plugin_dir*.
+    """
+    table = manifest.get("entrypoints")
+    if table is None:
+        return []
+    if not isinstance(table, dict):
+        log.warning(
+            "Plugin '%s': entrypoints must be a table; ignoring it", plugin_name
+        )
+        return []
+    specs: list[EntrypointSpec] = []
+    base = plugin_dir.resolve()
+    for surface in ("gui", "tui"):
+        if surface not in table:
+            continue
+        raw = table[surface]
+        problem = entrypoint_path_problem(raw, surface)
+        if problem is not None:
+            log.warning(
+                "Plugin '%s': skipping entrypoints.%s: %s",
+                plugin_name,
+                surface,
+                problem,
+            )
+            continue
+        assert isinstance(raw, str)
+        resolved = (plugin_dir / raw).resolve()
+        if resolved == base or not resolved.is_relative_to(base):
+            log.warning(
+                "Plugin '%s': skipping entrypoints.%s: %r escapes the plugin dir",
+                plugin_name,
+                surface,
+                raw,
+            )
+            continue
+        specs.append(
+            EntrypointSpec(
+                plugin=plugin_name,
+                surface=surface,
+                path=resolved.relative_to(base).as_posix(),
+            )
+        )
+    return specs
+
+
+def _client_options(
+    manifest: dict[str, object], settings: Settings, plugin_name: str
+) -> dict[str, object]:
+    """Client-safe subset of :func:`_plugin_options` for *plugin_name*.
+
+    Computed once at scan time and stored in the snapshot. Keys listed in
+    the manifest ``sensitive`` list are always excluded -- even when a
+    default for the same key sits in ``[settings]`` -- so secret values
+    never reach a client payload. Keys whose values are not
+    JSON-serializable are dropped with a warning.
+    """
+    options = _plugin_options(manifest, settings, plugin_name)
+    sensitive = set(_sensitive_keys(manifest))
+    safe: dict[str, object] = {}
+    for key, value in options.items():
+        if key in sensitive:
+            continue
+        try:
+            safe[key] = json.loads(json.dumps(value))
+        except (TypeError, ValueError):
+            log.warning(
+                "Plugin '%s': dropping non-JSON-serializable option %r "
+                "from client options",
+                plugin_name,
+                key,
+            )
+    return safe
+
+
 @dataclass
 class _PluginSnapshot:
     """One plugin's collected contributions from its last successful scan.
@@ -73,6 +211,9 @@ class _PluginSnapshot:
     bundle_mcp: dict[str, dict]
     is_bundle: bool
     marker: str
+    entrypoints: list[EntrypointSpec]
+    client_options: dict[str, object]
+    plugin_dir: Path | None = None
 
 
 def _spec_fingerprint(spec: AgentSpec) -> str:
@@ -572,6 +713,9 @@ class PluginManager:
                     log.warning("Skipping plugin '%s': plugin.py is missing", name)
                     failed = True
                 marker = ""
+                entrypoints: list[EntrypointSpec] = []
+                client_opts: dict[str, object] = {}
+                plugin_dir: Path | None = None
                 if failed or ctx is None:
                     snapshot = retain(name)
                     if snapshot is None:
@@ -580,12 +724,17 @@ class PluginManager:
                     bundle_mcp = dict(snapshot.bundle_mcp)
                     bundle = snapshot.is_bundle
                     marker = snapshot.marker
+                    entrypoints = list(snapshot.entrypoints)
+                    client_opts = dict(snapshot.client_options)
+                    plugin_dir = snapshot.plugin_dir
                     log.warning(
-                        "Plugin '%s' failed to load; retaining previous "
-                        "registrations",
+                        "Plugin '%s' failed to load; retaining previous registrations",
                         name,
                     )
                 else:
+                    entrypoints = _parse_entrypoints(manifest, name, entry)
+                    client_opts = _client_options(manifest, settings, name)
+                    plugin_dir = entry
                     ctx.ui_panels = _merge_ui_panels(
                         list(ctx.ui_panels), _manifest_ui_panels(manifest, name)
                     )
@@ -602,12 +751,18 @@ class PluginManager:
                         except OSError:
                             mtime_py = 0
                     marker = f"{name}@{version}:{mtime_toml}:{mtime_py}"
+                    for spec in entrypoints:
+                        file_marker = _file_marker(entry / spec.path)
+                        marker += f"|ep:{spec.surface}:{spec.path}:{file_marker}"
                 contexts[name] = ctx
                 current[name] = _PluginSnapshot(
                     ctx=ctx,
                     bundle_mcp=dict(bundle_mcp),
                     is_bundle=bundle,
                     marker=marker,
+                    entrypoints=list(entrypoints),
+                    client_options=dict(client_opts),
+                    plugin_dir=plugin_dir,
                 )
                 markers.append(marker)
                 if bundle:
@@ -749,8 +904,7 @@ class PluginManager:
             if spec.key in self._memory_registry:
                 winner = self._memory_registry[spec.key][0]
                 log.warning(
-                    "Plugin '%s': agent '%s' already provided by "
-                    "'%s'; skipping",
+                    "Plugin '%s': agent '%s' already provided by '%s'; skipping",
                     plugin_name,
                     spec.key,
                     winner,
@@ -1190,6 +1344,116 @@ class PluginManager:
                     item["actions"] = [dict(a) for a in panel_actions]
                 items.append(item)
         return items
+
+    def entrypoints(self) -> list[dict[str, object]]:
+        """Validated entrypoints of currently loaded enabled plugins.
+
+        Each item is ``{"plugin", "surface", "path", "options"}`` where
+        ``path`` is plugin-directory-relative and ``options`` is the
+        plugin's client-safe options (see :func:`_client_options`):
+        sensitive keys and non-JSON-serializable values are always
+        excluded, so secret values never appear here.
+
+        Returns:
+            One dict per validated gui/tui entrypoint, from the current
+            scan state (including snapshots retained after a reload
+            failure; disabled plugins are evicted and absent).
+        """
+        items: list[dict[str, object]] = []
+        for plugin_name in sorted(self._previous_plugins):
+            snapshot = self._previous_plugins[plugin_name]
+            if not snapshot.entrypoints:
+                continue
+            options: dict[str, object] = {}
+            for key, value in snapshot.client_options.items():
+                try:
+                    options[key] = json.loads(json.dumps(value))
+                except (TypeError, ValueError):
+                    continue
+            for spec in snapshot.entrypoints:
+                items.append(
+                    {
+                        "plugin": spec.plugin,
+                        "surface": spec.surface,
+                        "path": spec.path,
+                        "options": dict(options),
+                    }
+                )
+        return items
+
+    def client_options(self, plugin_name: str) -> dict[str, object]:
+        """Client-safe options stored for *plugin_name* at scan time.
+
+        Sensitive keys are excluded even when ``[settings]`` carries a
+        default for them; unknown or disabled plugins return ``{}``.
+
+        Args:
+            plugin_name: Plugin to look up.
+
+        Returns:
+            A copy of the stored client-safe options.
+        """
+        snapshot = self._previous_plugins.get(plugin_name)
+        if snapshot is None:
+            return {}
+        result: dict[str, object] = {}
+        for key, value in snapshot.client_options.items():
+            try:
+                result[key] = json.loads(json.dumps(value))
+            except (TypeError, ValueError):
+                continue
+        return result
+
+    def entrypoint_spec(self, plugin_name: str, surface: str) -> EntrypointSpec | None:
+        """The validated entrypoint spec for *(plugin_name, surface)*.
+
+        Args:
+            plugin_name: Plugin name.
+            surface: ``"gui"`` or ``"tui"``.
+
+        Returns:
+            The spec, or None when the plugin is not loaded/enabled or
+            declares no valid entrypoint for *surface*.
+        """
+        snapshot = self._previous_plugins.get(plugin_name)
+        if snapshot is None:
+            return None
+        for spec in snapshot.entrypoints:
+            if spec.surface == surface:
+                return spec
+        return None
+
+    def resolve_entrypoint(self, plugin_name: str, surface: str) -> Path | None:
+        """Resolved entrypoint file for *(plugin_name, surface)*, rechecked.
+
+        Defense in depth at request time: the file must exist, be a file,
+        carry a suffix allowed for *surface*, and resolve strictly inside
+        the plugin directory recorded at scan time.
+
+        Args:
+            plugin_name: Plugin name.
+            surface: ``"gui"`` or ``"tui"``.
+
+        Returns:
+            The resolved absolute path, or None when unavailable/invalid.
+        """
+        if surface not in _ENTRYPOINT_SUFFIXES:
+            return None
+        snapshot = self._previous_plugins.get(plugin_name)
+        if snapshot is None or snapshot.plugin_dir is None:
+            return None
+        spec = self.entrypoint_spec(plugin_name, surface)
+        if spec is None:
+            return None
+        if entrypoint_path_problem(spec.path, surface) is not None:
+            return None
+        base = snapshot.plugin_dir.resolve()
+        resolved = (snapshot.plugin_dir / spec.path).resolve()
+        if resolved == base or not resolved.is_relative_to(base):
+            return None
+        if not resolved.is_file():
+            return None
+        return resolved
 
     def _resolve_event_bus(self) -> object | None:
         """The session event bus bound to the running app, when reachable.

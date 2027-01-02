@@ -24,6 +24,28 @@ vi.mock("react-i18next", () => ({
     useTranslation: () => ({ t: (key: string) => key }),
 }));
 
+const loaderMock = vi.hoisted(() => ({
+    panels: [] as unknown[],
+    disposeCalls: [] as Array<[string, string]>,
+    listeners: new Set<() => void>(),
+}));
+
+vi.mock("../../lib/plugin-code-loader", () => ({
+    loadGuiCodeEntrypoints: vi.fn(async () => {}),
+    getCodePanels: () => loaderMock.panels,
+    subscribeCodePanels: (listener: () => void) => {
+        loaderMock.listeners.add(listener);
+        return () => {
+            loaderMock.listeners.delete(listener);
+        };
+    },
+    disposeCodePanel: (plugin: string, id: string) => {
+        loaderMock.disposeCalls.push([plugin, id]);
+        return true;
+    },
+    disposeAllGuiCodeEntrypoints: vi.fn(),
+}));
+
 vi.mock("../../lib/nova-api", () => ({
     fetchPluginContributions: vi.fn(),
     // Delegate to the stubbed global fetch so panel requests stay observable.
@@ -97,6 +119,9 @@ function stubFetch(
 
 afterEach(() => {
     cleanup();
+    loaderMock.panels = [];
+    loaderMock.disposeCalls.length = 0;
+    loaderMock.listeners.clear();
     vi.mocked(fetchPluginContributions).mockReset();
     vi.unstubAllGlobals();
     usePluginFrameStore.getState().clear();
@@ -440,6 +465,63 @@ describe("PluginContributionsPanel", () => {
             });
         });
         expect(await screen.findByText("Board lane")).toBeTruthy();
+    });
+
+    it("renders a code-registered panel in the right column", async () => {
+        vi.mocked(fetchPluginContributions).mockResolvedValue([
+            descriptor({
+                id: "code-entry",
+                kind: "code",
+                entrypoints: {
+                    gui: "/api/plugins/test-plugin/_entrypoint/gui",
+                },
+            }),
+        ]);
+        loaderMock.panels = [
+            {
+                plugin: "test-plugin",
+                id: "code-1",
+                client: "both",
+                slot: "gui-right-panel",
+                order: 1,
+                kind: "code",
+                render: () => <div>Code panel body</div>,
+            },
+        ];
+        seed([]);
+        render(<PluginContributionsPanel />);
+
+        expect(await screen.findByText("Code panel body")).toBeTruthy();
+    });
+
+    it("prefers the descriptor over a code panel with the same plugin and id", async () => {
+        vi.mocked(fetchPluginContributions).mockResolvedValue([
+            descriptor({
+                id: "dup-1",
+                kind: "list",
+                data: { route: "/items" },
+            }),
+        ]);
+        loaderMock.panels = [
+            {
+                plugin: "test-plugin",
+                id: "dup-1",
+                client: "both",
+                slot: "gui-right-panel",
+                order: 0,
+                kind: "code",
+                render: () => <div>Code dup body</div>,
+            },
+        ];
+        seed([]);
+        stubFetch(async () =>
+            jsonResponse({ items: [{ id: "1", title: "Descriptor body" }] }),
+        );
+        render(<PluginContributionsPanel />);
+
+        expect(await screen.findByText("Descriptor body")).toBeTruthy();
+        expect(screen.queryByText("Code dup body")).toBeNull();
+        expect(loaderMock.disposeCalls).toEqual([["test-plugin", "dup-1"]]);
     });
 
     it("shows loading, then the empty state", async () => {

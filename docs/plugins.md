@@ -364,12 +364,14 @@ loaded result instead.
 
 ## Plugin system v2 (approved design, phased rollout)
 
-Status: Phases 0-3 are implemented (memory agents, the contributions
+Status: Phases 0-4 are implemented (memory agents, the contributions
 endpoint, the `side-panel` slot with the `task-board`/`list`/`key-value`/
-`markdown` kinds, server routes, and plugin SSE frames with retained
-state). `plugin-screen`/`statusline-item` rendering and Phase 4
-per-surface code entrypoints remain planned, and are marked as such
-below; everything else in this section describes current behaviour.
+`markdown` kinds, server routes, plugin SSE frames with retained state,
+and per-surface code entrypoints — `gui` TS/TSX transpiled and served by
+the host, `tui` loaded in-process — importing only the host `@nova/gui-sdk`
+/ `@nova/tui-sdk` bridges). `plugin-screen`/`statusline-item` rendering
+remains planned, and is marked as such below; everything else in this
+section describes current behaviour.
 
 ### Direction and names
 
@@ -377,7 +379,10 @@ below; everything else in this section describes current behaviour.
   frontend and subpackage; the legacy `web`-named surfaces are retired.
 - One plugin package = one manifest (`plugin.toml`) plus per-surface
   entrypoint segments under `[entrypoints]` (`server` / `tui` / `gui`;
-  default `server = "plugin.py"`) -- planned (Phase 4), not honoured yet.
+  default `server = "plugin.py"`). `gui`/`tui` segments are validated,
+  served/loaded, and called with `setup(ctx)`; a plugin with entrypoints
+  but no descriptor panels gets a synthetic carrier item on the
+  contributions endpoint so both loaders can discover it.
 - JSON is wire format only — contributions descriptors, cross-client options,
   and SSE plugin frames — not per-surface files.
 
@@ -421,11 +426,15 @@ Priority: `builtin < plugin (memory) < user-file < project`.
   implemented). `kind` must be in the closed catalog (see Slots and kinds
   below): `validate` rejects unknown slots/kinds, the contributions
   endpoint serves descriptors as declared, and the GUI/TUI eligibility
-  checks skip unknown slots/kinds at render time. **No dynamic import of
-  plugin code in `gui`.**
+  checks skip unknown slots/kinds at render time. Without a `gui`
+  entrypoint the host never dynamically imports plugin code into `gui`.
 - Trust statement: plugins are trusted local code. `gui` descriptors are
-  data, not code. Any future per-surface code entrypoint (Phase 4) is a
-  separate explicit opt-in — for `gui`, never by default.
+  data, not code. A `gui` code entrypoint is a separate explicit opt-in
+  via `[entrypoints] gui`; it runs in the page but may only import the
+  host-provided `@nova/gui-sdk` module (the server rewrites that specifier
+  — plus `react/jsx-runtime` for TSX — to the served SDK; bare `react`
+  imports are not resolved). The TUI likewise maps `@nova/tui-sdk` to the
+  host copy via `$NOVA_HOME/node_modules`.
 - TUI keeps its existing dynamic import (same-machine trust, current
   behaviour). Discovery is unified: the contributions endpoint / manager
   status becomes the single discovery source; the `tui.json` path list

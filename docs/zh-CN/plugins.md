@@ -336,19 +336,22 @@ test 与 `doctor` 覆盖。
 
 ## 插件系统 v2（已批准设计，分阶段落地） {#plugin-system-v2}
 
-状态：Phase 0–3 已实现（内存 agent、contributions 端点、`side-panel`
+状态：Phase 0–4 已实现（内存 agent、contributions 端点、`side-panel`
 slot 及 `task-board`/`list`/`key-value`/`markdown` kinds、server 路由、
-带 retained 状态的插件 SSE 帧）。`plugin-screen`/`statusline-item` 渲染与
-Phase 4 的按界面代码入口仍为规划项，下文会明确标注；本节其余内容描述
-的都是现行行为。
+带 retained 状态的插件 SSE 帧，以及按界面代码入口——`gui` 的 TS/TSX 由
+宿主转译后下发，`tui` 在进程内加载，插件只 import 宿主的
+`@nova/gui-sdk` / `@nova/tui-sdk` 桥）。`plugin-screen`/`statusline-item`
+渲染仍为规划项，下文会明确标注；本节其余内容描述的都是现行行为。
 
 ### 方向与命名
 
 - 三个界面：`server`、`tui`、`gui`。Web 与桌面端共用**同一个** `gui`
   前端与子包；十一个 `web` 命名界面退役。
 - 一个插件包 = 一份清单（`plugin.toml`）加按界面划分的入口段
-  `[entrypoints]`（`server` / `tui` / `gui`，默认 `server = "plugin.py"`）
-  ——规划中（Phase 4），目前未被处理。
+  `[entrypoints]`（`server` / `tui` / `gui`，默认 `server = "plugin.py"`）。
+  `gui`/`tui` 段经校验后被下发/加载，并以 `setup(ctx)` 调用；只有代码
+  入口、没有描述符面板的插件会在 contributions 端点得到一个合成载体项，
+  供两端加载器发现。
 - JSON 只作传输格式——contributions 描述符、跨客户端 options、SSE 插件帧——
   不按界面拆文件。
 
@@ -389,10 +392,14 @@ Phase 4 的按界面代码入口仍为规划项，下文会明确标注；本节
 - 只提供描述符 + 宿主组件目录（Phase 1–3，已实现）。`kind` 必须属于
   封闭目录（见下方 Slots 与 kinds）：`validate` 拒绝未知 slot/kind，
   contributions 端点按声明原样下发描述符，GUI/TUI 的资格检查在渲染时
-  跳过未知 slot/kind。**`gui` 不做插件代码的动态 import。**
+  跳过未知 slot/kind。没有 `gui` 入口时，宿主绝不向 `gui` 动态 import
+  插件代码。
 - 信任声明：插件是受信任的本地代码。`gui` 的描述符是数据，不是代码。
-  未来任何按界面加载代码的入口（Phase 4）都是单独的显式 opt-in——
-  `gui` 默认永不开启。
+  `gui` 代码入口须通过 `[entrypoints] gui` 显式 opt-in；它在页面中运行，
+  但只能 import 宿主提供的 `@nova/gui-sdk` 模块（服务端把该 specifier
+  以及 TSX 的 `react/jsx-runtime` 改写到下发的 SDK；裸 `react` import
+  不予解析）。TUI 同理经 `$NOVA_HOME/node_modules` 把 `@nova/tui-sdk`
+  映射到宿主副本。
 - TUI 保持现有的动态 import（同机信任，现行行为）。发现机制统一：
   contributions 端点 / manager 状态成为唯一的发现来源；`tui.json` 路径
   列表先作一个版本的兼容回退，再移除（规划中，未完成）。

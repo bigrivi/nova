@@ -588,6 +588,10 @@ export type NovaPluginContribution = {
     props?: Record<string, unknown>;
     data?: NovaPluginContributionData;
     actions?: NovaPluginContributionAction[];
+    /** Code entrypoint URLs; `gui` looks like `/api/plugins/<plugin>/_entrypoint/gui`. */
+    entrypoints?: { gui?: string; tui?: string };
+    /** Client-safe plugin options (sensitive values excluded server-side). */
+    options?: Record<string, unknown>;
 };
 
 export type NovaStreamEvent = {

@@ -91,6 +91,8 @@ ROUTES = {
     "POST /api/agents/{key}/restore-default",
     # plugins (contributions descriptors + per-plugin route proxy)
     "GET /api/plugins/contributions",
+    "GET /api/plugins/_sdk/{surface}.js",
+    "GET /api/plugins/{plugin_id}/_entrypoint/{surface}",
     "GET /api/plugins/{plugin_id}/{path}",
     "POST /api/plugins/{plugin_id}/{path}",
     "PUT /api/plugins/{plugin_id}/{path}",

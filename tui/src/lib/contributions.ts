@@ -16,6 +16,7 @@ import { SubagentBoard } from "../components/SubagentBoard.tsx";
 import { PluginKeyValuePanel } from "../components/PluginKeyValuePanel.tsx";
 import { PluginListPanel } from "../components/PluginListPanel.tsx";
 import { PluginMarkdownPanel } from "../components/PluginMarkdownPanel.tsx";
+import { refreshCodeEntrypoints } from "./code-entrypoints.ts";
 import { registerSlot } from "../plugins/registry.ts";
 import type { TuiPanelSlotKind } from "../plugins/types.ts";
 import { usePluginFrameStore } from "../stores/plugin-frame-store.ts";
@@ -39,15 +40,23 @@ export type PluginContributionKind =
     | "key-value"
     | "markdown";
 
+export type PluginEntrypoints = {
+    gui?: string;
+    tui?: string;
+    tuiPath?: string;
+};
+
 export type PluginContribution = {
     plugin: string;
     id: string;
-    slot: TuiPanelSlotKind;
+    // Absent on code-entrypoint-only items (no descriptor to render).
+    slot?: TuiPanelSlotKind;
     order: number;
-    kind: PluginContributionKind;
+    kind?: PluginContributionKind;
     props: Record<string, unknown>;
     data?: PluginContributionData;
     actions?: PluginContributionAction[];
+    entrypoints?: PluginEntrypoints;
 };
 
 const PANEL_SLOTS = new Map<string, TuiPanelSlotKind>([
@@ -99,6 +108,19 @@ function parseActions(raw: unknown): PluginContributionAction[] | undefined {
     return actions.length > 0 ? actions : undefined;
 }
 
+function parseEntrypoints(raw: unknown): PluginEntrypoints | undefined {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+        return undefined;
+    }
+    const record = raw as Record<string, unknown>;
+    const entrypoints: PluginEntrypoints = {};
+    for (const key of ["gui", "tui", "tuiPath"] as const) {
+        const value = record[key];
+        if (typeof value === "string" && value) entrypoints[key] = value;
+    }
+    return Object.keys(entrypoints).length > 0 ? entrypoints : undefined;
+}
+
 /** Usable TUI contributions from a raw payload, unknown entries dropped. */
 export function parsePluginContributions(raw: unknown): PluginContribution[] {
     if (raw === null || typeof raw !== "object") return [];
@@ -110,26 +132,36 @@ export function parsePluginContributions(raw: unknown): PluginContribution[] {
         const record = item as Record<string, unknown>;
         const { plugin, id, client, slot, order, kind, props } = record;
         if (typeof plugin !== "string" || !plugin) continue;
-        if (typeof id !== "string" || !id) continue;
         if (typeof client !== "string" || !TUI_CLIENTS.has(client)) continue;
-        if (typeof slot !== "string") continue;
-        const panelSlot = PANEL_SLOTS.get(slot);
-        if (panelSlot === undefined) continue;
-        if (typeof kind !== "string" || !KINDS.has(kind)) continue;
+        const entrypoints = parseEntrypoints(record.entrypoints);
+        const panelSlot =
+            typeof slot === "string" ? PANEL_SLOTS.get(slot) : undefined;
+        const validKind =
+            typeof kind === "string" && KINDS.has(kind)
+                ? (kind as PluginContributionKind)
+                : undefined;
+        const isDescriptor =
+            panelSlot !== undefined && validKind !== undefined;
+        // Code-entrypoint-only items carry no renderable descriptor.
+        if (!isDescriptor && !entrypoints?.tuiPath) continue;
+        if ((typeof id !== "string" || !id) && !entrypoints?.tuiPath) {
+            continue;
+        }
         const data = parseData(record.data);
         const actions = parseActions(record.actions);
         contributions.push({
             plugin,
-            id,
-            slot: panelSlot,
+            id: typeof id === "string" && id ? id : plugin,
+            ...(panelSlot !== undefined ? { slot: panelSlot } : {}),
             order: typeof order === "number" && Number.isFinite(order) ? order : 0,
-            kind: kind as PluginContributionKind,
+            ...(validKind !== undefined ? { kind: validKind } : {}),
             props:
                 props !== null && typeof props === "object" && !Array.isArray(props)
                     ? (props as Record<string, unknown>)
                     : {},
             ...(data ? { data } : {}),
             ...(actions ? { actions } : {}),
+            ...(entrypoints ? { entrypoints } : {}),
         });
     }
     return contributions;
@@ -146,7 +178,17 @@ export async function getPluginContributions(): Promise<PluginContribution[]> {
 export function registerPluginContributions(
     contributions: PluginContribution[],
 ): Array<() => void> {
-    return contributions.map((contribution) => {
+    // Code-entrypoint-only items have no descriptor renderer here.
+    const descriptors = contributions.filter(
+        (
+            contribution,
+        ): contribution is PluginContribution & {
+            slot: TuiPanelSlotKind;
+            kind: PluginContributionKind;
+        } =>
+            contribution.slot !== undefined && contribution.kind !== undefined,
+    );
+    return descriptors.map((contribution) => {
         const title =
             typeof contribution.props.title === "string"
                 ? contribution.props.title
@@ -213,6 +255,7 @@ export async function refreshPluginContributions(
     }
     for (const dispose of descriptorDisposers) dispose();
     descriptorDisposers = registerPluginContributions(contributions);
+    await refreshCodeEntrypoints(contributions);
     return true;
 }
 

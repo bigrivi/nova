@@ -565,6 +565,30 @@
       ]
     }
   },
+  "GET /api/plugins/_sdk/{surface}.js": {
+    "parameters": [
+      [
+        "surface",
+        "path",
+        true
+      ]
+    ],
+    "request": [],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          null
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
+        ]
+      ]
+    }
+  },
   "GET /api/plugins/contributions": {
     "parameters": [],
     "request": [],
@@ -573,6 +597,35 @@
         [
           "application/json",
           "object"
+        ]
+      ]
+    }
+  },
+  "GET /api/plugins/{plugin_id}/_entrypoint/{surface}": {
+    "parameters": [
+      [
+        "plugin_id",
+        "path",
+        true
+      ],
+      [
+        "surface",
+        "path",
+        true
+      ]
+    ],
+    "request": [],
+    "responses": {
+      "200": [
+        [
+          "application/json",
+          null
+        ]
+      ],
+      "422": [
+        [
+          "application/json",
+          "#/components/schemas/HTTPValidationError"
         ]
       ]
     }

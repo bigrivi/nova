@@ -123,6 +123,57 @@ test("parses generic kinds and maps side-panel to sidebar-panel", () => {
     }
 });
 
+test("parses entrypoints defensively", () => {
+    const parsed = parsePluginContributions({
+        items: [
+            {
+                ...BOARD,
+                entrypoints: {
+                    gui: "/api/plugins/nova.tasks/_entrypoint/gui",
+                    tui: "/api/plugins/nova.tasks/_entrypoint/tui",
+                    tuiPath: "/home/u/.nova/plugins/nova.tasks/tui.ts",
+                    extra: 42,
+                },
+            },
+            { ...BOARD, id: "bad-gui", entrypoints: { gui: 42, tui: "" } },
+            { ...BOARD, id: "no-entry", entrypoints: "nope" },
+        ],
+    });
+    expect(parsed).toHaveLength(3);
+    expect(parsed[0]?.entrypoints).toEqual({
+        gui: "/api/plugins/nova.tasks/_entrypoint/gui",
+        tui: "/api/plugins/nova.tasks/_entrypoint/tui",
+        tuiPath: "/home/u/.nova/plugins/nova.tasks/tui.ts",
+    });
+    expect(parsed[1]?.entrypoints).toBeUndefined();
+    expect(parsed[2]?.entrypoints).toBeUndefined();
+});
+
+test("keeps a code-entrypoint-only item without a descriptor", () => {
+    const parsed = parsePluginContributions({
+        items: [
+            {
+                plugin: "codep",
+                id: "main",
+                client: "tui",
+                entrypoints: { tuiPath: "/home/u/.nova/plugins/codep/tui.ts" },
+            },
+            {
+                plugin: "guip",
+                id: "main",
+                client: "gui",
+                entrypoints: { tuiPath: "/home/u/.nova/plugins/guip/tui.ts" },
+            },
+        ],
+    });
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]?.plugin).toBe("codep");
+    expect(parsed[0]?.slot).toBeUndefined();
+    expect(parsed[0]?.kind).toBeUndefined();
+    expect(parsed[0]?.entrypoints?.tuiPath).toContain("codep");
+    expect(registerPluginContributions(parsed)).toEqual([]);
+});
+
 test("drops malformed data and actions without dropping the contribution", () => {
     const parsed = parsePluginContributions({
         items: [
