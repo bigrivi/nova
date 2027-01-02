@@ -198,12 +198,14 @@ def _merge_ui_panels(
     registered: list[UiPanelSpec], manifest_panels: list[UiPanelSpec]
 ) -> list[UiPanelSpec]:
     """Merge register()-collected panels with manifest ones; manifest wins
-    on a duplicate panel id."""
-    merged: dict[str, UiPanelSpec] = {}
+    on a duplicate (panel id, client). Entries with the same id but
+    different clients (e.g. a gui-right-panel and a sidebar-panel variant
+    of one panel) are distinct and both survive."""
+    merged: dict[tuple[str, str], UiPanelSpec] = {}
     for spec in registered:
-        merged[spec.panel_id or spec.id] = spec
+        merged[(spec.panel_id or spec.id, spec.client or "both")] = spec
     for spec in manifest_panels:
-        merged[spec.panel_id or spec.id] = spec
+        merged[(spec.panel_id or spec.id, spec.client or "both")] = spec
     return list(merged.values())
 
 

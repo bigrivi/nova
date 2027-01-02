@@ -134,14 +134,19 @@ async def test_manifest_parsing_and_register_merge(_plugin_env: Path) -> None:
     _write_plugin(_plugin_env, "good", manifest_extra=MANIFEST_EXTRA)
     await plugin_manager.ensure_plugins_loaded()
 
-    items = _by_id(plugin_manager.get_shared().contributions())
+    all_items = plugin_manager.get_shared().contributions()
+    items = _by_id(all_items)
     assert set(items) == {"board", "defaults", "from-code"}
-    # Manifest wins on the duplicate id.
-    assert items["board"]["kind"] == "from-manifest"
-    assert items["board"]["props"] == {"origin": "manifest"}
-    assert items["board"]["plugin"] == "good"
-    assert items["board"]["slot"] == "gui-right-panel"
-    assert items["board"]["order"] == 10
+    # Same id, different client: both survive (register tui + manifest gui).
+    boards = [i for i in all_items if i["id"] == "board"]
+    assert {(i["client"], i["slot"], i["kind"]) for i in boards} == {
+        ("tui", "sidebar-panel", "from-register"),
+        ("gui", "gui-right-panel", "from-manifest"),
+    }
+    gui_board = next(i for i in boards if i["client"] == "gui")
+    assert gui_board["props"] == {"origin": "manifest"}
+    assert gui_board["plugin"] == "good"
+    assert gui_board["order"] == 10
     # Defaults applied; unknown kind still served; data aliases props.
     assert items["defaults"]["client"] == "both"
     assert items["defaults"]["order"] == 100
@@ -436,6 +441,92 @@ def test_register_ui_panel_data_actions_kwargs() -> None:
     )
     assert legacy.props == {"note": "hi"}
     assert legacy.data is None
+
+
+SLIM_MANIFEST = """
+
+[[contributions.ui]]
+id = "subagent-board"
+client = "tui"
+slot = "sidebar-panel"
+order = 20
+kind = "subagent-board"
+
+[[contributions.ui]]
+id = "subagent-board"
+client = "both"
+slot = "gui-right-panel"
+order = 20
+kind = "subagent-board"
+"""
+
+
+@pytest.mark.asyncio
+async def test_slim_shaped_dual_client_panels_both_survive(_plugin_env: Path) -> None:
+    _write_plugin(
+        _plugin_env,
+        "slim",
+        manifest_extra=SLIM_MANIFEST,
+        plugin_py="def register(ctx):\n    pass\n",
+    )
+    await plugin_manager.ensure_plugins_loaded()
+
+    items = plugin_manager.get_shared().contributions()
+    # both+gui-right-panel normalizes to one gui item, not dropped.
+    assert [(i["client"], i["slot"]) for i in items] == [
+        ("tui", "sidebar-panel"),
+        ("both", "gui-right-panel"),
+    ]
+
+    from fastapi.testclient import TestClient
+
+    from nova.server.app import create_app
+
+    client = TestClient(create_app(settings=get_settings()))
+    response = client.get("/api/plugins/contributions")
+    assert response.status_code == 200
+    served = [i for i in response.json()["items"] if i["id"] == "subagent-board"]
+    assert {(i["client"], i["slot"]) for i in served} == {
+        ("tui", "sidebar-panel"),
+        ("both", "gui-right-panel"),
+    }
+
+
+@pytest.mark.asyncio
+async def test_manifest_wins_over_register_for_same_id_and_client(
+    _plugin_env: Path,
+) -> None:
+    register_py = """\
+def register(ctx):
+    ctx.register_ui_panel(
+        client="gui", slot="gui-right-panel", order=10, kind="from-register",
+        panel_id="board", props={"origin": "register-gui"},
+    )
+    ctx.register_ui_panel(
+        client="tui", slot="sidebar-panel", order=10, kind="from-register",
+        panel_id="board", props={"origin": "register-tui"},
+    )
+"""
+    manifest = """
+
+[[contributions.ui]]
+id = "board"
+client = "tui"
+slot = "sidebar-panel"
+order = 99
+kind = "from-manifest"
+props = {origin = "manifest-tui"}
+"""
+    _write_plugin(
+        _plugin_env, "dup", manifest_extra=manifest, plugin_py=register_py
+    )
+    await plugin_manager.ensure_plugins_loaded()
+
+    items = plugin_manager.get_shared().contributions()
+    assert {(i["client"], i["kind"], i["order"]) for i in items} == {
+        ("gui", "from-register", 10),
+        ("tui", "from-manifest", 99),
+    }
 
 
 @pytest.mark.asyncio
