@@ -101,6 +101,26 @@ test("the board shows running and done subagent rows for its session", async () 
     expect(frame).not.toContain("ghost");
 });
 
+test("a lane label without a title shows the target, not the raw lane prefix", async () => {
+    seed([
+        task({
+            task_id: "lane-task",
+            label: "lane:explorer",
+            metadata: { child_session_id: "child-1", target: "explorer" },
+        }),
+    ]);
+
+    const setup = await testRender(<SubagentBoard sessionId="s1" />, {
+        width: 70,
+        height: 10,
+    });
+    await settle(setup);
+
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("explorer");
+    expect(frame).not.toContain("lane:");
+});
+
 test("timed_out and interrupted rows render Failed, not Running", async () => {
     seed([
         task({

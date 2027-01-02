@@ -711,6 +711,34 @@ report: skipped/disabled plugins, duplicate-agent conflicts, duplicate
 routes dropped, and `adoptable-pure-overlay` hints for hand-kept seed
 files whose body was never edited.
 
+### Known limitations {#known-limitations}
+
+- **Panel actions carry no user input yet.** Action entries are only
+  `{id, label, route, method, scope}`; panel buttons fire with just the
+  declared method and no request body, and there is no input prompting.
+  A body-reading handler (`await request.json()`) works for direct API
+  calls, but rename-style flows that need new text from the user are
+  unsupported from a panel button today.
+- **Planned slots are accepted but not rendered.**
+  `plugin-screen`, `statusline-item`, and `setting-section` pass
+  `validate` (they are known slots), but neither the GUI nor the TUI
+  renders them yet.
+- **Subcommand help is grouped, not per-action argparse help.**
+  `nova plugins --help` lists the actions; `nova plugins <action>
+  --help` goes through that grouped help and prints only the action's
+  usage line, a one-line summary, and a shared options list. Per-action
+  flag detail lives in the [CLI usage](#cli-usage) table in this
+  document.
+- **`validate` is static-only.** It never imports or executes
+  `plugin.py` (it only parses the manifest and the file's shape), so a
+  `PASS <name>: valid` proves the manifest/descriptor shape, not that
+  `register()` runs cleanly -- use `doctor` or the scaffold smoke test
+  for the loaded result.
+- **The scaffold smoke test needs the host.** It loads the plugin
+  through `PluginManager`, so run it from the Nova repo root with the
+  repo venv:
+  `.venv/bin/pytest -q <plugin-dir>/tests/test_plugin.py`.
+
 ## Uninstall and the sidecar
 
 The sidecar (`$NOVA_HOME/plugins/.seeded/<name>.json`) is the record of what
@@ -730,3 +758,31 @@ Deliberately not included in v1:
   (`sub_agent_visible=True` opts in).
 - Under a `read_only` posture, a plugin tool must be explicitly allowlisted
   by its full `plugin__<plugin>__<tool>` name in the agent's `tools`.
+
+## Appendix: acceptance {#acceptance}
+
+Each AC from the plugin-system redesign prompt, mapped to its evidence.
+"Implemented+tested" means covered by automated (unit/component/API)
+tests; it does not claim a live browser or TUI run was watched.
+"Live-verified" would require that manual evidence -- none of the rows
+below claim it.
+
+| AC | Requirement | Evidence | Status |
+|---|---|---|---|
+| AC1 | `plugins new` example plugin shows its list in GUI and TUI | `tests/test_plugins_cli_ext.py::test_new_scaffolds_plugin` (+ scaffold smoke test); `frontend/src/components/assistant-ui/plugin-contributions.test.tsx` (list rows); `tui/src/components/plugin-panels.test.tsx` (list panel) | Implemented+tested (component-level; not live-verified) |
+| AC2 | Clicking "Mark done" POSTs once; both lists update | GUI test "runs an item action once, then refetches"; TUI test "an item action POSTs once with the substituted path, then refetches" | Implemented+tested (timing not live-verified) |
+| AC3 | One `side-panel` declaration appears on both clients | `tests/test_plugins_contributions.py::test_slot_normalization_matrix`; GUI/TUI `side-panel` render tests above | Implemented+tested |
+| AC4 | Unmodified oh-my-nova-slim behaves as before, one board per client | `tests/test_plugins_contributions.py::test_slim_shaped_dual_client_panels_both_survive` (slim-shaped fixture, not the real plugin) | Implemented+tested (fixture; real plugin not live-verified) |
+| AC5 | Disable then enable: open clients drop and restore the panel; routes 404 while disabled | `tests/test_plugin_routes_frames.py::test_contributions_changed_published_on_scan_change`, `::test_manager_collects_routes_enabled_only`; proxy 404 test in the same file | Implemented+tested (5s timing not live-verified) |
+| AC6 | PATCH only `model`, then plugin prompt changes and reloads: overlay stays diff-only | `tests/test_plugin_memory_agents.py::test_patch_model_only_writes_diff_overlay`, `::test_patch_with_plugin_body_leaves_overlay_body_empty`, `::test_seed_hash_migrates_untouched_file_after_plugin_edit` | Implemented+tested |
+| AC7 | Restore plugin default: agent matches plugin definition, backup exists | `tests/test_plugin_memory_agents.py::test_restore_default_requires_confirm_and_backs_up` | Implemented+tested |
+| AC8 | Subtask timeout/interruption shows as failed in GUI and TUI | `tui/src/components/subagent-board.test.tsx` ("timed_out and interrupted rows render Failed"); `frontend/src/lib/tool-outcome.test.ts` | Implemented+tested |
+| AC9 | Broken reload keeps the previous agent/routes/panel; `doctor` shows the error | `tests/test_plugin_routes_frames.py::test_reload_failure_retains_previous_registrations`; `nova plugins doctor` in `nova/cli/plugins.py` | Implemented+tested |
+| AC10 | Duplicate agent keys across plugins resolve deterministically; `doctor` names both sides | `tests/test_plugin_memory_agents.py::test_agent_conflict_winner_is_smallest_plugin_id` | Implemented+tested |
+| AC11 | `TypeError` inside a handler runs once and returns a stack-free 500 | `tests/test_plugin_routes_frames.py::test_proxy_handler_type_error_invoked_exactly_once`, `::test_proxy_404s_and_500_hides_handler_error` | Implemented+tested |
+| AC12 | Retained data survives active->idle->reconnect; gone after disable | `tests/test_plugin_routes_frames.py::test_retained_plugin_frames_survive_idle_and_clear_explicitly` | Implemented+tested |
+| AC13 | Unknown kind/slot, missing fields, absolute URL: `validate` reports each and exits nonzero | `tests/test_plugins_cli_ext.py::test_validate_bad_manifest` and sibling `validate_*` tests; `tests/test_plugins_contributions.py::test_data_actions_round_trip_and_malformed_dropped` | Implemented+tested |
+| AC14 | Markdown with `<script>` / `<img onerror>` executes nothing | `frontend/src/components/assistant-ui/plugin-contributions.test.tsx` ("renders markdown text without creating a script element"); `tui/src/components/plugin-panels.test.tsx` (markdown escapes raw HTML) | Implemented+tested |
+| AC15 | Unauthenticated plugin-route requests match host `/api` behaviour | `nova/server/routers/plugins.py` mounts plugin routes on the host `/api` stack; no dedicated auth test for plugin routes found | Not-yet-live-verified |
+| AC16 | Regression: pytest, ruff, mypy, frontend build, TUI typecheck+build pass | CI gates in this repo's `AGENTS.md` (the four CI jobs) | Implemented+tested (CI; not re-run for this docs-only change) |
+| AC17 | `NOVA_PLUGIN_MEMORY_AGENTS=0` still works; `test_ai_sdk_tool_lifecycle.py` untouched | Flag-off tests in `tests/test_plugin_memory_agents.py` / `tests/test_plugins_v1.py`; `tests/test_ai_sdk_tool_lifecycle.py` present in the suite | Implemented+tested |

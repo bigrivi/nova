@@ -30,11 +30,15 @@ export function useSubagentTasks(
     }, [enabled, sessionId, tasksById]);
 }
 
-/** The row title: explicit task title, delegate label, agent, or fallback. */
+/** The row title: task title, description, delegate/lane label, agent, or fallback. */
 export function subagentTitle(task: NovaTask): string {
     const tagged = task.metadata.task_title;
     if (typeof tagged === "string" && tagged.trim()) return tagged.trim();
-    const label = task.label.replace(/^delegate:\s*/i, "").trim();
+    const description = task.metadata.description;
+    if (typeof description === "string" && description.trim()) {
+        return description.trim();
+    }
+    const label = task.label.replace(/^(delegate|lane):\s*/i, "").trim();
     if (label) return label;
     return subagentTarget(task) || "Subagent";
 }

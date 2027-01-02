@@ -156,6 +156,42 @@ describe("PluginContributionsPanel", () => {
         expect(container.textContent).not.toContain("Wrong kind");
     });
 
+    it("shows the target-derived title instead of a raw lane label", async () => {
+        vi.mocked(fetchPluginContributions).mockResolvedValue([descriptor()]);
+        seed([
+            task({
+                task_id: "t1",
+                label: "lane:explorer",
+                metadata: { target: "explorer" },
+            }),
+        ]);
+        const { container } = render(<PluginContributionsPanel />);
+
+        expect(await screen.findByText("explorer")).toBeTruthy();
+        expect(container.textContent).not.toContain("lane:explorer");
+    });
+
+    it("prefers task_title over a raw lane label", async () => {
+        vi.mocked(fetchPluginContributions).mockResolvedValue([descriptor()]);
+        seed([
+            task({
+                task_id: "t1",
+                label: "lane:explorer",
+                metadata: {
+                    target: "explorer",
+                    task_title: "Locate custom_field format line",
+                },
+            }),
+        ]);
+        const { container } = render(<PluginContributionsPanel />);
+
+        expect(
+            await screen.findByText("Locate custom_field format line"),
+        ).toBeTruthy();
+        expect(screen.getByText("explorer")).toBeTruthy();
+        expect(container.textContent).not.toContain("lane:explorer");
+    });
+
     it("skips unknown kinds", async () => {
         vi.mocked(fetchPluginContributions).mockResolvedValue([
             descriptor({ kind: "unknown-card" }),

@@ -644,6 +644,28 @@ GUI 右栏 / TUI 侧边栏。逻辑 slot `side-panel` 会映射到 GUI 的
 被跳过/禁用的插件、重复 agent 冲突、被丢弃的重复路由，以及正文从未被改过
 的 seed 文件的 `adoptable-pure-overlay` 提示。
 
+### 已知限制 {#known-limitations}
+
+- **面板动作目前不带用户输入。** 动作条目只有
+  `{id, label, route, method, scope}`；面板按钮只按声明的 method 发出
+  请求、不带 body，宿主也没有任何输入提示。能读 body 的 handler
+  （`await request.json()`）在被直接调 API 时可用，但需要用户填新文本的
+  rename 类流程目前无法从面板按钮完成。
+- **规划中的 slot 只被接受、尚未渲染。** `plugin-screen`、
+  `statusline-item` 与 `setting-section` 能通过 `validate`（属于已知
+  slot），但 GUI 和 TUI 目前都不渲染它们。
+- **子命令帮助走分组帮助、不是逐命令的 argparse 帮助。**
+  `nova plugins --help` 列出全部动作；`nova plugins <action> --help`
+  走同一套分组帮助，只打印该动作的 usage 行、一行简介和一份共用的
+  options 列表。逐动作的 flag 细节在本页的 CLI 用法一节里（见下方）。
+- **`validate` 纯静态。** 它从不导入或执行 `plugin.py`（只解析清单与
+  文件形状），因此 `PASS <name>: valid` 只证明清单/描述符形状合规，
+  不证明 `register()` 能跑通——加载后的结果用 `doctor` 或脚手架的
+  smoke test 看。
+- **脚手架 smoke test 需要宿主环境。** 它经 `PluginManager` 加载插件，
+  因此要在 Nova 仓库根目录、用仓库 venv 跑：
+  `.venv/bin/pytest -q <plugin-dir>/tests/test_plugin.py`。
+
 ## 卸载与 sidecar
 
 sidecar（`$NOVA_HOME/plugins/.seeded/<name>.json`）记录了 `remove` 要撤销
@@ -661,3 +683,30 @@ v1 明确不做：
 - 插件工具与钩子默认只主 agent 可见（`sub_agent_visible=True` 可放行）。
 - `read_only` posture 下，插件工具须在 agent 的 `tools` 里用完整名
   `plugin__<plugin>__<tool>` 显式放行。
+
+## 附录：验收标准 {#acceptance}
+
+插件系统改造提示词中的每条 AC 与其证据的对应关系。"已实现+有测试"
+指有自动化（单元/组件/API）测试覆盖，不代表有人亲眼看过真实浏览器
+或 TUI 运行；"已实机验证"需要那份手工证据——下表没有任何一行声称
+达到这一级。
+
+| AC | 要求 | 证据 | 状态 |
+|---|---|---|---|
+| AC1 | `plugins new` 生成的示例插件在 GUI 与 TUI 都显示列表 | `tests/test_plugins_cli_ext.py::test_new_scaffolds_plugin`（含脚手架 smoke test）；`frontend/src/components/assistant-ui/plugin-contributions.test.tsx`（list 行渲染）；`tui/src/components/plugin-panels.test.tsx`（list 面板） | 已实现+有测试（组件级；未实机验证） |
+| AC2 | 点"完成"只 POST 一次；两端列表更新 | GUI 测试 "runs an item action once, then refetches"；TUI 测试 "an item action POSTs once with the substituted path, then refetches" | 已实现+有测试（时限未实机验证） |
+| AC3 | 只声明一次 `side-panel`，两端各出现一个面板 | `tests/test_plugins_contributions.py::test_slot_normalization_matrix`；上文 GUI/TUI 的 `side-panel` 渲染测试 | 已实现+有测试 |
+| AC4 | 未修改的 oh-my-nova-slim 行为不变，每端只有一个状态板 | `tests/test_plugins_contributions.py::test_slim_shaped_dual_client_panels_both_survive`（slim 同形夹具，非真实插件） | 已实现+有测试（夹具级；真实插件未实机验证） |
+| AC5 | 禁用再启用：已打开的客户端移除并恢复面板；禁用期间路由 404 | `tests/test_plugin_routes_frames.py::test_contributions_changed_published_on_scan_change`、`::test_manager_collects_routes_enabled_only`；同文件 proxy 404 测试 | 已实现+有测试（5 秒时限未实机验证） |
+| AC6 | 只 PATCH `model` 后再改插件提示词并重载：overlay 只含 `model`、新提示词生效、模型保持用户值 | `tests/test_plugin_memory_agents.py::test_patch_model_only_writes_diff_overlay`、`::test_patch_with_plugin_body_leaves_overlay_body_empty`、`::test_seed_hash_migrates_untouched_file_after_plugin_edit` | 已实现+有测试 |
+| AC7 | 恢复插件默认：agent 与插件定义一致，备份存在 | `tests/test_plugin_memory_agents.py::test_restore_default_requires_confirm_and_backs_up` | 已实现+有测试 |
+| AC8 | 子任务超时/中断时 GUI 与 TUI 都显示失败 | `tui/src/components/subagent-board.test.tsx`（"timed_out and interrupted rows render Failed"）；`frontend/src/lib/tool-outcome.test.ts` | 已实现+有测试 |
+| AC9 | 插件改坏重载后上一版仍可用；`doctor` 显示错误 | `tests/test_plugin_routes_frames.py::test_reload_failure_retains_previous_registrations`；`nova/cli/plugins.py` 的 `nova plugins doctor` | 已实现+有测试 |
+| AC10 | 两插件 agent 重名时结果与扫描顺序无关；`doctor` 指明冲突双方 | `tests/test_plugin_memory_agents.py::test_agent_conflict_winner_is_smallest_plugin_id` | 已实现+有测试 |
+| AC11 | handler 内抛 `TypeError` 只执行一次，返回不含堆栈的 500 | `tests/test_plugin_routes_frames.py::test_proxy_handler_type_error_invoked_exactly_once`、`::test_proxy_404s_and_500_hides_handler_error` | 已实现+有测试 |
+| AC12 | 会话 active→idle 后重连 retained 数据仍在；禁用插件后消失 | `tests/test_plugin_routes_frames.py::test_retained_plugin_frames_survive_idle_and_clear_explicitly` | 已实现+有测试 |
+| AC13 | 清单含未知 kind/槽位、缺字段或绝对 URL 时 `validate` 逐条报错且非零退出 | `tests/test_plugins_cli_ext.py::test_validate_bad_manifest` 及同组 `validate_*` 测试；`tests/test_plugins_contributions.py::test_data_actions_round_trip_and_malformed_dropped` | 已实现+有测试 |
+| AC14 | markdown 含 `<script>`/`<img onerror>` 时不执行脚本 | `frontend/src/components/assistant-ui/plugin-contributions.test.tsx`（"renders markdown text without creating a script element"）；`tui/src/components/plugin-panels.test.tsx`（markdown 转义原始 HTML） | 已实现+有测试 |
+| AC15 | 未鉴权请求插件路由与宿主其他 `/api` 行为一致 | `nova/server/routers/plugins.py` 把插件路由挂在宿主 `/api` 栈上；未找到插件路由的专门鉴权测试 | 尚未实机验证 |
+| AC16 | 回归：pytest、ruff、mypy、frontend build、TUI typecheck 与 build 全过 | 本仓库 `AGENTS.md` 中的 CI 四门 | 已实现+有测试（CI；本次纯文档变更未重跑） |
+| AC17 | `NOVA_PLUGIN_MEMORY_AGENTS=0` 仍可用；`test_ai_sdk_tool_lifecycle.py` 未改动 | `tests/test_plugin_memory_agents.py` / `tests/test_plugins_v1.py` 的 flag-off 测试；`tests/test_ai_sdk_tool_lifecycle.py` 在测试套件中 | 已实现+有测试 |

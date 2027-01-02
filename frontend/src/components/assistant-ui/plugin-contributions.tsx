@@ -57,15 +57,18 @@ function stringField(
     return typeof value === "string" ? value.trim() : "";
 }
 
+function humanizedLabel(label: string): string {
+    return label.replace(/^(lane|delegate):\s*/i, "").trim();
+}
+
 function taskTitle(task: NovaBackgroundTask): string {
-    const metadataLabel = stringField(task.metadata, "label");
     const metadataTitle =
         stringField(task.metadata, "task_title") ||
         stringField(task.metadata, "description");
     return (
-        metadataLabel ||
-        task.label ||
         metadataTitle ||
+        humanizedLabel(stringField(task.metadata, "label")) ||
+        humanizedLabel(task.label) ||
         stringField(task.metadata, "target") ||
         task.task_id
     );

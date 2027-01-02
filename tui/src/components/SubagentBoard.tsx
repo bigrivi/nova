@@ -45,6 +45,8 @@ export function SubagentBoard({
             {tasks.map((task) => {
                 const status = statusOf(task);
                 const target = subagentTarget(task) || "Subagent";
+                const title = subagentTitle(task);
+                const rowText = title === target ? target : `${target}: ${title}`;
                 return (
                     <box key={task.task_id} flexDirection="row" gap={1}>
                         <text
@@ -52,7 +54,7 @@ export function SubagentBoard({
                             wrapMode="none"
                             truncate
                             fg={theme.text.base}
-                            content={`${target}: ${subagentTitle(task)}`}
+                            content={rowText}
                         />
                         <text
                             flexShrink={0}
