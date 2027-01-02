@@ -125,24 +125,26 @@ function TaskBoard({ tasks }: { tasks: NovaBackgroundTask[] }) {
                         <li
                             key={task.task_id}
                             data-task-id={task.task_id}
-                            className="flex items-start gap-2 text-sm"
+                            className="flex flex-col gap-1 text-sm"
                         >
-                            <StatusIcon status={task.status} />
-                            <span className="min-w-0 flex-1">
-                                <span className="block break-words">
+                            <span className="flex min-w-0 items-start gap-2">
+                                <StatusIcon status={task.status} />
+                                <span className="min-w-0 break-words font-medium leading-snug">
                                     {title}
                                 </span>
+                            </span>
+                            <span className="flex items-center gap-2 pl-6">
+                                <span
+                                    data-status={task.status}
+                                    className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+                                >
+                                    {statusLabel}
+                                </span>
                                 {target ? (
-                                    <span className="block truncate text-xs text-muted-foreground">
+                                    <span className="truncate text-xs text-muted-foreground">
                                         {target}
                                     </span>
                                 ) : null}
-                            </span>
-                            <span
-                                data-status={task.status}
-                                className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
-                            >
-                                {statusLabel}
                             </span>
                         </li>
                     );
