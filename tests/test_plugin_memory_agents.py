@@ -221,10 +221,12 @@ async def test_agents_api_patch_creates_overlay_and_delete_conflicts(
     assert updated["provider"] == "prov2"
     assert updated["model"] == "model-2"
     assert _identity(_plugin_env).is_file()
-    assert "Original body." in _identity(_plugin_env).read_text(encoding="utf-8")
+    # Diff-only overlay: no body copied from the plugin spec.
+    assert "Original body." not in _identity(_plugin_env).read_text(encoding="utf-8")
 
     definition = get_agent_definition("mem-agent")
     assert definition is not None and definition.scope == "user"
+    assert definition.identity_md == "# Mem\nOriginal body.\n"
 
 
 def _write_named_plugin(home: Path, dir_name: str, plugin_id: str, label: str) -> None:
@@ -299,6 +301,190 @@ async def test_seed_hash_migrates_untouched_file_after_plugin_edit(
     assert sidecar["agents"] == ["mem-agent"]
     # The recorded seed hash is preserved, not overwritten by the new spec.
     assert sidecar["seed_hashes"] == {"mem-agent": expected_hash}
+
+
+@pytest.mark.asyncio
+async def test_patch_model_only_writes_diff_overlay(_plugin_env: Path) -> None:
+    from nova.agent.catalog import _read_frontmatter
+    from nova.server.routers.agents import update_agent
+
+    await plugin_manager.ensure_plugins_loaded()
+    settings = get_settings()
+
+    updated = await update_agent(
+        "mem-agent", {"model": "model-2", "provider": "prov2"}, None, settings
+    )
+    assert updated["scope"] == "user"
+    assert updated["model"] == "model-2"
+
+    frontmatter, body = _read_frontmatter(_identity(_plugin_env))
+    assert frontmatter == {"model": "prov2/model-2"}
+    assert body == ""
+
+    definition = get_agent_definition("mem-agent")
+    assert definition is not None and definition.scope == "user"
+    assert definition.provider == "prov2"
+    assert definition.model == "model-2"
+    # Plugin body and unset frontmatter fields are inherited from the spec.
+    assert definition.identity_md == "# Mem\nOriginal body.\n"
+    assert definition.name == "Mem Agent"
+    assert definition.hidden is True
+    assert definition.reasoning_effort == "high"
+
+
+@pytest.mark.asyncio
+async def test_patch_with_changed_body_carries_body(_plugin_env: Path) -> None:
+    from nova.agent.catalog import _read_frontmatter
+    from nova.server.routers.agents import update_agent
+
+    await plugin_manager.ensure_plugins_loaded()
+    settings = get_settings()
+
+    await update_agent(
+        "mem-agent",
+        {
+            "model": "model-2",
+            "provider": "prov2",
+            "body": "# Mem\nMy edited body.\n",
+        },
+        None,
+        settings,
+    )
+    frontmatter, body = _read_frontmatter(_identity(_plugin_env))
+    assert frontmatter == {"model": "prov2/model-2"}
+    assert body == "# Mem\nMy edited body."
+
+    definition = get_agent_definition("mem-agent")
+    assert definition is not None
+    assert definition.identity_md == ""  # file body wins; no inheritance
+    assert "My edited body." in _identity(_plugin_env).read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_patch_with_plugin_body_leaves_overlay_body_empty(
+    _plugin_env: Path,
+) -> None:
+    from nova.agent.catalog import _read_frontmatter
+    from nova.server.routers.agents import update_agent
+
+    await plugin_manager.ensure_plugins_loaded()
+    settings = get_settings()
+
+    await update_agent(
+        "mem-agent",
+        {
+            "model": "model-2",
+            "provider": "prov2",
+            "body": "# Mem\nOriginal body.\n",
+        },
+        None,
+        settings,
+    )
+    _frontmatter, body = _read_frontmatter(_identity(_plugin_env))
+    assert body == ""
+    definition = get_agent_definition("mem-agent")
+    assert definition is not None
+    assert definition.identity_md == "# Mem\nOriginal body.\n"
+
+
+@pytest.mark.asyncio
+async def test_legacy_full_overlay_still_wins(_plugin_env: Path) -> None:
+    from nova.agent.catalog import read_identity_body, render_definition
+
+    await plugin_manager.ensure_plugins_loaded()
+    path = _identity(_plugin_env)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        render_definition(
+            {
+                "name": "Legacy Name",
+                "description": "Legacy description",
+                "mode": "primary",
+                "model": "legacy/model-9",
+                "posture": "full",
+            },
+            "# Legacy\nLegacy body.\n",
+        ),
+        encoding="utf-8",
+    )
+    invalidate_catalog()
+
+    definition = get_agent_definition("mem-agent")
+    assert definition is not None and definition.scope == "user"
+    assert definition.name == "Legacy Name"
+    assert definition.provider == "legacy"
+    assert definition.model == "model-9"
+    assert definition.mode == "primary"
+    assert read_identity_body(path) == "# Legacy\nLegacy body."
+
+
+@pytest.mark.asyncio
+async def test_restore_default_requires_confirm_and_backs_up(
+    _plugin_env: Path,
+) -> None:
+    from fastapi import HTTPException as FastHTTPException
+
+    from nova.server.routers.agents import restore_default, update_agent
+
+    await plugin_manager.ensure_plugins_loaded()
+    settings = get_settings()
+    await update_agent(
+        "mem-agent", {"model": "model-2", "provider": "prov2"}, None, settings
+    )
+    soul = _identity(_plugin_env).parent / "SOUL.md"
+    soul.write_text("# Soul\n", encoding="utf-8")
+
+    with pytest.raises(FastHTTPException) as caught:
+        await restore_default("mem-agent", {}, None, settings)
+    assert caught.value.status_code == 400
+    with pytest.raises(FastHTTPException) as caught:
+        await restore_default("mem-agent", {"confirm": False}, None, settings)
+    assert caught.value.status_code == 400
+    assert _identity(_plugin_env).is_file()
+
+    with pytest.raises(FastHTTPException) as caught:
+        await restore_default("no-such-agent", {"confirm": True}, None, settings)
+    assert caught.value.status_code == 404
+    with pytest.raises(FastHTTPException) as caught:
+        await restore_default("main", {"confirm": True}, None, settings)
+    assert caught.value.status_code == 409
+
+    restored = await restore_default("mem-agent", {"confirm": True}, None, settings)
+    assert restored["restored"] is True
+    assert restored["scope"] == "plugin"
+    assert restored["provider"] == "prov"
+    assert restored["model"] == "model-1"
+    assert not _identity(_plugin_env).is_file()
+    backups = list(_identity(_plugin_env).parent.glob("IDENTITY.md.bak-*"))
+    assert len(backups) == 1
+    assert "prov2/model-2" in backups[0].read_text(encoding="utf-8")
+    assert soul.is_file()  # only IDENTITY.md was deleted
+
+    again = await restore_default("mem-agent", {"confirm": True}, None, settings)
+    assert again["restored"] is False
+    assert again["scope"] == "plugin"
+
+
+@pytest.mark.asyncio
+async def test_adoptable_pure_overlay_hint_in_status(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = await _seed_with_files(_plugin_env, monkeypatch)
+    edited = path.read_text(encoding="utf-8").replace(
+        "name: Mem Agent", "name: Mem Agent\nmodel: hand/picked"
+    )
+    path.write_text(edited, encoding="utf-8")  # body still equals the seed body
+
+    await plugin_manager.reload_plugins()
+    invalidate_catalog()
+
+    manager = plugin_manager.get_shared()
+    hints = manager.status()["demo"]["adoptable_pure_overlays"]
+    assert hints == [
+        {"key": "mem-agent", "plugin": "demo", "hint": "adoptable-pure-overlay"}
+    ]
+    # Read-only: the overlay file is untouched by reporting the hint.
+    assert path.is_file()
 
 
 @pytest.mark.asyncio

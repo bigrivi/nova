@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+import shutil
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from nova.agent.catalog import (
+    _atomic_write,
+    _memory_specs,
+    agent_paths,
     delete_agent_definition,
     get_agent_definition,
     get_catalog,
+    invalidate_catalog,
+    render_definition,
     update_agent_frontmatter,
     write_agent_definition,
 )
@@ -267,31 +275,35 @@ async def update_agent(
     if definition is None:
         raise HTTPException(status_code=404, detail=f"Agent '{key}' not found")
     if definition.scope == "plugin":
-        # Patching a memory agent writes a user overlay merged over the
-        # synthesized current definition; the overlay then wins in the
-        # catalog. write_agent_definition invalidates the catalog cache.
-        from nova.agent.catalog import invalidate_catalog
-
-        write_agent_definition(
-            key,
-            name=definition.name,
-            description=definition.description,
-            mode=definition.mode,
-            model=str(model),
-            provider=str(provider),
-            reasoning_effort=(
-                fit_agent_effort(
-                    str(provider), str(model), body.get("reasoning_effort")
-                )
-                if "reasoning_effort" in body
-                else definition.reasoning_effort
-            ),
-            tools=definition.tools,
-            posture=definition.posture,
-            hidden=definition.hidden,
-            workspace_dir=definition.workspace_dir or "",
-            body=definition.identity_md,
-        )
+        # Patching a memory agent writes a diff-only user overlay: only the
+        # fields present in the request body are written, and the body is
+        # written only when it differs from the plugin spec's body. The
+        # catalog inherits the remaining fields (and the body, when the
+        # overlay body is empty) from the memory spec at load time.
+        frontmatter: dict[str, object] = {"model": f"{provider}/{model}"}
+        if "reasoning_effort" in body:
+            fitted = fit_agent_effort(
+                str(provider), str(model), body.get("reasoning_effort")
+            )
+            if fitted:
+                frontmatter["reasoning_effort"] = fitted
+        if "tools" in body and body.get("tools"):
+            frontmatter["tools"] = [str(tool) for tool in body["tools"]]
+        for field in ("name", "description", "mode", "posture", "workspace_dir"):
+            if field in body and body.get(field):
+                frontmatter[field] = body[field]
+        if "hidden" in body:
+            frontmatter["hidden"] = bool(body["hidden"])
+        raw_body = body.get("body", body.get("identity_md"))
+        overlay_body = ""
+        if (
+            isinstance(raw_body, str)
+            and raw_body.strip()
+            and raw_body.strip() != definition.identity_md.strip()
+        ):
+            overlay_body = raw_body
+        _directory, path = agent_paths(key)
+        _atomic_write(path, render_definition(frontmatter, overlay_body))
         invalidate_catalog()
         updated = get_agent_definition(key, workspace_dir)
         if updated is None:  # pragma: no cover - just written
@@ -315,3 +327,48 @@ async def update_agent(
     if updated is None:  # pragma: no cover - just written
         raise HTTPException(status_code=500, detail="Agent could not be read back")
     return _record(settings, updated)
+
+
+@router.post("/api/agents/{key}/restore-default")
+async def restore_default(
+    key: str,
+    body: dict,
+    workspace_dir: str | None = None,
+    settings: Settings = Depends(get_settings),
+) -> dict[str, object]:
+    """Remove a plugin memory agent's user overlay, restoring the plugin default.
+
+    The overlay IDENTITY.md is backed up to ``IDENTITY.md.bak-<timestamp>``
+    in the same directory before deletion; other user files in the
+    directory (SOUL.md etc.) are kept. With no overlay present this is a
+    no-op returning the current record with ``"restored": False``.
+
+    Raises:
+        HTTPException: 404 for an unknown agent key, 409 when the agent
+            has no plugin (memory) spec, 400 without ``{"confirm": true}``.
+    """
+    definition = get_agent_definition(key, workspace_dir)
+    if definition is None:
+        raise HTTPException(status_code=404, detail=f"Agent '{key}' not found")
+    if body.get("confirm") is not True:
+        raise HTTPException(
+            status_code=400,
+            detail='Restoring the plugin default requires {"confirm": true}',
+        )
+    if not any(str(spec.get("key") or "") == key for spec in _memory_specs()):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Agent '{key}' has no plugin default to restore",
+        )
+    _directory, path = agent_paths(key)
+    restored = path.is_file()
+    if restored:
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        backup = path.parent / f"IDENTITY.md.bak-{stamp}"
+        shutil.copy2(path, backup)
+        path.unlink()
+        invalidate_catalog()
+    updated = get_agent_definition(key, workspace_dir)
+    if updated is None:  # pragma: no cover - overlay removed, spec remains
+        raise HTTPException(status_code=500, detail="Agent could not be read back")
+    return {**_record(settings, updated), "restored": restored}

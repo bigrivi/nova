@@ -359,6 +359,9 @@ class PluginManager:
         # removed plugins are evicted from this dict on that scan.
         self._previous_plugins: dict[str, _PluginSnapshot] = {}
         self._agent_conflicts: list[dict[str, object]] = []
+        # Plugin name -> agent key -> seed body hash recorded in the sidecar,
+        # retained so status() can report adoptable pure overlays read-only.
+        self._seed_hashes: dict[str, dict[str, str]] = {}
         register_memory_source(lambda: type(self).get_shared().memory_agents())
 
     @classmethod
@@ -576,6 +579,7 @@ class PluginManager:
         self._ui_panels = []
         self._routes = []
         self._memory_registry = {}
+        self._seed_hashes = {}
         self._mcp_servers = pending_mcp
         self._mcp_sources = pending_mcp_sources
         self._bundle_plugins = pending_bundle
@@ -996,6 +1000,7 @@ class PluginManager:
         if not duplicate_route:
             for route in ctx.routes:
                 self._routes.append((plugin_name, route))
+        self._seed_hashes[plugin_name] = dict(seed_hashes)
         self._status[plugin_name] = {
             "agents": [a.key for a in ctx.agents],
             "skills": [s.name for s in ctx.skills],
@@ -1195,8 +1200,51 @@ class PluginManager:
             for plugin_name, spec in self._routes
         ]
 
+    def adoptable_pure_overlays(
+        self, plugin_name: str | None = None
+    ) -> list[dict[str, object]]:
+        """Report pure adopted overlays as read-only doctor hints.
+
+        A user overlay file whose body still hashes to the seed hash
+        recorded for its key (the body was never edited) is reported with
+        hint ``adoptable-pure-overlay``. Nothing is modified.
+
+        Args:
+            plugin_name: Restrict hints to one plugin; None for all.
+
+        Returns:
+            Dicts with ``key``, ``plugin`` and ``hint``.
+        """
+        from nova.agent.catalog import read_identity_body
+
+        home = get_settings().home
+        hints: list[dict[str, object]] = []
+        for key, (owner, _spec, _at, _fp) in sorted(self._memory_registry.items()):
+            if plugin_name is not None and owner != plugin_name:
+                continue
+            recorded = self._seed_hashes.get(owner, {}).get(key)
+            if not recorded:
+                continue
+            user_file = home / "agents" / key / "IDENTITY.md"
+            if not user_file.is_file():
+                continue
+            if _body_hash(read_identity_body(user_file)) != recorded:
+                continue
+            hints.append(
+                {"key": key, "plugin": owner, "hint": "adoptable-pure-overlay"}
+            )
+        return hints
+
     def status(self) -> dict[str, dict[str, object]]:
-        return {name: dict(info) for name, info in self._status.items()}
+        """Return per-plugin status, each carrying adoptable-pure-overlay hints.
+
+        There is no plugin doctor command yet; this data-only section of
+        the manager status is the surface for overlay hints (read-only).
+        """
+        result = {name: dict(info) for name, info in self._status.items()}
+        for name, info in result.items():
+            info["adoptable_pure_overlays"] = self.adoptable_pure_overlays(name)
+        return result
 
 
 def merge_mcp_servers(

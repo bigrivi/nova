@@ -14,7 +14,7 @@ import logging
 import os
 import shutil
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -551,6 +551,12 @@ def load_catalog(
 
     Precedence, low to high: builtin, plugin (memory), user file, project.
 
+    A user file that also has a memory (plugin) spec is a diff-only overlay
+    when its body is empty (frontmatter-only file): fields the file does not
+    set inherit from the memory spec, and the effective ``identity_md``
+    comes from the memory spec. A user file with a non-empty body wins
+    entirely, as before (legacy full overlays keep their semantics).
+
     Args:
         workspace_dir: Optional workspace for project-scope discovery.
         memory_agents: Explicit memory specs; when omitted, the provider
@@ -584,12 +590,14 @@ def load_catalog(
             builtin_map[key] = definition
 
     catalog: dict[str, AgentDefinition] = dict(builtin_map)
+    memory_map: dict[str, AgentDefinition] = {}
     for spec in _memory_specs(memory_agents):
         definition = _memory_definition(
             spec, builtin_map.get(str(spec.get("key") or ""))
         )
         if definition is not None:
             catalog[definition.key] = definition
+            memory_map[definition.key] = definition
     for scope, root, key, identity_dir, identity_file in candidates:
         if scope == "builtin":
             continue
@@ -602,14 +610,24 @@ def load_catalog(
         if not resolved_dir.is_relative_to(root):
             logger.warning("agent catalog: skipping %s (escapes its scope)", key)
             continue
+        # A user-scope file over a memory spec inherits unset fields from
+        # the memory definition (the same fallback role a builtin plays).
+        memory_definition = memory_map.get(key) if scope == "user" else None
         definition = _parse_definition(
             scope=scope,
             key=key,
             identity_dir=identity_dir,
             identity_file=identity_file,
-            builtin=builtin_map.get(key),
+            builtin=memory_definition or builtin_map.get(key),
         )
         if definition is not None:
+            if (
+                memory_definition is not None
+                and not read_identity_body(identity_file).strip()
+            ):
+                definition = replace(
+                    definition, identity_md=memory_definition.identity_md
+                )
             catalog[key] = definition
     return catalog
 
