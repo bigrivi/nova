@@ -117,16 +117,34 @@ def _load_agents(
             if allowed
             and name.split("(", 1)[0].strip().lower() not in parsed.denied_tools
         ]
-        ctx.register_agent(
-            AgentSpec(
-                key=key,
-                name=parsed.name or key,
-                description=parsed.description,
-                posture=parsed.posture,
-                tools=tools or None,
-                identity_md=parsed.body,
-            )
+        model = (
+            f"{parsed.provider}/{parsed.model}"
+            if parsed.provider and parsed.model
+            else parsed.model or None
         )
+        try:
+            ctx.register_agent(
+                AgentSpec(
+                    key=key,
+                    name=parsed.name or key,
+                    description=parsed.description,
+                    posture=parsed.posture,
+                    tools=tools or None,
+                    identity_md=parsed.body,
+                    mode=parsed.mode if "mode" in parsed.fields else "subagent",
+                    model=model,
+                    reasoning_effort=parsed.reasoning_effort,
+                    hidden=parsed.hidden,
+                )
+            )
+        except ValueError:
+            log.warning(
+                "Plugin '%s': skipping agent '%s': invalid spec",
+                plugin_name,
+                path.name,
+                exc_info=True,
+            )
+            _record(issues, f"agent '{path.name}': invalid spec")
 
 
 def _before_deny(reason: str) -> Any:

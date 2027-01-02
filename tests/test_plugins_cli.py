@@ -144,13 +144,17 @@ async def test_remove_cleans_defined_agent_and_sidecar(_plugin_env: Path) -> Non
         == 0
     )
     await plugin_manager.ensure_plugins_loaded()
-    assert get_agent_definition("cli-helper") is not None
+    definition = get_agent_definition("cli-helper")
+    assert definition is not None
+    assert definition.scope == "plugin"
+    assert not (settings.home / "agents" / "cli-helper" / "IDENTITY.md").is_file()
     sidecar = settings.home / "plugins" / ".seeded" / "demo.json"
     assert sidecar.is_file()
     code = await plugins_cli.remove_plugin(
         "demo", settings, False, out=io.StringIO(), err=io.StringIO()
     )
     assert code == 0
+    await plugin_manager.reload_plugins()
     assert get_agent_definition("cli-helper") is None
     assert not (settings.home / "agents" / "cli-helper").exists()
     assert not sidecar.exists()
@@ -158,7 +162,10 @@ async def test_remove_cleans_defined_agent_and_sidecar(_plugin_env: Path) -> Non
 
 
 @pytest.mark.asyncio
-async def test_remove_keep_agents_leaves_agent(_plugin_env: Path) -> None:
+async def test_remove_keep_agents_leaves_agent(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NOVA_PLUGIN_MEMORY_AGENTS", "0")
     from nova.agent.catalog import get_agent_definition
 
     settings = get_settings()
@@ -514,14 +521,21 @@ def register(ctx: PluginContext) -> None:
     await plugin_manager.reload_plugins()
     assert user_agent.read_text(encoding="utf-8").strip().endswith("my user agent")
     assert main_agent.read_text(encoding="utf-8") == main_before
-    assert (settings.home / "agents" / "seeded-only" / "IDENTITY.md").is_file()
+    assert not (settings.home / "agents" / "seeded-only" / "IDENTITY.md").is_file()
+
+    from nova.agent.catalog import get_agent_definition
+
+    seeded = get_agent_definition("seeded-only")
+    assert seeded is not None and seeded.scope == "plugin"
+    assert get_agent_definition("cli-helper").scope == "user"  # type: ignore[union-attr]
 
     sidecar = json.loads(
         (settings.home / "plugins" / ".seeded" / "agents.json").read_text(
             encoding="utf-8"
         )
     )
-    assert sidecar["agents"] == ["seeded-only"]
+    assert sidecar["agents"] == []
+    assert sidecar["adopted"] == ["cli-helper"]
 
     assert (
         await plugins_cli.remove_plugin(
@@ -529,6 +543,8 @@ def register(ctx: PluginContext) -> None:
         )
         == 0
     )
+    await plugin_manager.reload_plugins()
     assert user_agent.read_text(encoding="utf-8").strip().endswith("my user agent")
     assert main_agent.read_text(encoding="utf-8") == main_before
     assert not (settings.home / "agents" / "seeded-only").exists()
+    assert get_agent_definition("seeded-only") is None

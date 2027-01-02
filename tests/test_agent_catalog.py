@@ -3,16 +3,48 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from nova.agent.catalog import (
     get_agent_definition,
     get_catalog,
     invalidate_catalog,
     load_catalog,
+    register_memory_source,
     subagent_definitions,
     write_agent_definition,
 )
 from nova.settings import get_settings
+
+
+@pytest.fixture(autouse=True)
+def _clear_memory_source() -> Any:
+    yield
+    register_memory_source(None)
+    invalidate_catalog()
+
+
+def _memory_spec(key: str = "mem-bot", **overrides: Any) -> dict[str, Any]:
+    spec: dict[str, Any] = {
+        "key": key,
+        "name": "Memory Bot",
+        "description": "From a plugin",
+        "posture": "read_only",
+        "tools": ["read"],
+        "mode": "subagent",
+        "identity_md": "# Mem\nYou are memory.\n",
+        "model": "prov/model-1",
+        "provider": "prov",
+        "reasoning_effort": "high",
+        "hidden": True,
+        "plugin": "demoplug",
+        "fingerprint": "fp-1",
+        "loaded_at_ms": 123456789,
+    }
+    spec.update(overrides)
+    return spec
 
 
 def _write(root: Path, key: str, text: str) -> Path:
@@ -230,6 +262,69 @@ def test_load_catalog_without_workspace_has_builtin_and_user_only(tmp_path) -> N
 
     assert "proj-only" not in load_catalog()
     assert "proj-only" in load_catalog(workspace)
+
+
+def test_memory_layer_priority_builtin_plugin_user_project(tmp_path) -> None:
+    home = get_settings().home
+    specs = [_memory_spec("mem-bot"), _memory_spec("plan", name="Plugin Plan")]
+    register_memory_source(lambda: specs)
+
+    plugin_plan = get_agent_definition("plan")
+    assert plugin_plan is not None and plugin_plan.scope == "plugin"
+    assert plugin_plan.name == "Plugin Plan"
+
+    mem = get_agent_definition("mem-bot")
+    assert mem is not None and mem.scope == "plugin"
+
+    _write(home / "agents", "mem-bot", "---\nname: User Bot\n---\n\nUser.\n")
+    assert get_agent_definition("mem-bot").scope == "user"  # type: ignore[union-attr]
+
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    _project_agent(workspace, "mem-bot", "---\nname: Project Bot\n---\n\nProject.\n")
+    project = get_agent_definition("mem-bot", workspace)
+    assert project is not None and project.scope == "project"
+
+
+def test_memory_definition_fields_and_sentinel() -> None:
+    register_memory_source(lambda: [_memory_spec()])
+
+    definition = get_agent_definition("mem-bot")
+    assert definition is not None
+    assert definition.scope == "plugin"
+    assert definition.source_path == "memory://demoplug/mem-bot"
+    assert definition.identity_dir is None
+    assert definition.resolved_workspace_dir is None
+    assert definition.provider == "prov"
+    assert definition.model == "model-1"
+    assert definition.reasoning_effort == "high"
+    assert definition.hidden is True
+    assert definition.tools == ["read"]
+    assert definition.posture == "read_only"
+    assert definition.updated_at == 123456789
+    record = definition.to_record()
+    assert record["identity_dir"] == ""
+    assert record["source_path"] == "memory://demoplug/mem-bot"
+    assert record["plugin"] == "demoplug"
+    assert record["fingerprint"] == "fp-1"
+
+
+def test_memory_fingerprint_change_invalidates_cache() -> None:
+    spec = _memory_spec()
+    register_memory_source(lambda: [spec])
+
+    first = get_agent_definition("mem-bot")
+    assert first is not None and first.name == "Memory Bot"
+
+    spec["name"] = "Renamed Bot"
+    spec["fingerprint"] = "fp-2"
+    second = get_agent_definition("mem-bot")
+    assert second is not None and second.name == "Renamed Bot"
+
+
+def test_load_catalog_explicit_memory_agents() -> None:
+    catalog = load_catalog(memory_agents=[_memory_spec()])
+    assert catalog["mem-bot"].scope == "plugin"
 
 
 def test_invalidate_catalog_forces_rescan() -> None:

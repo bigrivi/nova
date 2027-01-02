@@ -220,6 +220,98 @@ async def test_a_restart_rebuilds_the_same_text() -> None:
         assert after == before
 
 
+def test_memory_agent_prompt_config_and_cache_key() -> None:
+    """Memory persona comes from the spec; overlay files still apply."""
+    from nova.agent.catalog import load_catalog
+    from nova.app.runtime import _prompt_config
+    from nova.settings import get_settings
+
+    def _spec(body: str, fingerprint: str) -> dict[str, object]:
+        return {
+            "key": "mem-cache-bot",
+            "name": "Mem Cache",
+            "description": "",
+            "posture": "read_only",
+            "tools": None,
+            "mode": "subagent",
+            "identity_md": body,
+            "model": "",
+            "provider": "",
+            "reasoning_effort": None,
+            "hidden": False,
+            "plugin": "demoplug",
+            "fingerprint": fingerprint,
+            "loaded_at_ms": 999,
+        }
+
+    first = load_catalog(memory_agents=[_spec("BODY ONE", "fp-1")])["mem-cache-bot"]
+    settings = get_settings()
+    overlay = settings.home / "agents" / "mem-cache-bot"
+    overlay.mkdir(parents=True, exist_ok=True)
+    (overlay / "SOUL.md").write_text("overlay soul", encoding="utf-8")
+
+    config = _prompt_config(first, overlay, None)
+    assert config.identity_content == "BODY ONE"
+    assert config.soul_content == "overlay soul"
+
+    changed = load_catalog(memory_agents=[_spec("BODY TWO", "fp-2")])["mem-cache-bot"]
+    changed_config = _prompt_config(changed, overlay, None)
+    first_key = session_cache.prompt_key(
+        "s1",
+        "mem-cache-bot",
+        "",
+        session_cache.identity_fingerprint(config.identity_content),
+    )
+    changed_key = session_cache.prompt_key(
+        "s1",
+        "mem-cache-bot",
+        "",
+        session_cache.identity_fingerprint(changed_config.identity_content),
+    )
+    assert first_key != changed_key
+
+
+def test_plugin_pin_not_overridden_on_reload_with_same_fingerprint() -> None:
+    """Same spec fingerprint never overrides; a change overrides once."""
+    from nova.agent.catalog import load_catalog
+    from nova.app.runtime import _plugin_pin_override
+    from nova.plugins import manager as plugin_manager
+
+    previous = plugin_manager.PluginManager._instance
+    manager = plugin_manager.PluginManager()
+    plugin_manager.PluginManager._instance = manager
+    try:
+        spec = {
+            "key": "mem-pin-bot",
+            "name": "Pin Bot",
+            "description": "",
+            "posture": "full",
+            "tools": None,
+            "mode": "subagent",
+            "identity_md": "body",
+            "model": "p/m",
+            "provider": "p",
+            "reasoning_effort": None,
+            "hidden": False,
+            "plugin": "demoplug",
+            "fingerprint": "fp-same",
+            "loaded_at_ms": 5000,
+        }
+        definition = load_catalog(memory_agents=[spec])["mem-pin-bot"]
+        assert _plugin_pin_override(definition) is False
+        reloaded = load_catalog(memory_agents=[{**spec, "loaded_at_ms": 9000}])[
+            "mem-pin-bot"
+        ]
+        assert _plugin_pin_override(reloaded) is False
+        changed = load_catalog(memory_agents=[{**spec, "fingerprint": "fp-new"}])[
+            "mem-pin-bot"
+        ]
+        assert _plugin_pin_override(changed) is True
+        assert _plugin_pin_override(changed) is False
+    finally:
+        plugin_manager.PluginManager._instance = previous
+
+
 @pytest.mark.asyncio
 async def test_identity_change_rebuilds_the_session_prompt() -> None:
     """Editing IDENTITY (its persona body) takes effect on the next turn."""

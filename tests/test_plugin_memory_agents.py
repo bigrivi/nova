@@ -1,0 +1,226 @@
+"""Plugin memory agents: migration matrix, feature flag, agents API."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from fastapi import HTTPException
+
+from nova.agent.catalog import (
+    get_agent_definition,
+    invalidate_catalog,
+    register_memory_source,
+)
+from nova.plugins import manager as plugin_manager
+from nova.plugins.context import AgentSpec, PluginContext
+from nova.settings import get_settings
+
+PLUGIN_PY = """\
+from nova.plugins import AgentSpec, PluginContext
+
+def register(ctx: PluginContext) -> None:
+    ctx.register_agent(AgentSpec(
+        key="mem-agent",
+        name="Mem Agent",
+        description="Memory description",
+        posture="read_only",
+        identity_md="# Mem\\nOriginal body.\\n",
+        model="prov/model-1",
+        reasoning_effort="high",
+        hidden=True,
+    ))
+"""
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _plugin_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    home = tmp_path / "memory-home"
+    (home / "plugins" / "demo").mkdir(parents=True, exist_ok=True)
+    (home / "plugins" / "demo" / "plugin.toml").write_text(
+        'name = "demo"\nversion = "1.0.0"\n', encoding="utf-8"
+    )
+    (home / "plugins" / "demo" / "plugin.py").write_text(PLUGIN_PY, encoding="utf-8")
+    (home / "config.json").write_text(json.dumps({"providers": {}}), encoding="utf-8")
+    monkeypatch.setenv("NOVA_HOME", str(home))
+    monkeypatch.delenv("NOVA_PLUGIN_MEMORY_AGENTS", raising=False)
+    get_settings.cache_clear()
+    plugin_manager.PluginManager._instance = None
+    invalidate_catalog()
+    yield home
+    plugin_manager.PluginManager._instance = None
+    register_memory_source(None)
+    invalidate_catalog()
+    get_settings.cache_clear()
+
+
+def _identity(home: Path) -> Path:
+    return home / "agents" / "mem-agent" / "IDENTITY.md"
+
+
+def _sidecar(home: Path) -> dict[str, Any]:
+    payload = json.loads((home / "plugins" / ".seeded" / "demo.json").read_text())
+    assert isinstance(payload, dict)
+    return payload
+
+
+async def _seed_with_files(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("NOVA_PLUGIN_MEMORY_AGENTS", "0")
+    await plugin_manager.ensure_plugins_loaded()
+    path = _identity(home)
+    assert path.is_file()
+    monkeypatch.delenv("NOVA_PLUGIN_MEMORY_AGENTS", raising=False)
+    return path
+
+
+def test_agent_spec_validation() -> None:
+    ctx = PluginContext()
+    with pytest.raises(ValueError, match="providerID/modelID"):
+        ctx.register_agent(AgentSpec(key="x-bot", name="X", model="noslash"))
+    with pytest.raises(ValueError, match="providerID/modelID"):
+        ctx.register_agent(AgentSpec(key="x-bot", name="X", model="/model"))
+    with pytest.raises(ValueError, match="hidden must be a bool"):
+        ctx.register_agent(AgentSpec(key="x-bot", name="X", hidden="yes"))  # type: ignore[arg-type]
+    ctx.register_agent(
+        AgentSpec(key="x-bot", name="X", model="prov/model-1", hidden=True)
+    )
+    assert len(ctx.agents) == 1
+
+
+@pytest.mark.asyncio
+async def test_fresh_install_writes_no_file(_plugin_env: Path) -> None:
+    await plugin_manager.ensure_plugins_loaded()
+
+    definition = get_agent_definition("mem-agent")
+    assert definition is not None
+    assert definition.scope == "plugin"
+    assert definition.source_path == "memory://demo/mem-agent"
+    assert definition.provider == "prov"
+    assert definition.model == "model-1"
+    assert definition.reasoning_effort == "high"
+    assert definition.hidden is True
+    assert definition.identity_md == "# Mem\nOriginal body.\n"
+    assert not _identity(_plugin_env).is_file()
+    assert _sidecar(_plugin_env)["adopted"] == []
+    assert _sidecar(_plugin_env)["agents"] == []
+
+
+@pytest.mark.asyncio
+async def test_flag_off_falls_back_to_file_seeding(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NOVA_PLUGIN_MEMORY_AGENTS", "false")
+    await plugin_manager.ensure_plugins_loaded()
+
+    assert _identity(_plugin_env).is_file()
+    definition = get_agent_definition("mem-agent")
+    assert definition is not None and definition.scope == "user"
+
+
+@pytest.mark.asyncio
+async def test_pure_seeded_file_is_deleted_on_migration(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _seed_with_files(_plugin_env, monkeypatch)
+
+    await plugin_manager.reload_plugins()
+    invalidate_catalog()
+
+    assert not _identity(_plugin_env).is_file()
+    definition = get_agent_definition("mem-agent")
+    assert definition is not None and definition.scope == "plugin"
+    sidecar = _sidecar(_plugin_env)
+    assert sidecar["agents"] == ["mem-agent"]
+    assert sidecar["adopted"] == []
+
+
+@pytest.mark.asyncio
+async def test_hand_edited_body_is_adopted_as_overlay(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = await _seed_with_files(_plugin_env, monkeypatch)
+    edited = path.read_text(encoding="utf-8").replace(
+        "Original body.", "My edited body."
+    )
+    path.write_text(edited, encoding="utf-8")
+
+    await plugin_manager.reload_plugins()
+    invalidate_catalog()
+
+    assert path.read_text(encoding="utf-8") == edited
+    definition = get_agent_definition("mem-agent")
+    assert definition is not None and definition.scope == "user"
+    sidecar = _sidecar(_plugin_env)
+    assert sidecar["adopted"] == ["mem-agent"]
+    assert sidecar["agents"] == []
+
+
+@pytest.mark.asyncio
+async def test_extra_frontmatter_key_is_adopted_as_overlay(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = await _seed_with_files(_plugin_env, monkeypatch)
+    edited = path.read_text(encoding="utf-8").replace(
+        "name: Mem Agent", "name: Mem Agent\nmodel: hand/picked"
+    )
+    path.write_text(edited, encoding="utf-8")
+
+    await plugin_manager.reload_plugins()
+    invalidate_catalog()
+
+    assert path.read_text(encoding="utf-8") == edited
+    definition = get_agent_definition("mem-agent")
+    assert definition is not None and definition.scope == "user"
+    assert definition.provider == "hand"
+    assert _sidecar(_plugin_env)["adopted"] == ["mem-agent"]
+
+
+@pytest.mark.asyncio
+async def test_disable_removes_memory_agents(_plugin_env: Path) -> None:
+    await plugin_manager.ensure_plugins_loaded()
+    assert get_agent_definition("mem-agent") is not None
+
+    config = _plugin_env / "config.json"
+    payload = json.loads(config.read_text(encoding="utf-8"))
+    payload["disabled_plugins"] = ["demo"]
+    config.write_text(json.dumps(payload), encoding="utf-8")
+    get_settings.cache_clear()
+
+    await plugin_manager.reload_plugins()
+    invalidate_catalog()
+    assert get_agent_definition("mem-agent") is None
+
+
+@pytest.mark.asyncio
+async def test_agents_api_patch_creates_overlay_and_delete_conflicts(
+    _plugin_env: Path,
+) -> None:
+    from nova.server.routers.agents import delete_agent, list_agents, update_agent
+
+    await plugin_manager.ensure_plugins_loaded()
+    settings = get_settings()
+
+    listing = await list_agents(None, settings)
+    item = next(row for row in listing["items"] if row["key"] == "mem-agent")
+    assert item["source"] == "plugin:demo"
+    assert item["editable"] is False
+
+    with pytest.raises(HTTPException) as caught:
+        await delete_agent("mem-agent", None, settings)
+    assert caught.value.status_code == 409
+    assert "disable the plugin" in str(caught.value.detail)
+
+    updated = await update_agent(
+        "mem-agent", {"model": "model-2", "provider": "prov2"}, None, settings
+    )
+    assert updated["scope"] == "user"
+    assert updated["provider"] == "prov2"
+    assert updated["model"] == "model-2"
+    assert _identity(_plugin_env).is_file()
+    assert "Original body." in _identity(_plugin_env).read_text(encoding="utf-8")
+
+    definition = get_agent_definition("mem-agent")
+    assert definition is not None and definition.scope == "user"

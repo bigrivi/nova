@@ -161,32 +161,40 @@ async def test_broken_plugins_are_skipped(_plugin_env: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_agent_seeding_is_idempotent(_plugin_env: Path) -> None:
+async def test_agent_memory_is_idempotent_and_overlay_wins(
+    _plugin_env: Path,
+) -> None:
     _write_plugin(_plugin_env, "good")
 
     await plugin_manager.ensure_plugins_loaded()
     await plugin_manager.reload_plugins()
 
-    from nova.agent.catalog import get_agent_definition, update_agent_frontmatter
+    from nova.agent.catalog import get_agent_definition, write_agent_definition
 
     settings = get_settings()
     first = get_agent_definition("specialist")
     assert first is not None
     assert first.posture == "read_only"
     assert first.mode == "subagent"
-    assert first.scope == "user"
-
-    update_agent_frontmatter("specialist", {"description": "user edited"})
+    assert first.scope == "plugin"
     identity = settings.home / "agents" / "specialist" / "IDENTITY.md"
-    assert identity.is_file()
-    original = identity.read_text(encoding="utf-8")
-    edited = original.replace("You do delegated work.", "Mine.")
-    identity.write_text(edited, encoding="utf-8")
+    assert not identity.is_file()
+
+    write_agent_definition(
+        "specialist",
+        name="Specialist",
+        description="user edited",
+        mode="subagent",
+        posture="read_only",
+        body="Mine.",
+    )
+    edited = identity.read_text(encoding="utf-8")
 
     await plugin_manager.reload_plugins()
 
     second = get_agent_definition("specialist")
     assert second is not None
+    assert second.scope == "user"
     assert second.description == "user edited"
     assert identity.read_text(encoding="utf-8") == edited
 
@@ -314,8 +322,11 @@ def register(ctx: PluginContext) -> None:
     assert definition is not None
     assert definition.mode == "primary"
     assert definition.posture == "full"
+    assert definition.scope == "plugin"
     assert any(item.key == "orchestrator" for item in primary_definitions())
-    assert (get_settings().home / "agents" / "orchestrator" / "IDENTITY.md").is_file()
+    assert not (
+        get_settings().home / "agents" / "orchestrator" / "IDENTITY.md"
+    ).is_file()
 
 
 @pytest.mark.asyncio
@@ -353,7 +364,8 @@ def register(ctx: PluginContext) -> None:
             definition = get_agent_definition("lifespan-primary")
             assert definition is not None
             assert definition.mode == "primary"
-            assert (home / "agents" / "lifespan-primary" / "IDENTITY.md").is_file()
+            assert definition.scope == "plugin"
+            assert not (home / "agents" / "lifespan-primary" / "IDENTITY.md").is_file()
     finally:
         await close_db()
         plugin_manager.PluginManager._instance = None
@@ -362,8 +374,9 @@ def register(ctx: PluginContext) -> None:
 
 @pytest.mark.asyncio
 async def test_seed_ownership_survives_reload_and_sidecar_loss(
-    _plugin_env: Path,
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("NOVA_PLUGIN_MEMORY_AGENTS", "0")
     plugin_py = """\
 from nova.plugins import AgentSpec, PluginContext
 

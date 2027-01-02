@@ -342,7 +342,8 @@ class Settings:
         if definition is not None:
             if definition.workspace_dir:
                 return Path(definition.workspace_dir).expanduser().resolve()
-            return definition.identity_dir
+            if definition.identity_dir is not None:
+                return definition.identity_dir
         return self.home / "agents" / agent_key
 
     def get_provider_config(self, provider_name: str) -> ProviderConfig:

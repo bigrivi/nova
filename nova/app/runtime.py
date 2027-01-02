@@ -281,17 +281,59 @@ def _resolve_definition(agent_key: str, workspace_dir: str | None):
     return definition
 
 
+def _plugin_pin_override(definition: AgentDefinition) -> bool:
+    """Whether a plugin (memory) definition may override a session pin.
+
+    Reloading a plugin bumps ``loaded_at_ms`` every scan, so the file-agent
+    mtime comparison would fire on every reload. For plugin scope only a
+    spec fingerprint change since the manager's first-seen baseline counts.
+
+    Args:
+        definition: The resolved agent definition.
+
+    Returns:
+        True when the spec fingerprint changed since the baseline.
+    """
+    if definition.scope != "plugin" or not definition.fingerprint:
+        return False
+    from nova.plugins.manager import get_shared
+
+    return get_shared().plugin_fingerprint_changed(
+        definition.key, definition.fingerprint
+    )
+
+
 def _prompt_config(
     definition: AgentDefinition, agent_dir: Path, workspace_dir: str | None
 ) -> PromptConfig:
     """Build prompt identity files from the resolved agent directory."""
-    identity_dir = definition.identity_dir
     if workspace_dir:
         prompt_workspace = workspace_dir
     elif definition.workspace_dir or definition.scope != "builtin":
         prompt_workspace = str(agent_dir)
     else:
         prompt_workspace = str(get_settings().workspace_dir)
+
+    if definition.identity_dir is None:
+        # Memory agent: the persona is the spec body. SOUL/USER/MEMORY come
+        # only from an optional user overlay dir (never from `main`).
+        overlay_dir = get_settings().home / "agents" / definition.key
+
+        def _read_overlay(name: str) -> str:
+            path = overlay_dir / name
+            if overlay_dir.is_dir() and path.is_file():
+                return path.read_text(encoding="utf-8")
+            return ""
+
+        return PromptConfig(
+            soul_content=_read_overlay("SOUL.md"),
+            identity_content=definition.identity_md,
+            user_content=_read_overlay("USER.md"),
+            memory_content=_read_overlay("MEMORY.md"),
+            workspace_dir=prompt_workspace,
+        )
+
+    identity_dir = definition.identity_dir
 
     def _read(name: str) -> str:
         path = identity_dir / name
@@ -562,7 +604,9 @@ async def build_agent(
         _last_plugin_marker[0] = plugin_marker
 
     definition = _resolve_definition(agent_key, workspace_dir)
-    agent_dir = definition.resolved_workspace_dir
+    agent_dir = definition.resolved_workspace_dir or (
+        get_settings().home / "agents" / definition.key
+    )
     prompt_config = _prompt_config(definition, agent_dir, workspace_dir)
     if session_id and not is_sub_agent:
         from nova.prompt.session_prompts import get_session_system_prompt
@@ -627,11 +671,14 @@ async def build_agent(
         definition_tier = (definition.provider, definition.model)
         definition_changed = False
         if (definition.provider or definition.model) and session_route:
-            raw_updated = session_route.get("updated_at")
-            session_updated = (
-                int(raw_updated) if isinstance(raw_updated, (int, float)) else 0
-            )
-            definition_changed = definition.updated_at > session_updated
+            if definition.scope == "plugin":
+                definition_changed = _plugin_pin_override(definition)
+            else:
+                raw_updated = session_route.get("updated_at")
+                session_updated = (
+                    int(raw_updated) if isinstance(raw_updated, (int, float)) else 0
+                )
+                definition_changed = definition.updated_at > session_updated
         if all(request_pair) and request_pair != session_pair:
             tiers = (
                 (provider, model),
@@ -776,7 +823,11 @@ async def build_agent(
         plugin_marker=plugin_marker,
         catalog_marker=str(definition.source_path)
         + ":"
-        + str(definition.updated_at)
+        + (
+            definition.fingerprint
+            if definition.scope == "plugin" and definition.fingerprint
+            else str(definition.updated_at)
+        )
         + ":"
         + ",".join(definition.tools or ()),
         session_mcp_marker=session_mcp_marker,

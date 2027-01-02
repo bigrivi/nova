@@ -489,6 +489,7 @@ async def remove_plugin(
         return EXIT_ERROR
     agents: list[str] = []
     agent_files: list[str] = []
+    adopted: set[str] = set()
     payload: dict[str, object] = {}
     sidecar = root / ".seeded" / f"{name}.json"
     if sidecar.is_file():
@@ -504,6 +505,11 @@ async def remove_plugin(
             raw_files = payload.get("agent_files")
             if isinstance(raw_files, list):
                 agent_files = [str(f) for f in raw_files if str(f).strip()]
+            raw_adopted = payload.get("adopted")
+            if isinstance(raw_adopted, list):
+                adopted = {
+                    str(key) for key in raw_adopted if isinstance(key, str) and key
+                }
     removed: list[str] = []
     if not keep_agents:
         from nova.agent.catalog import invalidate_catalog
@@ -515,11 +521,22 @@ async def remove_plugin(
         if "agent_files" in payload:
             for entry in agent_files:
                 file_path = Path(entry)
+                # Adopted overlays belong to the user now; never delete them,
+                # even when a stale sidecar still lists their files.
+                entry_key = (
+                    file_path.parent.name
+                    if file_path.name == "IDENTITY.md"
+                    else file_path.name
+                )
+                if entry_key in adopted:
+                    continue
                 targets.append(
                     file_path.parent if file_path.name == "IDENTITY.md" else file_path
                 )
         else:
             for key in agents:
+                if key in adopted:
+                    continue
                 if "/" in key or key.endswith(".md"):
                     file_path = Path(key)
                     targets.append(

@@ -81,6 +81,9 @@ def _annotate(agent: dict) -> dict:
         "editable_fields": editable_fields,
         "parents": [],
     }
+    if agent.get("scope") == "plugin":
+        result["source"] = f"plugin:{agent.get('plugin') or ''}"
+        result["editable"] = False
     return result
 
 
@@ -228,6 +231,14 @@ async def delete_agent(
     definition = get_agent_definition(key, workspace_dir)
     if definition is None:
         raise HTTPException(status_code=404, detail=f"Agent '{key}' not found")
+    if definition.scope == "plugin":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Agent '{key}' is provided by plugin '{definition.plugin}'; "
+                "disable the plugin instead of deleting it"
+            ),
+        )
     if definition.scope == "builtin":
         raise HTTPException(
             status_code=400, detail=f"Cannot delete built-in agent '{key}'"
@@ -255,6 +266,37 @@ async def update_agent(
     definition = get_agent_definition(key, workspace_dir)
     if definition is None:
         raise HTTPException(status_code=404, detail=f"Agent '{key}' not found")
+    if definition.scope == "plugin":
+        # Patching a memory agent writes a user overlay merged over the
+        # synthesized current definition; the overlay then wins in the
+        # catalog. write_agent_definition invalidates the catalog cache.
+        from nova.agent.catalog import invalidate_catalog
+
+        write_agent_definition(
+            key,
+            name=definition.name,
+            description=definition.description,
+            mode=definition.mode,
+            model=str(model),
+            provider=str(provider),
+            reasoning_effort=(
+                fit_agent_effort(
+                    str(provider), str(model), body.get("reasoning_effort")
+                )
+                if "reasoning_effort" in body
+                else definition.reasoning_effort
+            ),
+            tools=definition.tools,
+            posture=definition.posture,
+            hidden=definition.hidden,
+            workspace_dir=definition.workspace_dir or "",
+            body=definition.identity_md,
+        )
+        invalidate_catalog()
+        updated = get_agent_definition(key, workspace_dir)
+        if updated is None:  # pragma: no cover - just written
+            raise HTTPException(status_code=500, detail="Agent could not be read back")
+        return _record(settings, updated)
     if definition.scope != "user":
         raise HTTPException(
             status_code=403,

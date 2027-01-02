@@ -9,9 +9,11 @@ git root inclusive, or the filesystem root; nearer wins).
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import shutil
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,6 +32,53 @@ RESERVED_KEYS = frozenset({"main", "plan"})
 OPTIONAL_FILES = ("SOUL.md", "USER.md", "MEMORY.md")
 _SCOPES = ("builtin", "user", "project")
 
+# Plugin (memory) agents are supplied through this hook so the catalog never
+# imports the plugin manager (which imports the settings/catalog stack).
+# PluginManager registers a provider returning its in-memory specs as plain
+# dicts; None means no plugin layer. Priority: builtin < plugin < user <
+# project, so user files always win over a memory spec with the same key.
+MemoryAgentProvider = Callable[[], Iterable[Mapping[str, Any]]]
+_memory_source: MemoryAgentProvider | None = None
+
+
+def register_memory_source(provider: MemoryAgentProvider | None) -> None:
+    """Register (or clear, with None) the plugin memory-agent provider.
+
+    Args:
+        provider: Callable returning structural memory-agent dicts, or None
+            to remove the plugin layer from the catalog.
+    """
+    global _memory_source
+    _memory_source = provider
+
+
+def _memory_specs(
+    memory_agents: Iterable[Mapping[str, Any]] | None = None,
+) -> list[Mapping[str, Any]]:
+    """Resolve memory specs from the explicit argument or the registered hook."""
+    if memory_agents is not None:
+        return list(memory_agents)
+    if _memory_source is None:
+        return []
+    try:
+        return list(_memory_source())
+    except Exception:
+        logger.warning("agent catalog: memory agent provider failed", exc_info=True)
+        return []
+
+
+def _memory_fingerprint_component(
+    memory_agents: Iterable[Mapping[str, Any]] | None = None,
+) -> str:
+    """Cheap hash of sorted ``(key, fingerprint)`` pairs for cache keys."""
+    specs = _memory_specs(memory_agents)
+    if not specs:
+        return ""
+    joined = ",".join(
+        sorted(f"{spec.get('key', '')}:{spec.get('fingerprint', '')}" for spec in specs)
+    )
+    return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:32]
+
 
 @dataclass(frozen=True)
 class AgentDefinition:
@@ -47,10 +96,15 @@ class AgentDefinition:
         posture: ``full`` or ``read_only``.
         hidden: Hidden from optional (sub-agent) listings.
         workspace_dir: Explicit workspace override from frontmatter, or None.
-        identity_dir: Directory holding IDENTITY.md and the optional files.
-        source_path: Absolute path of the IDENTITY.md this came from.
-        scope: ``builtin``, ``user``, or ``project``.
-        updated_at: Source file mtime, ms epoch.
+        identity_dir: Directory holding IDENTITY.md and the optional files,
+            or None for a plugin (memory) definition.
+        source_path: Absolute path of the IDENTITY.md this came from, or
+            the ``memory://<plugin>/<key>`` sentinel for memory definitions.
+        scope: ``builtin``, ``plugin``, ``user``, or ``project``.
+        updated_at: Source file mtime, ms epoch (load time for memory).
+        plugin: Owning plugin name for memory definitions, else empty.
+        fingerprint: Spec fingerprint for memory definitions, else empty.
+        identity_md: Persona body for memory definitions, else empty.
     """
 
     key: str
@@ -64,10 +118,13 @@ class AgentDefinition:
     posture: str
     hidden: bool
     workspace_dir: str | None
-    identity_dir: Path
-    source_path: Path
+    identity_dir: Path | None
+    source_path: Path | str
     scope: str
     updated_at: int
+    plugin: str = ""
+    fingerprint: str = ""
+    identity_md: str = ""
 
     def to_record(self) -> dict[str, Any]:
         """Return the dict shape rosters and the HTTP API consume.
@@ -75,7 +132,7 @@ class AgentDefinition:
         Returns:
             A plain dict mirroring the old ``agents`` row columns.
         """
-        return {
+        record: dict[str, Any] = {
             "key": self.key,
             "name": self.name,
             "description": self.description,
@@ -87,7 +144,7 @@ class AgentDefinition:
             "hidden": self.hidden,
             "workspace_dir": self.workspace_dir,
             "mode": self.mode,
-            "identity_dir": str(self.identity_dir),
+            "identity_dir": str(self.identity_dir) if self.identity_dir else "",
             "source_path": str(self.source_path),
             "scope": self.scope,
             "source": self.scope,
@@ -95,16 +152,21 @@ class AgentDefinition:
             "updated_at": self.updated_at,
             "parents": [],
         }
+        if self.scope == "plugin":
+            record["plugin"] = self.plugin
+            record["fingerprint"] = self.fingerprint
+        return record
 
     @property
-    def resolved_workspace_dir(self) -> Path:
+    def resolved_workspace_dir(self) -> Path | None:
         """The directory personality files are read from.
 
         An explicit frontmatter ``workspace_dir`` wins; otherwise the
-        definition's own directory.
+        definition's own directory. Memory definitions have no directory,
+        so they resolve to None (callers fall back to the user overlay dir).
 
         Returns:
-            Absolute workspace/identity directory.
+            Absolute workspace/identity directory, or None for memory agents.
         """
         if self.workspace_dir:
             return Path(self.workspace_dir).expanduser().resolve()
@@ -275,6 +337,9 @@ def catalog_fingerprint(
             except OSError:
                 continue
             entries.append((str(path), stat.st_mtime_ns, stat.st_size))
+    memory_component = _memory_fingerprint_component()
+    if memory_component:
+        entries.append((f"memory:{memory_component}", 0, 0))
     return tuple(sorted(entries))
 
 
@@ -355,7 +420,8 @@ def _parse_definition(
             granted = sorted(
                 tool_name
                 for tool_name, value in parsed.tools.items()
-                if value and tool_name.split("(", 1)[0].strip().lower()
+                if value
+                and tool_name.split("(", 1)[0].strip().lower()
                 not in parsed.denied_tools
             )
             tools = granted or None
@@ -408,13 +474,87 @@ def _parse_definition(
     )
 
 
+def _memory_definition(
+    spec: Mapping[str, Any],
+    builtin: AgentDefinition | None = None,
+) -> AgentDefinition | None:
+    """Build a plugin-scope definition from one structural memory spec.
+
+    Args:
+        spec: Structural dict (key, name, description, posture, tools, mode,
+            identity_md, model, provider, reasoning_effort, hidden, plugin,
+            fingerprint, loaded_at_ms) as produced by the plugin manager.
+        builtin: Builtin definition to inherit empty fields from, if any.
+
+    Returns:
+        The memory definition, or None when the key is invalid.
+    """
+    from nova.agent.posture import normalize_posture
+
+    key = str(spec.get("key") or "")
+    if not AGENT_KEY_RE.match(key):
+        logger.warning("agent catalog: skipping invalid memory key %r", key)
+        return None
+    plugin = str(spec.get("plugin") or "")
+    raw_model = str(spec.get("model") or "")
+    provider = str(spec.get("provider") or "")
+    model = raw_model
+    if "/" in raw_model:
+        split_provider, _, split_model = raw_model.partition("/")
+        provider = provider or split_provider.strip()
+        model = split_model.strip()
+    mode = str(spec.get("mode") or "")
+    if mode not in {"primary", "subagent"}:
+        mode = builtin.mode if builtin is not None else "subagent"
+    raw_tools = spec.get("tools")
+    tools: list[str] | None = (
+        [str(tool) for tool in raw_tools] if isinstance(raw_tools, list) else None
+    )
+    if tools is not None and builtin is not None and not tools:
+        tools = None
+    loaded_at = spec.get("loaded_at_ms")
+    return AgentDefinition(
+        key=key,
+        name=str(spec.get("name") or (builtin.name if builtin else "") or key),
+        description=str(
+            spec.get("description") or (builtin.description if builtin else "")
+        ),
+        mode=mode,
+        model=model,
+        provider=provider,
+        reasoning_effort=(
+            str(spec["reasoning_effort"])
+            if spec.get("reasoning_effort")
+            else (builtin.reasoning_effort if builtin else None)
+        ),
+        tools=tools,
+        posture=normalize_posture(
+            str(spec.get("posture") or (builtin.posture if builtin else "full"))
+        ),
+        hidden=bool(spec.get("hidden", False)),
+        workspace_dir=None,
+        identity_dir=None,
+        source_path=f"memory://{plugin}/{key}",
+        scope="plugin",
+        updated_at=int(loaded_at) if isinstance(loaded_at, (int, float)) else 0,
+        plugin=plugin,
+        fingerprint=str(spec.get("fingerprint") or ""),
+        identity_md=str(spec.get("identity_md") or ""),
+    )
+
+
 def load_catalog(
     workspace_dir: str | Path | None = None,
+    memory_agents: Iterable[Mapping[str, Any]] | None = None,
 ) -> dict[str, AgentDefinition]:
     """Scan every scope and return the catalog, nearer scopes winning.
 
+    Precedence, low to high: builtin, plugin (memory), user file, project.
+
     Args:
         workspace_dir: Optional workspace for project-scope discovery.
+        memory_agents: Explicit memory specs; when omitted, the provider
+            registered via :func:`register_memory_source` is consulted.
 
     Returns:
         Mapping of agent key to its winning definition.
@@ -444,6 +584,12 @@ def load_catalog(
             builtin_map[key] = definition
 
     catalog: dict[str, AgentDefinition] = dict(builtin_map)
+    for spec in _memory_specs(memory_agents):
+        definition = _memory_definition(
+            spec, builtin_map.get(str(spec.get("key") or ""))
+        )
+        if definition is not None:
+            catalog[definition.key] = definition
     for scope, root, key, identity_dir, identity_file in candidates:
         if scope == "builtin":
             continue
@@ -802,6 +948,7 @@ __all__ = [
     "load_catalog",
     "primary_definitions",
     "project_agents_root",
+    "register_memory_source",
     "render_definition",
     "subagent_definitions",
     "update_agent_frontmatter",

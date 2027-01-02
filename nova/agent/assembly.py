@@ -184,7 +184,9 @@ def build_agent_dependencies(
 
         definition = get_agent_definition(agent_key, workspace_dir)
         if definition is not None:
-            agent_dir = definition.resolved_workspace_dir
+            agent_dir = definition.resolved_workspace_dir or (
+                nova_home() / "agents" / agent_key
+            )
         else:
             agent_dir = nova_home() / "agents" / agent_key
             agent_dir.mkdir(parents=True, exist_ok=True)

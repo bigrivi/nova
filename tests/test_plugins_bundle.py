@@ -117,6 +117,10 @@ async def test_bundle_loads_all_sections(_plugin_env: Path) -> None:
     agent = get_agent_definition("bota")
     assert agent is not None
     assert agent.mode == "subagent"
+    assert agent.scope == "plugin"
+    assert agent.source_path == "memory://bundle1/bota"
+    assert agent.identity_dir is None
+    assert not (_plugin_env / "agents" / "bota" / "IDENTITY.md").is_file()
 
 
 @pytest.mark.asyncio

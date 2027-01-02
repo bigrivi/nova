@@ -8,27 +8,66 @@ one broken plugin is skipped with a warning and never stops the process.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib.util
 import inspect
 import json
 import logging
+import os
 import re
+import time
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
+from nova.agent.catalog import register_memory_source
 from nova.agent.posture import normalize_posture
 from nova.plugins.context import (
+    AgentSpec,
     HookSpec,
     PluginContext,
     PromptSection,
     ToolSpec,
     UiPanelSpec,
+    validate_agent_spec,
 )
 from nova.settings import Settings, _load_config_payload, get_settings
 
 log = logging.getLogger(__name__)
+
+_MEMORY_FLAG_ENV = "NOVA_PLUGIN_MEMORY_AGENTS"
+_MEMORY_DISABLED_VALUES = frozenset({"0", "false", "no", "off"})
+# Frontmatter keys write_agent_definition emits for a plain seeded agent.
+_SEED_FRONTMATTER_KEYS = frozenset({"name", "description", "mode", "tools", "posture"})
+
+
+def _memory_agents_enabled() -> bool:
+    """Whether plugin agents live in memory instead of seeded files.
+
+    Reads ``NOVA_PLUGIN_MEMORY_AGENTS`` from the environment on every call;
+    ``0``/``false`` (and ``no``/``off``) disable, anything else enables.
+    """
+    raw = os.environ.get(_MEMORY_FLAG_ENV, "").strip().lower()
+    return raw not in _MEMORY_DISABLED_VALUES
+
+
+def _spec_fingerprint(spec: AgentSpec) -> str:
+    """Stable sha256 of the canonical JSON of a spec's fields."""
+    canonical = {
+        "key": spec.key,
+        "name": spec.name,
+        "description": spec.description,
+        "posture": normalize_posture(spec.posture),
+        "tools": list(spec.tools) if spec.tools is not None else None,
+        "identity_md": spec.identity_md,
+        "mode": spec.mode,
+        "model": spec.model or "",
+        "reasoning_effort": spec.reasoning_effort,
+        "hidden": bool(spec.hidden),
+    }
+    payload = json.dumps(canonical, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _sensitive_keys(manifest: dict[str, object]) -> list[str]:
@@ -281,6 +320,14 @@ class PluginManager:
         self._mcp_servers: dict[str, dict] = {}
         self._mcp_sources: dict[str, str] = {}
         self._bundle_plugins: set[str] = set()
+        # key -> (plugin_name, spec, loaded_at_ms, spec_fingerprint).
+        # Rebuilt on every _scan, so disabled/removed plugins' agents vanish.
+        self._memory_registry: dict[str, tuple[str, AgentSpec, int, str]] = {}
+        # First-seen fingerprint per key, for the session pin rule. In-process
+        # only: a restart re-baselines, so a spec changed while Nova was down
+        # does not override a pin on the first load after restart.
+        self._plugin_fingerprint_baseline: dict[str, str] = {}
+        register_memory_source(lambda: type(self).get_shared().memory_agents())
 
     @classmethod
     def get_shared(cls) -> PluginManager:
@@ -422,11 +469,177 @@ class PluginManager:
         self._cleanups = []
         self._status = {}
         self._ui_panels = []
+        self._memory_registry = {}
         self._mcp_servers = pending_mcp
         self._mcp_sources = pending_mcp_sources
         self._bundle_plugins = pending_bundle
         for name, ctx in contexts.items():
             await self._seed(name, ctx, bundle=name in pending_bundle)
+
+    def _memory_agents_for(
+        self,
+        plugin_name: str,
+        ctx: PluginContext,
+        owned_paths: set[Path],
+        home: Path,
+    ) -> tuple[list[str], list[str], list[str]]:
+        """Register memory specs and migrate v1 seeded files.
+
+        A sidecar-owned seeded file whose body still equals the spec and
+        whose frontmatter carries no keys beyond what seeding emits is
+        deleted (the memory spec takes over; the key stays in the seeded
+        list). Any other existing user file is adopted as a user overlay:
+        never deleted, recorded in the adopted list, and still registered
+        (catalog priority user > plugin makes the file win).
+
+        Returns:
+            ``(seeded_files, seeded_agents, adopted_agents)`` for the sidecar.
+        """
+        from nova.agent.catalog import (
+            _read_frontmatter,
+            invalidate_catalog,
+            read_identity_body,
+        )
+        from nova.config.agent_import import AGENT_KEY_RE
+
+        seeded_agents: list[str] = []
+        adopted_agents: list[str] = []
+        for spec in ctx.agents:
+            if not spec.key.strip() or not AGENT_KEY_RE.match(spec.key):
+                continue
+            try:
+                validate_agent_spec(spec)
+            except ValueError:
+                log.warning(
+                    "Plugin '%s': skipping agent '%s': invalid spec",
+                    plugin_name,
+                    spec.key,
+                    exc_info=True,
+                )
+                continue
+            if spec.mode not in {"primary", "subagent"}:
+                log.warning(
+                    "Plugin '%s': agent '%s' has invalid mode %r; using subagent",
+                    plugin_name,
+                    spec.key,
+                    spec.mode,
+                )
+                spec = AgentSpec(
+                    key=spec.key,
+                    name=spec.name,
+                    description=spec.description,
+                    posture=spec.posture,
+                    tools=spec.tools,
+                    identity_md=spec.identity_md,
+                    mode="subagent",
+                    model=spec.model,
+                    reasoning_effort=spec.reasoning_effort,
+                    hidden=spec.hidden,
+                )
+            user_dir = home / "agents" / spec.key
+            user_file = user_dir / "IDENTITY.md"
+            if user_file.is_file():
+                pure = False
+                if user_dir.resolve() in owned_paths:
+                    try:
+                        frontmatter, _body = _read_frontmatter(user_file)
+                        extra_keys = set(frontmatter) - _SEED_FRONTMATTER_KEYS
+                    except (OSError, ValueError):
+                        extra_keys = {""}
+                    pure = (
+                        not extra_keys
+                        and read_identity_body(user_file).strip()
+                        == spec.identity_md.strip()
+                    )
+                if pure:
+                    user_file.unlink(missing_ok=True)
+                    try:
+                        user_dir.rmdir()
+                    except OSError:
+                        pass
+                    invalidate_catalog()
+                    seeded_agents.append(spec.key)
+                elif spec.key not in adopted_agents:
+                    adopted_agents.append(spec.key)
+            fingerprint = _spec_fingerprint(spec)
+            if spec.key in self._memory_registry:
+                log.warning(
+                    "Plugin '%s': agent '%s' already provided by '%s'; skipping",
+                    plugin_name,
+                    spec.key,
+                    self._memory_registry[spec.key][0],
+                )
+                continue
+            self._memory_registry[spec.key] = (
+                plugin_name,
+                spec,
+                int(time.time() * 1000),
+                fingerprint,
+            )
+            self._plugin_fingerprint_baseline.setdefault(spec.key, fingerprint)
+        return [], seeded_agents, adopted_agents
+
+    def memory_agents(self) -> list[dict[str, object]]:
+        """Return structural dicts of the in-memory plugin agents.
+
+        Returns:
+            Dicts with key, name, description, posture, tools, mode,
+            identity_md, model, provider (split from the model string),
+            reasoning_effort, hidden, plugin, fingerprint and loaded_at_ms.
+            Empty when memory agents are disabled or nothing is loaded.
+        """
+        agents: list[dict[str, object]] = []
+        for key, (plugin_name, spec, loaded_at_ms, fingerprint) in sorted(
+            self._memory_registry.items()
+        ):
+            provider, _, _model_id = (spec.model or "").partition("/")
+            agents.append(
+                {
+                    "key": key,
+                    "name": spec.name or key,
+                    "description": spec.description,
+                    "posture": normalize_posture(spec.posture),
+                    "tools": list(spec.tools) if spec.tools is not None else None,
+                    "mode": spec.mode
+                    if spec.mode in {"primary", "subagent"}
+                    else "subagent",
+                    "identity_md": spec.identity_md,
+                    "model": spec.model or "",
+                    "provider": provider,
+                    "reasoning_effort": spec.reasoning_effort,
+                    "hidden": bool(spec.hidden),
+                    "plugin": plugin_name,
+                    "fingerprint": fingerprint,
+                    "loaded_at_ms": loaded_at_ms,
+                }
+            )
+        return agents
+
+    def plugin_fingerprint_changed(self, key: str, fingerprint: str) -> bool:
+        """Whether *fingerprint* differs from the first-seen baseline for *key*.
+
+        The first call for a key only records the baseline. A later change
+        returns True once and re-baselines. Limitation: the baseline is
+        in-process, so a spec changed while Nova was down does not override
+        a session pin on the first load after a restart.
+
+        Args:
+            key: Agent key.
+            fingerprint: Current spec fingerprint (empty never overrides).
+
+        Returns:
+            True exactly once per fingerprint change since the baseline.
+        """
+        if not fingerprint:
+            return False
+        baseline = self._plugin_fingerprint_baseline.get(key)
+        if baseline is None:
+            self._plugin_fingerprint_baseline[key] = fingerprint
+            return False
+        if baseline == fingerprint:
+            return False
+        self._plugin_fingerprint_baseline[key] = fingerprint
+        return True
 
     def _read_manifest(self, entry: Path) -> dict[str, object] | None:
         path = entry / "plugin.toml"
@@ -497,11 +710,17 @@ class PluginManager:
             for key in owned_agents
             if (settings.home / "agents" / key / "IDENTITY.md").is_file()
         ]
-        for spec in ctx.agents:
+        adopted_agents: list[str] = []
+        memory_mode = _memory_agents_enabled()
+        # Memory mode runs _memory_agents_for below instead of the file
+        # seeding loop; the flag-off path is the original loop unchanged.
+        for spec in [] if memory_mode else ctx.agents:
             if not spec.key.strip() or not AGENT_KEY_RE.match(spec.key):
                 continue
             existing = get_agent_definition(spec.key)
             if existing is not None:
+                if not isinstance(existing.source_path, Path):
+                    continue
                 existing_dir = existing.source_path.parent.resolve()
                 if existing_dir not in owned_paths:
                     # Recover ownership when an older seed sidecar was lost: an
@@ -542,6 +761,10 @@ class PluginManager:
                 seeded_files.append(path_str)
             if spec.key not in seeded_agents:
                 seeded_agents.append(spec.key)
+        if memory_mode:
+            seeded_files, seeded_agents, adopted_agents = self._memory_agents_for(
+                plugin_name, ctx, owned_paths, home
+            )
         roots: list[Path] = []
         for skill in ctx.skills:
             if skill.source_dir is not None:
@@ -591,16 +814,16 @@ class PluginManager:
         try:
             sidecar_dir = home / "plugins" / ".seeded"
             sidecar_dir.mkdir(parents=True, exist_ok=True)
+            sidecar_payload: dict[str, object] = {
+                "agents": seeded_agents,
+                "agent_files": seeded_files,
+                "skills": [s.name for s in ctx.skills],
+            }
+            if memory_mode:
+                sidecar_payload["adopted"] = adopted_agents
             await asyncio.to_thread(
                 (sidecar_dir / f"{plugin_name}.json").write_text,
-                json.dumps(
-                    {
-                        "agents": seeded_agents,
-                        "agent_files": seeded_files,
-                        "skills": [s.name for s in ctx.skills],
-                    },
-                    ensure_ascii=False,
-                ),
+                json.dumps(sidecar_payload, ensure_ascii=False),
                 encoding="utf-8",
             )
         except OSError:
@@ -696,3 +919,4 @@ async def shutdown_plugins() -> None:
 
 def _reset_for_tests() -> None:
     PluginManager._instance = None
+    register_memory_source(None)

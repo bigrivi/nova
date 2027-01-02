@@ -18,6 +18,30 @@ class AgentSpec:
     tools: list[str] | None = None
     identity_md: str = ""
     mode: str = "subagent"
+    model: str | None = None
+    reasoning_effort: str | None = None
+    hidden: bool = False
+
+
+def validate_agent_spec(spec: AgentSpec) -> None:
+    """Validate the fields registration cannot postpone.
+
+    Args:
+        spec: The agent spec to validate.
+
+    Raises:
+        ValueError: When ``model`` is non-empty but does not parse as
+            ``providerID/modelID`` (split on the first ``/``), or when
+            ``hidden`` is not a bool.
+    """
+    if spec.model:
+        provider, separator, model_id = spec.model.partition("/")
+        if not separator or not provider.strip() or not model_id.strip():
+            raise ValueError(
+                f"AgentSpec model must be 'providerID/modelID', got {spec.model!r}"
+            )
+    if not isinstance(spec.hidden, bool):
+        raise ValueError(f"AgentSpec hidden must be a bool, got {spec.hidden!r}")
 
 
 @dataclass
@@ -121,6 +145,15 @@ class PluginContext:
         self.cleanups: list[Callable[..., object]] = []
 
     def register_agent(self, spec: AgentSpec) -> None:
+        """Register one agent spec, validating it first.
+
+        Args:
+            spec: The agent spec to store.
+
+        Raises:
+            ValueError: When the spec fails :func:`validate_agent_spec`.
+        """
+        validate_agent_spec(spec)
         self.agents.append(spec)
 
     def register_skill(self, spec: SkillSpec) -> None:
