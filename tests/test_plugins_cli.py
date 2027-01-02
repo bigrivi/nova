@@ -548,3 +548,204 @@ def register(ctx: PluginContext) -> None:
     assert main_agent.read_text(encoding="utf-8") == main_before
     assert not (settings.home / "agents" / "seeded-only").exists()
     assert get_agent_definition("seeded-only") is None
+
+
+@pytest.mark.asyncio
+async def test_new_scaffolds_panel_plugin_and_validates(
+    _plugin_env: Path,
+) -> None:
+    settings = get_settings()
+    dest = _plugin_env / "example-todo"
+    out, err = io.StringIO(), io.StringIO()
+    code = await plugins_cli.new_plugin(
+        "example-todo", settings, dest, out=out, err=err
+    )
+    assert code == 0, err.getvalue()
+    for relative in (
+        "plugin.toml",
+        "plugin.py",
+        "skills/example-todo/SKILL.md",
+        "tests/test_plugin.py",
+    ):
+        assert (dest / relative).is_file()
+    manifest = (dest / "plugin.toml").read_text(encoding="utf-8")
+    assert "[[contributions.ui]]" in manifest
+    module = (dest / "plugin.py").read_text(encoding="utf-8")
+    assert 'register_route("GET", "/items"' in module
+    assert 'register_route("POST", "/items/{item_id}/done"' in module
+    assert "register_ui_panel(" in module
+    assert 'slot="side-panel"' in module
+    assert 'kind="list"' in module
+    assert 'ctx.publish_plugin("items-changed"' in module
+    assert "retained=True" in module
+    out = io.StringIO()
+    assert await plugins_cli.validate_plugins(str(dest), settings, out=out) == 0, (
+        out.getvalue()
+    )
+    assert "PASS example-todo" in out.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_new_refuses_existing_dir(_plugin_env: Path) -> None:
+    settings = get_settings()
+    dest = _plugin_env / "example-todo"
+    assert (
+        await plugins_cli.new_plugin(
+            "example-todo", settings, dest, out=io.StringIO(), err=io.StringIO()
+        )
+        == 0
+    )
+    err = io.StringIO()
+    code = await plugins_cli.new_plugin(
+        "example-todo", settings, dest, out=io.StringIO(), err=err
+    )
+    assert code != 0
+    assert "exists" in err.getvalue()
+
+
+BAD_CONTRIBUTIONS_TOML = """\
+name = "badpanel"
+version = "1.0.0"
+
+[[contributions.ui]]
+id = "bad-kind"
+slot = "side-panel"
+kind = "hologram"
+
+[[contributions.ui]]
+id = "bad-slot"
+slot = "nowhere"
+kind = "list"
+
+[[contributions.ui]]
+slot = "side-panel"
+kind = "list"
+
+[[contributions.ui]]
+id = "bad-route"
+slot = "side-panel"
+kind = "list"
+[contributions.ui.data]
+route = "https://evil.example/items"
+
+[[contributions.ui]]
+id = "bad-action"
+slot = "side-panel"
+kind = "list"
+[contributions.ui.data]
+route = "/items"
+[[contributions.ui.actions]]
+id = "go"
+label = "Go"
+route = "/items/../secret"
+method = "TELEPORT"
+scope = "item"
+"""
+
+
+@pytest.mark.asyncio
+async def test_validate_rejects_bad_contributions(_plugin_env: Path) -> None:
+    target = _plugin_env / "badpanel"
+    target.mkdir()
+    (target / "plugin.toml").write_text(BAD_CONTRIBUTIONS_TOML, encoding="utf-8")
+    (target / "plugin.py").write_text(PROMPT_ONLY_PY, encoding="utf-8")
+    out, err = io.StringIO(), io.StringIO()
+    code = await plugins_cli.validate_plugins(
+        str(target), get_settings(), out=out, err=err
+    )
+    text = out.getvalue()
+    assert code != 0
+    assert "FAIL badpanel" in text
+    assert "contributions.ui[0].kind" in text
+    assert "contributions.ui[1].slot" in text
+    assert "contributions.ui[2].id" in text
+    assert "contributions.ui[3].data.route" in text
+    assert "contributions.ui[4].actions[0].route" in text
+    assert "contributions.ui[4].actions[0].method" in text
+
+
+@pytest.mark.asyncio
+async def test_validate_does_not_execute_register(_plugin_env: Path) -> None:
+    target = _plugin_env / "explosive"
+    target.mkdir()
+    (target / "plugin.toml").write_text(
+        MANIFEST.replace("NAME", "explosive"), encoding="utf-8"
+    )
+    (target / "plugin.py").write_text(
+        "import no_such_module_xyz  # would fail if imported\n"
+        "\n"
+        "def register(ctx) -> None:\n"
+        "    raise RuntimeError('boom')\n",
+        encoding="utf-8",
+    )
+    out, err = io.StringIO(), io.StringIO()
+    code = await plugins_cli.validate_plugins(
+        str(target), get_settings(), out=out, err=err
+    )
+    assert code == 0, out.getvalue()
+    assert "PASS explosive" in out.getvalue()
+
+
+SHARED_AGENT_PY = """\
+from nova.plugins import AgentSpec, PluginContext
+
+
+def register(ctx: PluginContext) -> None:
+    ctx.register_agent(AgentSpec(
+        key="shared-agent",
+        name="Shared Agent",
+        description="Registered by two plugins in the doctor test",
+        posture="read_only",
+        identity_md="# Shared Agent\\nShared body.\\n",
+    ))
+__EXTRA__
+"""
+
+
+@pytest.mark.asyncio
+async def test_doctor_reports_conflict_and_adoptable_hint(
+    _plugin_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = get_settings()
+    root = settings.home / "plugins"
+    for plugin_name, extra in (
+        (
+            "aaa-same",
+            "    ctx.register_route('GET', '/dup', lambda request: {})\n"
+            "    ctx.register_route('GET', '/dup', lambda request: {})\n",
+        ),
+        ("bbb-same", ""),
+    ):
+        target = root / plugin_name
+        target.mkdir(parents=True)
+        (target / "plugin.toml").write_text(
+            MANIFEST.replace("NAME", plugin_name), encoding="utf-8"
+        )
+        (target / "plugin.py").write_text(
+            SHARED_AGENT_PY.replace("__EXTRA__", extra), encoding="utf-8"
+        )
+    # Seed the shared agent as a v1 file first, then hand-edit only its
+    # frontmatter: the body still equals the seed, so memory mode adopts it
+    # as a pure overlay that doctor should hint about.
+    monkeypatch.setenv("NOVA_PLUGIN_MEMORY_AGENTS", "0")
+    await plugin_manager.ensure_plugins_loaded()
+    identity = settings.home / "agents" / "shared-agent" / "IDENTITY.md"
+    assert identity.is_file()
+    identity.write_text(
+        identity.read_text(encoding="utf-8").replace(
+            "name: Shared Agent", "name: Shared Agent\nmodel: hand/picked"
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("NOVA_PLUGIN_MEMORY_AGENTS", raising=False)
+    out, err = io.StringIO(), io.StringIO()
+    code = await plugins_cli.doctor_plugins(settings, out=out, err=err)
+    text = out.getvalue()
+    assert code == 0
+    assert "agent conflict" in text
+    assert "shared-agent" in text
+    assert "aaa-same" in text
+    assert "bbb-same" in text
+    assert "duplicate route dropped: GET /dup" in text
+    assert "adoptable-pure-overlay" in text
+    assert identity.is_file()  # doctor is read-only

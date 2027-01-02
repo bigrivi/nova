@@ -348,9 +348,10 @@ seed 结果会记在 sidecar 文件 `$NOVA_HOME/plugins/.seeded/<name>.json`
 ## 安全模型
 
 插件是 in-process 运行，没有沙箱、没有签名校验、也没有 marketplace。
-安装插件即表示信任它的代码，如同信任你自己的代码。`install` 与
-`validate` 的能力扫描会在请求 consent 之前就在 CLI 进程里导入 `plugin.py`
-并调用 `register()`，因此 `--consent` 是确认记录而非执行前的隔离。
+安装插件即表示信任它的代码，如同信任你自己的代码。`install` 的能力扫描
+会在请求 consent 之前就在 CLI 进程里导入 `plugin.py` 并调用 `register()`，
+因此 `--consent` 是确认记录而非执行前的隔离。`validate` 是例外：它纯静态
+检查，从不导入 `plugin.py`。
 整体的安全保证与边界请看[安全模型](advanced/security.md)。
 
 ## CLI 用法
@@ -365,8 +366,9 @@ nova plugins remove <name> --keep-agents   # --keep-db 是别名，仍可用
 nova plugins reload                        # 校验插件可加载（运行中的 server 仍需重启）
 nova plugins disable <name> [--scope user|project]  # 写入 disabled_plugins（默认 user 级）
 nova plugins enable <name> [--scope user|project]    # 从 disabled_plugins 移除
-nova plugins validate [name|path]          # 校验 manifest、导入、register 与 specs
-nova plugins new <name> [--force]          # 生成脚手架：plugin.toml / plugin.py / skills/<name>/SKILL.md / README.md
+nova plugins validate [name|path]          # 静态校验 manifest 与 [[contributions.ui]]，不导入 plugin.py
+nova plugins doctor                        # 加载诊断：冲突、被丢弃的重复路由、可收养提示（始终 exit 0）
+nova plugins new <name> [--dir <path>] [--force]  # 生成可直接运行的面板插件（目录已存在且未带 --force 时拒绝）
 ```
 
 `install` 把给定目录复制到 `$NOVA_HOME/plugins/<name>/`，同时支持代码插件
@@ -387,10 +389,103 @@ server，那边改完要重启 server 才生效。
 project 文件里只要存在 `disabled_plugins` 键（即使是空列表），就覆盖
 user 级列表；否则用 user 级列表——因此 project 可以把 user 级禁用的插件
 重新启用，只要让 project 自己的 `disabled_plugins` 列表里不含它（例如空
-列表）。`validate`
-校验 manifest 字段、`plugin.py` 可导入、`register` 可调用、agent/tool/hook
-specs 合法（bundle 则校验能否加载），输出 PASS/FAIL。`new` 生成最小插件脚手架，`--force` 覆盖已
-有目录。
+列表）。`validate` 静态校验 manifest 字段与每个 `[[contributions.ui]]` 条目
+（必填 `id`/`slot`/`kind`、已知 slot 与 kind、插件相对路由、action 形状、
+`props` 可 JSON 序列化），并检查 `plugin.py` 定义了顶层 `register`——它从不
+导入或执行插件代码；每个问题输出一行 `<file>: <field>: <reason>`。`doctor`
+在当前进程内加载插件并报告冲突、被丢弃的重复路由与可收养 overlay 提示。
+`new` 生成可直接运行的面板插件脚手架（见下方教程）；未带 `--force` 时拒绝
+已存在的目录。
+
+## 教程：从零搭建一个面板插件 {#tutorial}
+
+先生成一个可直接运行的插件脚手架，再改成你自己的：
+
+```bash
+nova plugins new example-todo --dir ~/.nova/plugins/example-todo
+# 不带 --dir 时生成 ./<name>；目录已存在会被拒绝
+nova plugins validate example-todo   # 静态校验，不导入 plugin.py
+nova plugins doctor                  # 进程内加载诊断（exit 0）
+```
+
+### 1. 清单
+
+`plugin.toml` 带有身份信息和一个声明式面板描述符。清单与
+`register_ui_panel()` 同 `id` 时以清单为准：
+
+```toml
+name = "example-todo"
+version = "0.1.0"
+enabled = true
+
+[[contributions.ui]]
+id = "items"
+client = "both"
+slot = "side-panel"
+kind = "list"
+order = 10
+
+[contributions.ui.data]
+route = "/items"
+refresh_on = "items-changed"
+
+[[contributions.ui.actions]]
+id = "done"
+label = "Mark done"
+route = "/items/{item_id}/done"
+method = "POST"
+scope = "item"
+```
+
+### 2. register()：agent、路由、面板
+
+`plugin.py` 注册一个内存 agent（`model` 为 `"providerID/modelID"`）、面板
+要拉的路由和面板本身。POST handler 发布 retained 帧，面板在收到
+`items-changed` 后重新拉取：
+
+```python
+def register(ctx):
+    ctx.register_agent(AgentSpec(
+        key="example-todo-helper", name="example-todo helper",
+        posture="read_only", identity_md="# helper\n...",
+        model="provider/model-id",
+    ))
+
+    def list_items(request):
+        return {"items": list_items_state}
+
+    def mark_done(request):
+        item_id = request.path_params.get("item_id", "")
+        ...
+        ctx.publish_plugin("items-changed", {"item_id": item_id}, retained=True)
+        return {"item_id": item_id, "done": True}
+
+    ctx.register_route("GET", "/items", list_items)
+    ctx.register_route("POST", "/items/{item_id}/done", mark_done)
+    ctx.register_ui_panel(
+        client="both", slot="side-panel", kind="list", panel_id="items",
+        order=10,
+        data={"route": "/items", "refresh_on": "items-changed"},
+        actions=[{"id": "done", "label": "Mark done",
+                  "route": "/items/{item_id}/done",
+                  "method": "POST", "scope": "item"}],
+    )
+```
+
+### 3. 看到面板
+
+重启 Nova 并新开会话。逻辑 slot `side-panel` 会映射到 GUI 的
+`gui-right-panel` 与 TUI 的 `sidebar-panel`，一次注册两端通用。脚手架自带
+`tests/test_plugin.py`：一个自包含示例，在 tmp home 里经 `PluginManager`
+加载插件并断言 contributions、路由与 agent。
+
+### 4. 发布前检查
+
+`validate` 在不执行代码的前提下抓出清单/描述符错误（未知 slot 或 kind、
+绝对 URL 路由、非法 action method），输出 `<file>: <field>: <reason>` 行。
+`doctor` 再在进程内加载全部插件并分组报告运行中的 server 会报告的内容：
+被跳过/禁用的插件、重复 agent 冲突、被丢弃的重复路由，以及正文从未被改过
+的 seed 文件的 `adoptable-pure-overlay` 提示。
 
 ## 卸载与 sidecar
 

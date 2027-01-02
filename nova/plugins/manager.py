@@ -1238,8 +1238,7 @@ class PluginManager:
     def status(self) -> dict[str, dict[str, object]]:
         """Return per-plugin status, each carrying adoptable-pure-overlay hints.
 
-        There is no plugin doctor command yet; this data-only section of
-        the manager status is the surface for overlay hints (read-only).
+        ``nova plugins doctor`` surfaces these hints (read-only).
         """
         result = {name: dict(info) for name, info in self._status.items()}
         for name, info in result.items():

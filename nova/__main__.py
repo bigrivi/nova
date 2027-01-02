@@ -248,6 +248,8 @@ def _console_exit_code(args: argparse.Namespace, settings: Settings) -> int:
             coro = plugins_cli.enable_plugin(args.subject, settings, args.agent_scope)
         elif action == "validate":
             coro = plugins_cli.validate_plugins(args.subject, settings)
+        elif action == "doctor":
+            coro = plugins_cli.doctor_plugins(settings)
         elif action == "new":
             if not args.subject:
                 raise SystemExit("nova plugins new needs a name")
@@ -257,7 +259,7 @@ def _console_exit_code(args: argparse.Namespace, settings: Settings) -> int:
         else:
             raise SystemExit(
                 "nova plugins: unknown action "
-                f"{action!r} (list|install|remove|reload|disable|enable|validate|new)"
+                f"{action!r} (list|install|remove|reload|disable|enable|validate|doctor|new)"
             )
     elif args.mode == "profiles":
         from nova.cli import profiles as profiles_cli
@@ -372,7 +374,7 @@ def main() -> None:
             "acp",
         ],
         default=None,
-        help="Run mode: tui (terminal client; the default when there is a terminal, otherwise serve), serve (HTTP backend), web (backend + browser UI), desktop (GUI window), run (one non-interactive turn), sessions (list sessions), delete (delete a session), plugins (manage plugins: list|install|remove|reload|disable|enable|validate|new), profiles (switch orchestration profiles: list|use), websearch-stats (summarise web_search backend usage), gateway (messaging gateway for Telegram/Feishu/QQ)",
+        help="Run mode: tui (terminal client; the default when there is a terminal, otherwise serve), serve (HTTP backend), web (backend + browser UI), desktop (GUI window), run (one non-interactive turn), sessions (list sessions), delete (delete a session), plugins (manage plugins: list|install|remove|reload|disable|enable|validate|doctor|new), profiles (switch orchestration profiles: list|use), websearch-stats (summarise web_search backend usage), gateway (messaging gateway for Telegram/Feishu/QQ)",
     )
     parser.add_argument(
         "-w",
@@ -389,7 +391,7 @@ def main() -> None:
         "target",
         nargs="?",
         default=None,
-        help="[run] the prompt to send, [delete] the session id, [agent-import] the Markdown file, [plugins] the action (list|install|remove|reload|disable|enable|validate|new), [profiles] the action (list|use)",
+        help="[run] the prompt to send, [delete] the session id, [agent-import] the Markdown file, [plugins] the action (list|install|remove|reload|disable|enable|validate|doctor|new), [profiles] the action (list|use)",
     )
     parser.add_argument(
         "subject",

@@ -6,9 +6,9 @@ same way ``nova sessions`` works without one.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib.util
-import inspect
 import json
 import re
 import shutil
@@ -695,148 +695,222 @@ async def enable_plugin(
     return await _set_plugin_disabled(name, settings, False, scope, out=out, err=err)
 
 
-def _validate_plugin_dir(path: Path) -> tuple[str, list[tuple[str, str]]]:
-    """Check one plugin directory, returning (name, [(level, message)])."""
-    issues: list[tuple[str, str]] = []
+_KNOWN_UI_SLOTS = frozenset(
+    {
+        "side-panel",
+        "gui-right-panel",
+        "sidebar-panel",
+        "composer-above",
+        "plugin-screen",
+        "setting-section",
+        "statusline-item",
+    }
+)
+_KNOWN_UI_KINDS = frozenset({"task-board", "list", "key-value", "markdown"})
+_VALID_UI_CLIENTS = frozenset({"gui", "tui", "both"})
+
+
+def _contribution_problems(manifest: dict[str, object]) -> list[str]:
+    """Static ``[[contributions.ui]]`` problems as ``file: field: reason``."""
+    from nova.plugins.context import ROUTE_METHODS, is_plugin_relative_route
+
+    problems: list[str] = []
+    contributions = manifest.get("contributions")
+    if contributions is None:
+        return problems
+    if not isinstance(contributions, dict):
+        return ["plugin.toml: contributions: must be a table"]
+    raw = contributions.get("ui")
+    if raw is None:
+        return problems
+    if not isinstance(raw, list):
+        return ["plugin.toml: contributions.ui: must be an array of tables"]
+    for index, entry in enumerate(raw):
+        prefix = f"contributions.ui[{index}]"
+        if not isinstance(entry, dict):
+            problems.append(f"plugin.toml: {prefix}: must be a table")
+            continue
+        panel_id = entry.get("id") or entry.get("panel_id")
+        if not isinstance(panel_id, str) or not panel_id.strip():
+            problems.append(f"plugin.toml: {prefix}.id: required non-empty string")
+        slot = entry.get("slot")
+        if not isinstance(slot, str) or not slot.strip():
+            problems.append(f"plugin.toml: {prefix}.slot: required non-empty string")
+        elif slot not in _KNOWN_UI_SLOTS:
+            problems.append(
+                f"plugin.toml: {prefix}.slot: unknown slot {slot!r} "
+                f"(known: {', '.join(sorted(_KNOWN_UI_SLOTS))})"
+            )
+        kind = entry.get("kind")
+        if not isinstance(kind, str) or not kind.strip():
+            problems.append(f"plugin.toml: {prefix}.kind: required non-empty string")
+        elif kind not in _KNOWN_UI_KINDS:
+            problems.append(
+                f"plugin.toml: {prefix}.kind: unknown kind {kind!r} "
+                f"(known: {', '.join(sorted(_KNOWN_UI_KINDS))})"
+            )
+        client = entry.get("client", "both")
+        if not isinstance(client, str) or client not in _VALID_UI_CLIENTS:
+            problems.append(
+                f"plugin.toml: {prefix}.client: must be one of "
+                f"{', '.join(sorted(_VALID_UI_CLIENTS))}, got {client!r}"
+            )
+        order = entry.get("order", 100)
+        if isinstance(order, bool) or not isinstance(order, int):
+            problems.append(f"plugin.toml: {prefix}.order: must be an integer")
+        data = entry.get("data")
+        if data is not None:
+            if not isinstance(data, dict):
+                problems.append(f"plugin.toml: {prefix}.data: must be a table")
+            elif "route" in data or "refresh_on" in data:
+                if not is_plugin_relative_route(data.get("route")):
+                    problems.append(
+                        f"plugin.toml: {prefix}.data.route: must be a "
+                        f"plugin-relative path, got {data.get('route')!r}"
+                    )
+                refresh_on = data.get("refresh_on")
+                if refresh_on is not None and not (
+                    isinstance(refresh_on, str) and refresh_on.strip()
+                ):
+                    problems.append(
+                        f"plugin.toml: {prefix}.data.refresh_on: must be a "
+                        f"non-empty string, got {refresh_on!r}"
+                    )
+            else:
+                # Legacy data-as-props alias: no route/refresh_on keys.
+                try:
+                    json.dumps(data)
+                except (TypeError, ValueError):
+                    problems.append(
+                        f"plugin.toml: {prefix}.data: must be JSON-serializable"
+                    )
+        actions = entry.get("actions")
+        if actions is not None:
+            if not isinstance(actions, list):
+                problems.append(f"plugin.toml: {prefix}.actions: must be an array")
+            else:
+                for act_index, action in enumerate(actions):
+                    act_prefix = f"{prefix}.actions[{act_index}]"
+                    if not isinstance(action, dict):
+                        problems.append(f"plugin.toml: {act_prefix}: must be a table")
+                        continue
+                    for field in ("id", "label"):
+                        value = action.get(field)
+                        if not isinstance(value, str) or not value.strip():
+                            problems.append(
+                                f"plugin.toml: {act_prefix}.{field}: "
+                                "required non-empty string"
+                            )
+                    if not is_plugin_relative_route(action.get("route")):
+                        problems.append(
+                            f"plugin.toml: {act_prefix}.route: must be a "
+                            f"plugin-relative path, got {action.get('route')!r}"
+                        )
+                    method = action.get("method")
+                    if (
+                        not isinstance(method, str)
+                        or method.upper() not in ROUTE_METHODS
+                    ):
+                        problems.append(
+                            f"plugin.toml: {act_prefix}.method: must be one of "
+                            f"{', '.join(sorted(ROUTE_METHODS))}, got {method!r}"
+                        )
+                    scope = action.get("scope", "panel")
+                    if scope not in ("item", "panel"):
+                        problems.append(
+                            f"plugin.toml: {act_prefix}.scope: must be item|panel, "
+                            f"got {scope!r}"
+                        )
+        try:
+            json.dumps(entry.get("props"))
+        except (TypeError, ValueError):
+            problems.append(f"plugin.toml: {prefix}.props: must be JSON-serializable")
+    return problems
+
+
+def _validate_plugin_dir(path: Path) -> tuple[str, list[str], list[str]]:
+    """Statically check one plugin directory, without importing its code.
+
+    Returns:
+        ``(name, problems, warnings)`` where each line is formatted
+        ``<file>: <field>: <reason>``. ``plugin.py`` is only parsed for a
+    top-level ``register`` function; it is never imported or executed.
+    """
+    problems: list[str] = []
+    warnings: list[str] = []
     manifest = _read_manifest(path / "plugin.toml")
     if manifest is None:
-        return path.name, [("error", "plugin.toml is missing or invalid TOML")]
-    name = manifest.get("name")
-    if not isinstance(name, str) or not name.strip():
-        issues.append(("error", "manifest: 'name' must be a non-empty string"))
+        problems.append("plugin.toml: manifest: missing or invalid TOML")
         name = path.name
-    elif name != path.name:
-        issues.append(
-            ("warning", f"manifest name {name!r} differs from directory {path.name!r}")
-        )
-    version = manifest.get("version")
-    if not isinstance(version, str) or not version.strip():
-        issues.append(("error", "manifest: 'version' must be a non-empty string"))
-    enabled = manifest.get("enabled", True)
-    if not isinstance(enabled, bool):
-        issues.append(("error", "manifest: 'enabled' must be a bool"))
-    requires = manifest.get("requires_nova")
-    if requires is not None and not isinstance(requires, str):
-        issues.append(("error", "manifest: 'requires_nova' must be a string"))
-    extra_settings = manifest.get("settings")
-    if extra_settings is not None and not isinstance(extra_settings, dict):
-        issues.append(("error", "manifest: 'settings' must be a table"))
-    sensitive = manifest.get("sensitive")
-    if sensitive is not None and (
-        not isinstance(sensitive, list)
-        or not all(isinstance(item, str) for item in sensitive)
-    ):
-        issues.append(("error", "manifest: 'sensitive' must be a list of strings"))
+    else:
+        raw_name = manifest.get("name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            problems.append("plugin.toml: name: must be a non-empty string")
+            name = path.name
+        else:
+            name = raw_name
+            if raw_name != path.name:
+                warnings.append(
+                    f"plugin.toml: name: {raw_name!r} differs from "
+                    f"directory {path.name!r}"
+                )
+        version = manifest.get("version")
+        if not isinstance(version, str) or not version.strip():
+            problems.append("plugin.toml: version: must be a non-empty string")
+        if not isinstance(manifest.get("enabled", True), bool):
+            problems.append("plugin.toml: enabled: must be a bool")
+        requires = manifest.get("requires_nova")
+        if requires is not None and not isinstance(requires, str):
+            problems.append("plugin.toml: requires_nova: must be a string")
+        settings_table = manifest.get("settings")
+        if settings_table is not None and not isinstance(settings_table, dict):
+            problems.append("plugin.toml: settings: must be a table")
+        sensitive = manifest.get("sensitive")
+        if sensitive is not None and (
+            not isinstance(sensitive, list)
+            or not all(isinstance(item, str) for item in sensitive)
+        ):
+            problems.append("plugin.toml: sensitive: must be a list of strings")
+        problems.extend(_contribution_problems(manifest))
     plugin_py = path / "plugin.py"
     if not plugin_py.is_file():
         from nova.plugins import bundle as bundle_loader
 
         if not bundle_loader.is_bundle_dir(path):
-            issues.append(("error", "plugin.py is missing and no bundle files found"))
-            return str(name), issues
+            problems.append(
+                "plugin.py: presence: plugin.py is missing and no bundle files found"
+            )
+            return str(name), problems, warnings
+        issues: list[tuple[str, str]] = []
         try:
             ctx, mcp = bundle_loader.load_bundle(path, path.name, issues)
         except Exception as error:
-            issues.append(("error", f"bundle failed to load: {error}"))
-            return str(name), issues
+            problems.append(f"bundle: entry: failed to load: {error}")
+            return str(name), problems, warnings
+        for _level, message in issues:
+            problems.append(f"bundle: entry: {message}")
         if not (
             ctx.agents or ctx.skills or ctx.sections or ctx.tools or ctx.hooks or mcp
         ):
-            issues.append(("warning", "bundle declared nothing"))
-        return str(name), issues
-    module_name = (
-        f"_nova_plugin_validate_{re.sub(r'\\W', '_', path.name)}_{uuid.uuid4().hex[:8]}"
-    )
-    spec = importlib.util.spec_from_file_location(module_name, plugin_py)
-    if spec is None or spec.loader is None:
-        issues.append(("error", "plugin.py could not be loaded"))
-        return str(name), issues
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
+            warnings.append("bundle: entry: bundle declared nothing")
+        return str(name), problems, warnings
     try:
-        try:
-            spec.loader.exec_module(module)
-        except Exception as error:
-            issues.append(("error", f"plugin.py failed to load: {error}"))
-            return str(name), issues
-        register = getattr(module, "register", None)
-        if not callable(register):
-            issues.append(("error", "plugin.py has no callable 'register'"))
-            return str(name), issues
-        from nova.plugins import PluginContext
-
-        ctx = PluginContext()
-        try:
-            register(ctx)
-        except Exception as error:
-            issues.append(("error", f"register() raised {error!r}"))
-            return str(name), issues
-        try:
-            for agent in ctx.agents:
-                if not isinstance(agent.key, str) or not agent.key.strip():
-                    issues.append(("error", "agent: 'key' must be a non-empty string"))
-                if agent.posture not in _VALID_POSTURES:
-                    issues.append(
-                        (
-                            "error",
-                            f"agent {agent.key!r}: posture must be full|read_only",
-                        )
-                    )
-                if agent.mode not in ("primary", "subagent"):
-                    issues.append(
-                        (
-                            "error",
-                            f"agent {agent.key!r}: mode must be primary|subagent",
-                        )
-                    )
-            for tool in ctx.tools:
-                if not isinstance(tool.name, str) or not tool.name.strip():
-                    issues.append(("error", "tool: 'name' must be a non-empty string"))
-                if (
-                    not isinstance(tool.description, str)
-                    or not tool.description.strip()
-                ):
-                    issues.append(
-                        (
-                            "error",
-                            f"tool {tool.name!r}: 'description' must be non-empty",
-                        )
-                    )
-                if not callable(tool.func):
-                    issues.append(
-                        ("error", f"tool {tool.name!r}: 'func' is not callable")
-                    )
-                schema = tool.params_schema
-                if schema is not None and (
-                    not isinstance(schema, dict) or schema.get("type") != "object"
-                ):
-                    issues.append(
-                        (
-                            "error",
-                            f"tool {tool.name!r}: 'params_schema' must be an object schema",
-                        )
-                    )
-            for hook in ctx.hooks:
-                if hook.event not in _VALID_HOOK_EVENTS:
-                    issues.append(
-                        (
-                            "error",
-                            f"hook: event must be one of {list(_VALID_HOOK_EVENTS)}",
-                        )
-                    )
-                if not isinstance(hook.match, str) or not hook.match.strip():
-                    issues.append(("error", "hook: 'match' must be a non-empty string"))
-                if inspect.iscoroutinefunction(hook.func):
-                    issues.append(
-                        ("error", f"hook {hook.match!r}: 'func' must be sync")
-                    )
-            if not (ctx.agents or ctx.skills or ctx.sections or ctx.tools or ctx.hooks):
-                issues.append(("warning", "register() declared nothing"))
-        except Exception as error:
-            issues.append(("error", f"invalid spec: {error}"))
-    finally:
-        sys.modules.pop(module_name, None)
-    return str(name), issues
+        source = plugin_py.read_text(encoding="utf-8")
+    except OSError as error:
+        problems.append(f"plugin.py: presence: cannot read plugin.py: {error}")
+        return str(name), problems, warnings
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as error:
+        problems.append(f"plugin.py: register: syntax error: {error.msg}")
+        return str(name), problems, warnings
+    if not any(
+        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "register"
+        for node in tree.body
+    ):
+        problems.append("plugin.py: register: no top-level register(ctx) function")
+    return str(name), problems, warnings
 
 
 async def validate_plugins(
@@ -846,7 +920,12 @@ async def validate_plugins(
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
-    """Validate one plugin (by name or path) or every installed plugin.
+    """Statically validate one plugin (by name or path) or every installed one.
+
+    The manifest and its ``[[contributions.ui]]`` entries are checked from
+    TOML, and ``plugin.py`` is only parsed for shape -- it is never imported
+    or executed. Each problem prints as one ``<file>: <field>: <reason>``
+    line.
 
     Args:
         target: Plugin name, filesystem path, or None for all installed.
@@ -884,15 +963,245 @@ async def validate_plugins(
             dirs = [plugin_dir]
     failed = False
     for plugin_dir in dirs:
-        name, issues = _validate_plugin_dir(plugin_dir)
-        if any(level == "error" for level, _ in issues):
+        name, problems, warnings = _validate_plugin_dir(plugin_dir)
+        if problems:
             out.write(f"FAIL {name}\n")
             failed = True
         else:
-            out.write(f"PASS {name}\n")
-        for level, message in issues:
-            out.write(f"  {level}: {message}\n")
+            out.write(f"PASS {name}: valid\n")
+        for line in problems:
+            out.write(f"{line}\n")
+        for line in warnings:
+            out.write(f"warning: {line}\n")
     return EXIT_ERROR if failed else EXIT_OK
+
+
+async def doctor_plugins(
+    settings: Settings,
+    *,
+    out: TextIO | None = None,
+    err: TextIO | None = None,
+) -> int:
+    """Print per-plugin diagnostics after an in-process load; always exit 0.
+
+    Reports loaded plugins, skipped/disabled entries with reasons, duplicate
+    agent conflicts, duplicate routes dropped at seed time, and
+    adoptable-pure-overlay hints. Diagnostic only: nothing is modified.
+
+    Args:
+        settings: Runtime settings, normally from ``get_settings()``.
+        out: Stream to write to, defaults to stdout.
+        err: Stream for failures, defaults to stderr.
+
+    Returns:
+        Always ``0``.
+    """
+    del err
+    out = out or sys.stdout
+    from nova.plugins import manager as plugin_manager
+
+    plugin_manager._reset_for_tests()
+    try:
+        await plugin_manager.ensure_plugins_loaded()
+    except Exception as error:  # diagnostic tool: report, never fail
+        out.write(f"plugin load failed: {error}\n")
+        return EXIT_OK
+    manager = plugin_manager.get_shared()
+    status = manager.status()
+    root = _plugins_root(settings)
+    names_by_dir: dict[str, str] = {}
+    if root.is_dir():
+        for entry in sorted(root.iterdir()):
+            if entry.is_dir() and not entry.name.startswith("."):
+                manifest = _read_manifest(entry / "plugin.toml")
+                raw = manifest.get("name") if manifest else None
+                names_by_dir[entry.name] = (
+                    raw if isinstance(raw, str) and raw.strip() else entry.name
+                )
+    if not status and not names_by_dir:
+        out.write("no plugins installed\n")
+        out.write("doctor: healthy (nothing loaded, nothing skipped)\n")
+        return EXIT_OK
+    out.write("Loaded:\n")
+    if status:
+        for plugin_name in sorted(status):
+            info = status[plugin_name]
+            out.write(
+                f"  {plugin_name}: agents={info.get('agents')} "
+                f"skills={info.get('skills')} tools={info.get('tools')}\n"
+            )
+    else:
+        out.write("  (none)\n")
+    from nova.plugins import bundle as bundle_loader
+    from nova.plugins.manager import _disabled_plugins
+
+    disabled = _disabled_plugins(settings)
+    skipped: list[str] = []
+    for dir_name in sorted(names_by_dir):
+        plugin_name = names_by_dir[dir_name]
+        if plugin_name in status:
+            continue
+        entry = root / dir_name
+        manifest = _read_manifest(entry / "plugin.toml")
+        if plugin_name in disabled:
+            reason = "disabled (listed in disabled_plugins)"
+        elif manifest is None:
+            reason = "skipped: plugin.toml missing or invalid"
+        elif manifest.get("enabled") is False:
+            reason = "disabled (manifest enabled = false)"
+        elif not (entry / "plugin.py").is_file() and not bundle_loader.is_bundle_dir(
+            entry
+        ):
+            reason = "skipped: plugin.py is missing and no bundle files found"
+        else:
+            reason = (
+                "not loaded (load failed; a running server keeps its "
+                "last-good registrations)"
+            )
+        skipped.append(f"  {plugin_name}: {reason}")
+    out.write("Skipped/disabled:\n")
+    out.write("\n".join(skipped) + "\n" if skipped else "  (none)\n")
+    out.write("Conflicts:\n")
+    conflict_lines: list[str] = []
+    for conflict in manager.agent_conflicts():
+        losers = ", ".join(conflict.get("losers", []))  # type: ignore[arg-type]
+        conflict_lines.append(
+            f"  agent conflict: key={conflict.get('key')} "
+            f"winner={conflict.get('winner')} losers={losers or '-'}"
+        )
+    dropped_routes: list[str] = []
+    for plugin_name in sorted(status):
+        snapshot = getattr(manager, "_previous_plugins", {}).get(plugin_name)
+        if snapshot is None:
+            continue
+        seen: set[tuple[str, str]] = set()
+        reported: set[tuple[str, str]] = set()
+        for route in snapshot.ctx.routes:
+            identity = (route.method, route.path)
+            if identity in seen and identity not in reported:
+                reported.add(identity)
+                dropped_routes.append(
+                    f"{plugin_name}: duplicate route dropped: "
+                    f"{route.method} {route.path}"
+                )
+            seen.add(identity)
+    conflict_lines.extend(f"  {line}" for line in dropped_routes)
+    out.write("\n".join(conflict_lines) + "\n" if conflict_lines else "  (none)\n")
+    out.write("Hints:\n")
+    hint_lines = [
+        f"  adoptable-pure-overlay: key={hint.get('key')} "
+        f"plugin={hint.get('plugin')} (user overlay still equals the seed; "
+        "safe to adopt as-is)"
+        for hint in manager.adoptable_pure_overlays()
+    ]
+    out.write("\n".join(hint_lines) + "\n" if hint_lines else "  (none)\n")
+    out.write("doctor: done (diagnostic only, exit 0)\n")
+    return EXIT_OK
+
+
+_SCAFFOLD_PLUGIN_PY = '''"""Example panel plugin: a tiny in-memory item list.
+
+Install with ``nova plugins install <dir>`` or copy this directory into
+``$NOVA_HOME/plugins/<name>/``, then restart Nova and open a new session;
+the panel appears in the GUI right panel and the TUI sidebar.
+"""
+
+from nova.plugins import AgentSpec, PluginContext
+
+_ITEMS: list[dict[str, object]] = [
+    {"id": "1", "title": "First item", "done": False},
+    {"id": "2", "title": "Second item", "done": False},
+]
+
+
+def register(ctx):
+    """Register a memory agent, two routes, and a side-panel list."""
+    # Memory agent: lives in the plugin, no seeded file is written. The
+    # ``model`` field is "providerID/modelID"; drop it (or set None) to
+    # inherit the session model.
+    ctx.register_agent(
+        AgentSpec(
+            key="__NAME__-helper",
+            name="__NAME__ helper",
+            description="Example memory agent from the scaffold",
+            posture="read_only",
+            identity_md="# __NAME__ helper\\nYou help with the example items.",
+            model="provider/model-id",
+        )
+    )
+
+    def list_items(request):
+        return {"items": list(_ITEMS)}
+
+    def mark_done(request):
+        item_id = str(request.path_params.get("item_id", ""))
+        for item in _ITEMS:
+            if item["id"] == item_id:
+                item["done"] = True
+        # Retained frame: the panel re-fetches GET /items on this kind
+        # (see ``refresh_on`` in the panel data below).
+        ctx.publish_plugin("items-changed", {"item_id": item_id}, retained=True)
+        return {"item_id": item_id, "done": True}
+
+    ctx.register_route("GET", "/items", list_items)
+    ctx.register_route("POST", "/items/{item_id}/done", mark_done)
+    ctx.register_ui_panel(
+        client="both",
+        slot="side-panel",
+        kind="list",
+        panel_id="items",
+        order=10,
+        data={"route": "/items", "refresh_on": "items-changed"},
+        actions=[
+            {
+                "id": "done",
+                "label": "Mark done",
+                "route": "/items/{item_id}/done",
+                "method": "POST",
+                "scope": "item",
+            }
+        ],
+    )
+'''
+
+_SCAFFOLD_TEST_PY = '''"""Smoke test: load this scaffold via PluginManager from a tmp home."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shutil
+import tempfile
+from pathlib import Path
+
+
+def test_scaffold_loads_contributions_and_routes() -> None:
+    src = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp)
+        dest = home / "plugins" / src.name
+        shutil.copytree(
+            src, dest, ignore=shutil.ignore_patterns("tests", "__pycache__")
+        )
+        os.environ["NOVA_HOME"] = str(home)
+        from nova.settings import get_settings
+
+        get_settings.cache_clear()
+        from nova.plugins import manager
+
+        manager.PluginManager._instance = None
+        asyncio.run(manager.ensure_plugins_loaded())
+        mgr = manager.PluginManager.get_shared()
+        panels = {item["id"] for item in mgr.contributions()}
+        routes = {(r["method"], r["path"]) for r in mgr.routes()}
+        agents = {a["key"] for a in mgr.memory_agents()}
+        manager.PluginManager._instance = None
+        get_settings.cache_clear()
+    assert "items" in panels
+    assert ("GET", "/items") in routes
+    assert ("POST", "/items/{item_id}/done") in routes
+    assert agents  # the example memory agent registered
+'''
 
 
 async def new_plugin(
@@ -904,13 +1213,22 @@ async def new_plugin(
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
-    """Scaffold a minimal plugin and return the process exit code.
+    """Scaffold a runnable panel plugin and return the process exit code.
+
+    The scaffold ships a ``plugin.toml`` with a ``[[contributions.ui]]``
+    side-panel list example, a ``plugin.py`` registering a memory agent,
+    ``GET /items`` / ``POST /items/{item_id}/done`` routes and a
+    ``register_ui_panel`` panel that refreshes on the retained
+    ``items-changed`` frame published by the POST handler, a skills
+    placeholder, and a self-contained example test under ``tests/``.
 
     Args:
         name: Plugin name (``[a-z0-9][a-z0-9_-]*``).
         settings: Unused; kept so every plugin command takes settings.
-        directory: Destination directory, default ``./<name>``.
-        force: Replace an existing destination directory.
+        directory: Destination directory, default ``./<name>`` (pass
+            ``--dir $NOVA_HOME/plugins/<name>`` to scaffold in place).
+        force: Replace an existing destination directory. Without it an
+            existing directory is refused.
     """
     del settings
     out = out or sys.stdout
@@ -921,29 +1239,57 @@ async def new_plugin(
     dest = Path(directory).expanduser() if directory is not None else Path.cwd() / name
     if dest.exists():
         if not force:
-            err.write(f"new: {dest} exists; re-run with --force\n")
+            err.write(f"new: {dest} exists; refusing to overwrite (use --force)\n")
             return EXIT_ERROR
         shutil.rmtree(dest, ignore_errors=True)
     # Built without a version literal: tests/test_version_consistency.py reserves
     # quoted x.y.z strings in nova/ for the package version.
     scaffold_version = ".".join(("0", "1", "0"))
-    manifest = f'name = "{name}"\nversion = "{scaffold_version}"\nenabled = true\n'
-    module = (
-        "from nova.plugins import PluginContext, PromptSection\n"
+    manifest = (
+        f'name = "{name}"\n'
+        f'version = "{scaffold_version}"\n'
+        "enabled = true\n"
         "\n"
+        "# Declarative panel descriptor; the manifest wins over a\n"
+        "# register_ui_panel() call with the same id (see plugin.py).\n"
+        "[[contributions.ui]]\n"
+        'id = "items"\n'
+        'client = "both"\n'
+        'slot = "side-panel"\n'
+        'kind = "list"\n'
+        "order = 10\n"
         "\n"
-        "def register(ctx: PluginContext) -> None:\n"
-        "    # Example prompt section; replace it with your own content.\n"
-        "    ctx.register_prompt_section(\n"
-        '        PromptSection(slot="after_identity", markdown="Be concise.")\n'
-        "    )\n"
+        "[contributions.ui.data]\n"
+        'route = "/items"\n'
+        'refresh_on = "items-changed"\n'
+        "\n"
+        "[[contributions.ui.actions]]\n"
+        'id = "done"\n'
+        'label = "Mark done"\n'
+        'route = "/items/{item_id}/done"\n'
+        'method = "POST"\n'
+        'scope = "item"\n'
     )
+    module = _SCAFFOLD_PLUGIN_PY.replace("__NAME__", name)
     skill = f"# {name}\n\nOne sentence explaining what this skill teaches the agent.\n"
-    readme = f"# {name}\n\nA Nova plugin scaffolded with `nova plugins new {name}`.\n"
+    readme = (
+        f"# {name}\n\n"
+        f"A Nova panel plugin scaffolded with `nova plugins new {name}`.\n\n"
+        "It registers a memory agent, `GET /items` and\n"
+        "`POST /items/{item_id}/done` routes, and a `list` panel in the\n"
+        "`side-panel` slot (GUI right panel / TUI sidebar). The POST handler\n"
+        "publishes a retained `items-changed` frame so the panel refreshes.\n\n"
+        "```bash\n"
+        f"nova plugins validate {name}   # static check, plugin.py is not imported\n"
+        "nova plugins doctor            # load diagnostics and hints\n"
+        "pytest tests/                  # example PluginManager smoke test\n"
+        "```\n"
+    )
     files = {
         "plugin.toml": manifest,
         "plugin.py": module,
         f"skills/{name}/SKILL.md": skill,
+        "tests/test_plugin.py": _SCAFFOLD_TEST_PY,
         "README.md": readme,
     }
     try:

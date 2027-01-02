@@ -128,11 +128,12 @@ async def test_validate_bad_manifest(_ext_env: Path) -> None:
     out = io.StringIO()
     assert await plugins_cli.validate_plugins("bad", settings, out=out) != 0
     assert "FAIL bad" in out.getvalue()
-    assert "error" in out.getvalue()
+    assert "plugin.toml: name:" in out.getvalue()
 
 
 @pytest.mark.asyncio
-async def test_validate_register_raises(_ext_env: Path) -> None:
+async def test_validate_does_not_execute_register(_ext_env: Path) -> None:
+    # validate is static: a register() that would raise is never called.
     settings = get_settings()
     _write_plugin(
         settings.home / "plugins",
@@ -141,13 +142,14 @@ async def test_validate_register_raises(_ext_env: Path) -> None:
         RAISING_PY,
     )
     out = io.StringIO()
-    assert await plugins_cli.validate_plugins("oops", settings, out=out) != 0
-    assert "FAIL oops" in out.getvalue()
-    assert "boom" in out.getvalue()
+    assert await plugins_cli.validate_plugins("oops", settings, out=out) == 0
+    assert "PASS oops" in out.getvalue()
 
 
 @pytest.mark.asyncio
-async def test_validate_bad_tool(_ext_env: Path) -> None:
+async def test_validate_is_static_for_tool_specs(_ext_env: Path) -> None:
+    # Static shape check only: bad ToolSpec values are caught at load time,
+    # not by executing plugin.py during validate.
     settings = get_settings()
     _write_plugin(
         settings.home / "plugins",
@@ -156,9 +158,25 @@ async def test_validate_bad_tool(_ext_env: Path) -> None:
         BAD_TOOL_PY,
     )
     out = io.StringIO()
-    assert await plugins_cli.validate_plugins("tools", settings, out=out) != 0
-    assert "FAIL tools" in out.getvalue()
-    assert "error" in out.getvalue()
+    # By path: a bare "tools" would resolve to ./tools in the repo root.
+    target = settings.home / "plugins" / "tools"
+    assert await plugins_cli.validate_plugins(str(target), settings, out=out) == 0
+    assert "PASS tools" in out.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_validate_missing_register_function(_ext_env: Path) -> None:
+    settings = get_settings()
+    _write_plugin(
+        settings.home / "plugins",
+        "noreg",
+        'name = "noreg"\nversion = "1.0"\n',
+        "VALUE = 1\n",
+    )
+    out = io.StringIO()
+    assert await plugins_cli.validate_plugins("noreg", settings, out=out) != 0
+    assert "FAIL noreg" in out.getvalue()
+    assert "plugin.py: register:" in out.getvalue()
 
 
 @pytest.mark.asyncio

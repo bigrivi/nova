@@ -378,9 +378,11 @@ Caching behavior to know about:
 
 Plugins run in-process with no sandbox, no signature check, and no
 marketplace. Installing a plugin means trusting its code the way you trust
-your own. The capability scan used by `install` and `validate` imports
+your own. The capability scan used by `install` imports
 `plugin.py` and calls `register()` in the CLI process before consent is
 requested, so `--consent` records review rather than preventing execution.
+`validate` is the exception: it is purely static and never imports
+`plugin.py`.
 See [Security Model](advanced/security.md) for the surrounding
 guarantees and their limits.
 
@@ -396,8 +398,9 @@ nova plugins remove <name> --keep-agents   # --keep-db is kept as an alias
 nova plugins reload                        # verify plugins load (a running server still needs a restart)
 nova plugins disable <name> [--scope user|project]  # add to disabled_plugins (default: user scope)
 nova plugins enable <name> [--scope user|project]    # remove from disabled_plugins
-nova plugins validate [name|path]          # check manifest, import, register, specs
-nova plugins new <name> [--force]          # scaffold plugin.toml / plugin.py / skills/<name>/SKILL.md / README.md
+nova plugins validate [name|path]          # static check: manifest + [[contributions.ui]]; plugin.py is not imported
+nova plugins doctor                        # load diagnostics: conflicts, dropped routes, adoptable hints (always exit 0)
+nova plugins new <name> [--dir <path>] [--force]  # scaffold a runnable panel plugin (refuses an existing dir without --force)
 ```
 
 `install` copies the given directory into `$NOVA_HOME/plugins/<name>/`.
@@ -422,10 +425,109 @@ When the project file contains the `disabled_plugins` key (even an empty
 list), it overrides the user-level list; otherwise the user-level list
 applies -- so a project can re-enable a user-disabled plugin by keeping its
 own `disabled_plugins` list without that plugin (for example an empty list).
-`validate` checks the manifest fields, that `plugin.py`
-imports, that `register` is callable, and that agent/tool/hook specs are
-legal (or, for a bundle, that it loads), printing PASS/FAIL. `new` generates a minimal plugin scaffold;
-`--force` overwrites an existing directory.
+`validate` statically checks the manifest fields and every
+`[[contributions.ui]]` entry (required `id`/`slot`/`kind`, known slots and
+kinds, plugin-relative routes, action shapes, JSON-serializable `props`)
+and that `plugin.py` defines a top-level `register` -- it never imports or
+executes plugin code; each problem prints as one
+`<file>: <field>: <reason>` line. `doctor` loads the plugins in-process
+and reports conflicts, dropped duplicate routes, and adoptable-overlay
+hints. `new` scaffolds a runnable panel plugin (see the tutorial below);
+without `--force` it refuses an existing directory.
+
+## Tutorial: build a panel plugin from scratch {#tutorial}
+
+Scaffold a runnable plugin, then shape it into yours:
+
+```bash
+nova plugins new example-todo --dir ~/.nova/plugins/example-todo
+# without --dir it scaffolds ./<name>; an existing directory is refused
+nova plugins validate example-todo   # static check, plugin.py is not imported
+nova plugins doctor                  # in-process load diagnostics (exit 0)
+```
+
+### 1. Manifest
+
+`plugin.toml` carries identity plus a declarative panel descriptor. The
+manifest wins over a `register_ui_panel()` call with the same `id`:
+
+```toml
+name = "example-todo"
+version = "0.1.0"
+enabled = true
+
+[[contributions.ui]]
+id = "items"
+client = "both"
+slot = "side-panel"
+kind = "list"
+order = 10
+
+[contributions.ui.data]
+route = "/items"
+refresh_on = "items-changed"
+
+[[contributions.ui.actions]]
+id = "done"
+label = "Mark done"
+route = "/items/{item_id}/done"
+method = "POST"
+scope = "item"
+```
+
+### 2. register(): agent, routes, panel
+
+`plugin.py` registers a memory agent (its `model` is
+`"providerID/modelID"`), the routes the panel fetches, and the panel
+itself. The POST handler publishes a retained frame so the panel
+re-fetches on `items-changed`:
+
+```python
+def register(ctx):
+    ctx.register_agent(AgentSpec(
+        key="example-todo-helper", name="example-todo helper",
+        posture="read_only", identity_md="# helper\n...",
+        model="provider/model-id",
+    ))
+
+    def list_items(request):
+        return {"items": list_items_state}
+
+    def mark_done(request):
+        item_id = request.path_params.get("item_id", "")
+        ...
+        ctx.publish_plugin("items-changed", {"item_id": item_id}, retained=True)
+        return {"item_id": item_id, "done": True}
+
+    ctx.register_route("GET", "/items", list_items)
+    ctx.register_route("POST", "/items/{item_id}/done", mark_done)
+    ctx.register_ui_panel(
+        client="both", slot="side-panel", kind="list", panel_id="items",
+        order=10,
+        data={"route": "/items", "refresh_on": "items-changed"},
+        actions=[{"id": "done", "label": "Mark done",
+                  "route": "/items/{item_id}/done",
+                  "method": "POST", "scope": "item"}],
+    )
+```
+
+### 3. See the panel
+
+Restart Nova and open a new session. The logical `side-panel` slot maps
+to `gui-right-panel` in the GUI and `sidebar-panel` in the TUI, so one
+registration serves both. The scaffold ships `tests/test_plugin.py`, a
+self-contained example that loads the plugin through `PluginManager`
+from a tmp home and asserts the contributions, routes, and agent.
+
+### 4. Check before you ship
+
+`validate` catches manifest/descriptor mistakes (unknown slot or kind,
+an absolute-URL route, a bad action method) as
+`<file>: <field>: <reason>` lines without executing your code. `doctor`
+then loads everything in-process and groups what a running server would
+report: skipped/disabled plugins, duplicate-agent conflicts, duplicate
+routes dropped, and `adoptable-pure-overlay` hints for hand-kept seed
+files whose body was never edited.
 
 ## Uninstall and the sidecar
 
