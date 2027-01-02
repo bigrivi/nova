@@ -212,6 +212,108 @@ def register(ctx):
   `workspace_dir="")`：`session_id` 是调用方会话，`workspace_dir` 是其生效
   工作目录；没有绑定会话时两者为空。
 
+## 插件系统 v2（已批准设计，分阶段落地） {#plugin-system-v2}
+
+状态：已批准的设计，**尚未实现**。本节内容均为规划项；本节之后（及之前）
+各节描述的是现行（v1）行为，两者不一致时以现行章节为准。
+
+### 方向与命名（规划）
+
+- 三个界面：`server`、`tui`、`gui`。Web 与桌面端共用**同一个** `gui`
+  前端与子包；十一个 `web` 命名界面退役。
+- 一个插件包 = 一份清单（`plugin.toml`）加按界面划分的入口段
+  `[entrypoints]`（`server` / `tui` / `gui`，默认 `server = "plugin.py"`）。
+- JSON 只作传输格式——contributions 描述符、跨客户端 options、SSE 插件帧——
+  不按界面拆文件。
+
+已否决的备选：
+
+| 备选 | 否决原因 |
+|---|---|
+| 按界面拆 JSON 文件 | 发现机制碎片化，一个包的身份会被拆散到多个文件 |
+| OpenCode 式 npm `exports` 多入口 | 需要预构建 CJS；Nova 没有 npm 分发链 |
+| 插件自有独立模型配置文件 | 所有者决定：`IDENTITY.md` overlay 保持唯一的编辑权威 |
+
+### 内存 agent 与优先级（规划）
+
+`AgentSpec` 成为模板；用户文件是 overlay 且永远优先。
+优先级：`builtin < plugin (memory) < user-file < project`。
+
+- `AgentSpec` 新增字段：`model`（`"providerID/modelID"`，须校验）、
+  `reasoning_effort`、`hidden`。
+- `source_path` 哨兵：`memory://<plugin>/<key>`；内存 agent 的
+  `identity_dir` 可为 null。
+- SOUL/USER/MEMORY 读取顺序：overlay > bundle > 空——绝不回退到 `main`
+  的文件。
+- 迁移：seed 文件与 seed 原文相同则删除（由内存 agent 接管）；被手工改过
+  的 seed 文件被收养为用户 overlay（例如手工改过 model 的 orchestrator）。
+- 禁用语义变化：disable 后内存 agent 消失；被收养的 overlay 在 disable /
+  remove 后仍保留。
+- Agents API：插件（内存）agent 只读；`PATCH` 改为创建 overlay 文件，
+  不直接编辑插件 agent。
+- Session pin 规则：只有 spec 指纹变化时，内存来源才覆盖已 pin 的 agent，
+  加载时不覆盖。
+
+### Contributions 与信任（规划）
+
+- `GET /api/plugins/contributions` 返回描述符：清单
+  `[[contributions.ui]]` 与 `register_ui_panel()` 注册合并，id 重复时清单
+  优先。敏感设置永不下发。
+- Phase 1–3：只提供描述符 + 宿主组件目录。`kind` 必须属于封闭目录，
+  server 端校验通过后 client 再校验一次；未知 kind 一律拒绝并记录日志。
+  **`gui` 不做插件代码的动态 import。**
+- 信任声明：插件是受信任的本地代码。`gui` 的描述符是数据，不是代码。
+  未来任何按界面加载代码的入口（Phase 4）都是单独的显式 opt-in——
+  `gui` 默认永不开启。
+- TUI 保持现有的动态 import（同机信任，现行行为）。发现机制统一：
+  contributions 端点 / manager 状态成为唯一的发现来源；`tui.json` 路径
+  列表先作一个版本的兼容回退，再移除（规划中，未完成）。
+
+### SDK 打包（规划）
+
+`@nova/gui-sdk` 与 `@nova/tui-sdk` 放在**本仓库内**，作为
+`packages/gui-sdk/` 与 `packages/tui-sdk/`——与 `frontend/`、`tui/` 平级的
+顶层包，与现有布局一致（当前没有根级 npm/bun workspace）。两包与宿主
+lockstep 版本，**不**拆独立仓库：slot/store/`SessionFrame` 形状会随宿主
+版本变化，独立仓库必然漂移（与 OpenCode 单体仓库内的 `@opencode/plugin`
+同一模式）。插件子包 import SDK 的类型与基础组件；SDK 可用本身不等于
+允许浏览器执行代码。
+
+### Slots（规划）
+
+- `gui-right-panel`——`thread.tsx` 布局中新加的右侧区域（窄屏降级为
+  drawer/overlay）——是插件面板的**默认** slot。composer 上方保持宿主
+  专属（`QueuedPromptsStrip` 等）。
+- TUI：`sidebar-panel` 与 `composer-above`。`plugin-screen`、
+  `setting-section`、`statusline-item` 在后续阶段。
+- 冲突语义：面板按 `order` 升序、同级按插件 id 字典序堆叠；panel id
+  重复时禁用后注册者并记录日志；`home_logo` 保持 last-wins。
+
+### SSE 插件帧（规划）
+
+帧形状：`{type: "plugin", plugin_id, kind, data, session_id?}`。保留帧以
+`(session, plugin, kind)` 为键合并进 snapshot；session 关闭或插件禁用时
+清理，每 session 上限 32 个 kind（LRU），DETACHED slot 随 slot 过期处理。
+publish 默认只走 retained/background（防洪泛，与 `publish_task` 一致）。
+
+### Server 路由（规划，Phase 3）
+
+单一代理路由 `/api/plugins/{plugin_id}`；handler 在运行时经
+`app.state.context` 解析依赖。重复注册同一路由的插件在加载时被禁用。
+
+### 分阶段落地（规划）
+
+| 阶段 | 范围 |
+|---|---|
+| 0 | 本文档：冻结契约 |
+| 1 | Subagent board MVP：contributions 端点 + `gui-right-panel` + TUI `sidebar-panel`；server 数据面零改动，复用 background task stores |
+| 2 | 内存 agent + 宿主组件目录 + 迁移；开关 `NOVA_PLUGIN_MEMORY_AGENTS`，默认开启，一个版本可回滚 |
+| 3 | 路由、SSE 帧/保留状态、`plugin-screen`、`statusline-item`、发现统一 |
+| 4 | 可选的按界面代码入口（TUI 成本低；`gui` 仅显式 opt-in） |
+
+`requires_nova` 只看 major：`"2"` 表示需要 Phase 2 及以后。未知清单段
+被忽略并告警。
+
 ## 冲突与顺序 {#conflicts-and-order}
 
 这是**当前语义**——Nova 只补缺，不改写内置：

@@ -222,6 +222,120 @@ def register(ctx):
   `workspace_dir` its effective workspace; either is empty when no session is
   bound.
 
+## Plugin system v2 (approved design, phased rollout)
+
+Status: approved design, **not yet implemented**. Everything in this section
+is planned; the sections after it (and above) describe today's (v1) behaviour
+where they differ.
+
+### Direction and names (planned)
+
+- Three surfaces: `server`, `tui`, `gui`. Web and desktop share **one** `gui`
+  frontend and subpackage; the legacy `web`-named surfaces are retired.
+- One plugin package = one manifest (`plugin.toml`) plus per-surface
+  entrypoint segments under `[entrypoints]` (`server` / `tui` / `gui`;
+  default `server = "plugin.py"`).
+- JSON is wire format only — contributions descriptors, cross-client options,
+  and SSE plugin frames — not per-surface files.
+
+Rejected alternatives:
+
+| Alternative | Why rejected |
+|---|---|
+| Per-surface JSON files | Fragmented discovery; one package would scatter its identity across files |
+| OpenCode-style npm `exports` multi-entry | Requires prebuilt CJS; Nova has no npm distribution chain |
+| Separate plugin-owned model config file | Owner decision: the `IDENTITY.md` overlay stays the editing authority |
+
+### Memory agents and priority (planned)
+
+`AgentSpec` becomes a template; user files are an overlay and always win.
+Priority: `builtin < plugin (memory) < user-file < project`.
+
+- New `AgentSpec` fields: `model` (`"providerID/modelID"`, validated),
+  `reasoning_effort`, `hidden`.
+- `source_path` sentinels: `memory://<plugin>/<key>`; `identity_dir` is
+  nullable for memory agents.
+- SOUL/USER/MEMORY read order: overlay > bundle > empty — never fall back to
+  `main`'s files.
+- Migration: a seeded file still equal to its seed original is deleted (the
+  memory agent takes over); a hand-modified seeded file is adopted as the
+  user overlay (e.g. a hand-edited orchestrator model).
+- Disable semantics change: memory agents disappear on disable; adopted
+  overlays survive disable and remove.
+- Agents API: plugin (memory) agents are read-only; `PATCH` creates an
+  overlay file instead of editing the plugin agent.
+- Session pin rule: a memory source overrides a pinned agent only when the
+  spec fingerprint changes, not on load time.
+
+### Contributions and trust (planned)
+
+- `GET /api/plugins/contributions` returns descriptors: manifest
+  `[[contributions.ui]]` entries merged with `register_ui_panel()`
+  registrations; the manifest wins on a duplicate id. Sensitive settings are
+  never served.
+- Phase 1–3: descriptors plus a host component catalog only. `kind` must be
+  in the closed catalog, validated on the server and re-validated on the
+  client; unknown kinds are rejected and logged. **No dynamic import of
+  plugin code in `gui`.**
+- Trust statement: plugins are trusted local code. `gui` descriptors are
+  data, not code. Any future per-surface code entrypoint (Phase 4) is a
+  separate explicit opt-in — for `gui`, never by default.
+- TUI keeps its existing dynamic import (same-machine trust, current
+  behaviour). Discovery is unified: the contributions endpoint / manager
+  status becomes the single discovery source; the `tui.json` path list
+  becomes a one-version compatibility fallback, then is removed (planned,
+  not done).
+
+### SDK packaging (planned)
+
+`@nova/gui-sdk` and `@nova/tui-sdk` live **in this repo** as
+`packages/gui-sdk/` and `packages/tui-sdk/` — top-level sibling packages
+beside `frontend/` and `tui/`, matching their existing layout (there is no
+root npm/bun workspace today). They are versioned in lockstep with the host,
+**not** separate repos: slot/store/`SessionFrame` shapes change with host
+releases and independent repos would drift (the same model as
+`@opencode/plugin` inside the OpenCode monorepo). Plugin subpackages import
+SDK types and primitives; SDK availability does not by itself enable browser
+code execution.
+
+### Slots (planned)
+
+- `gui-right-panel` — a new right-side region in the `thread.tsx` layout
+  (narrow screens degrade to a drawer/overlay) — is the **default** plugin
+  panel slot. Above-composer stays host-only (`QueuedPromptsStrip` etc.).
+- TUI: `sidebar-panel` and `composer-above`. `plugin-screen`,
+  `setting-section`, and `statusline-item` come in later phases.
+- Conflict semantics: panels stack by `order` ascending, then plugin id
+  lexicographically; a duplicate panel id disables the later registration
+  and logs it; `home_logo` keeps last-wins.
+
+### SSE plugin frames (planned)
+
+Frame shape: `{type: "plugin", plugin_id, kind, data, session_id?}`.
+Retained frames are keyed `(session, plugin, kind)` and merged into the
+snapshot; they are cleaned up on session close or plugin disable, capped at
+32 kinds per session (LRU), and DETACHED slots follow slot expiry. Publish
+defaults to retained/background only (anti-flood, mirroring `publish_task`).
+
+### Server routes (planned, Phase 3)
+
+A single proxy router at `/api/plugins/{plugin_id}`; handlers resolve
+dependencies via `app.state.context` at runtime. Registering a duplicate
+route disables the plugin at load.
+
+### Phased rollout (planned)
+
+| Phase | Scope |
+|---|---|
+| 0 | This document: freeze the contract |
+| 1 | Subagent board MVP: contributions endpoint + `gui-right-panel` + TUI `sidebar-panel`; zero server data-plane change, reuses background task stores |
+| 2 | Memory agents + host component catalog + migration; flag `NOVA_PLUGIN_MEMORY_AGENTS`, default on, one-version rollback |
+| 3 | Routes, SSE frames/retained state, `plugin-screen`, `statusline-item`, discovery unification |
+| 4 | Optional per-surface code entrypoints (TUI cheap; `gui` only on explicit opt-in) |
+
+`requires_nova` is major-only: `"2"` means Phase 2 or later. Unknown
+manifest sections are ignored with a warning.
+
 ## Conflicts and order
 
 This is the current semantics -- Nova fills gaps, it never rewrites built-ins:
