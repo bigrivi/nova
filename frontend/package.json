@@ -15,6 +15,7 @@
     "@assistant-ui/react": "0.15.16",
     "@assistant-ui/react-markdown": "^0.14.12",
     "@fontsource-variable/geist": "^5.2.8",
+    "@nova/gui-sdk": "file:../packages/gui-sdk",
     "@tailwindcss/vite": "^4.2.4",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

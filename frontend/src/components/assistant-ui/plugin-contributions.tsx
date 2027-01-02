@@ -1,5 +1,6 @@
 "use client";
 
+import { GUI_RIGHT_PANEL_SLOT } from "@nova/gui-sdk";
 import {
     CheckCircle2Icon,
     Loader2Icon,
@@ -160,7 +161,7 @@ export function PluginContributionsPanel() {
                 .filter(
                     (item) =>
                         (item.client === "both" || item.client === "gui") &&
-                        item.slot === "gui-right-panel" &&
+                        item.slot === GUI_RIGHT_PANEL_SLOT &&
                         item.kind === "task-board",
                 )
                 .sort((a, b) => a.order - b.order),

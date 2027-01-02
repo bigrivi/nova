@@ -4,6 +4,10 @@
  *  survive parsing: client both|tui, a known panel slot, and the built-in
  *  "task-board" kind; everything else is skipped silently.
  */
+import {
+    TUI_COMPOSER_ABOVE_SLOT,
+    TUI_SIDEBAR_PANEL_SLOT,
+} from "@nova/tui-sdk";
 import { createElement } from "react";
 
 import { request } from "../api/client.ts";
@@ -20,7 +24,10 @@ export type PluginContribution = {
     props: Record<string, unknown>;
 };
 
-const PANEL_SLOTS = new Set<string>(["sidebar-panel", "composer-above"]);
+const PANEL_SLOTS = new Set<string>([
+    TUI_SIDEBAR_PANEL_SLOT,
+    TUI_COMPOSER_ABOVE_SLOT,
+]);
 const TUI_CLIENTS = new Set<string>(["both", "tui"]);
 
 /** Usable TUI contributions from a raw payload, unknown entries dropped. */
