@@ -24,6 +24,7 @@ import type {
     NovaLoopSetPayload,
     NovaModelUpdateRequest,
     NovaPlan,
+    NovaPluginContribution,
     NovaProject,
     NovaProviderCreateRequest,
     NovaProviderPreset,
@@ -1046,6 +1047,22 @@ export async function getSessionPlan(sessionId: string): Promise<NovaPlan> {
         return (await response.json()) as NovaPlan;
     } catch {
         return { goal: "", steps: [] };
+    }
+}
+
+/** Plugin UI descriptors for host slots; never throws, [] on failure. */
+export async function fetchPluginContributions(): Promise<
+    NovaPluginContribution[]
+> {
+    try {
+        const response = await apiFetch("/api/plugins/contributions");
+        if (!response.ok) {
+            return [];
+        }
+        const payload = (await response.json()) as JsonResponse<NovaPluginContribution>;
+        return Array.isArray(payload.items) ? payload.items : [];
+    } catch {
+        return [];
     }
 }
 

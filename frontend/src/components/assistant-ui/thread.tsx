@@ -18,6 +18,7 @@ import { ComposerShell } from "./composer-shell";
 
 import { CompactionBanner } from "./thread-compaction-banner";
 import { EmptyState } from "./thread-empty-state";
+import { PluginContributionsPanel } from "./plugin-contributions";
 import { ThreadHistoryPagination } from "./thread-history-pagination";
 import { ThreadMessage } from "./thread-message";
 import { ThreadScrollToBottom } from "./thread-scroll-to-bottom";
@@ -168,7 +169,7 @@ export const Thread: FC<ThreadProps> = ({
 
     return (
         <ThreadPrimitive.Root
-            className="aui-root aui-thread-root @container relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background"
+            className="aui-root aui-thread-root @container relative flex h-full min-h-0 flex-1 flex-row overflow-hidden bg-background"
             style={{
                 ["--thread-max-width" as string]: "48rem",
                 ["--composer-radius" as string]: "20px",
@@ -184,7 +185,7 @@ export const Thread: FC<ThreadProps> = ({
                     autoScroll
                     data-slot="aui_thread-viewport"
                     turnAnchor="bottom"
-                    className="relative flex min-h-0 flex-1 flex-col overflow-y-auto"
+                    className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
                 >
                     <ThreadHistoryPagination />
                     {/* shrink-0 keeps min-h-full from collapsing this column to
@@ -226,6 +227,8 @@ export const Thread: FC<ThreadProps> = ({
                     </div>
                 </ThreadPrimitive.Viewport>
             </AuiIf>
+
+            <PluginContributionsPanel />
         </ThreadPrimitive.Root>
     );
 };

@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { useApp } from "../../context/app.tsx";
 import { useTheme } from "../../context/theme.tsx";
 import { shortenPath } from "../../lib/status-format.ts";
+import { renderPanelSlots } from "../../plugins/registry.ts";
 import { useChatStore } from "../../stores/chat-store.ts";
 import { useTabStore } from "../../stores/tab-store.ts";
 import { WORKSPACE_DIR } from "../../workspace.ts";
@@ -85,6 +86,11 @@ export function Sidebar({
     fullscreen?: boolean;
 } = {}) {
     const theme = useTheme();
+    const sessionId = useChatStore((state) => state.sessionId);
+    const panelSlots = renderPanelSlots("sidebar-panel", {
+        theme,
+        sessionId,
+    });
 
     return (
         <box
@@ -107,6 +113,7 @@ export function Sidebar({
                     <TodoPanel />
                     <CompactingPanel />
                     <McpPanel />
+                    {panelSlots}
                 </box>
             </scrollbox>
             <SidebarFooter />

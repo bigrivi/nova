@@ -562,6 +562,17 @@ export type NovaPlan = {
     steps: NovaPlanStep[];
 };
 
+/** One plugin UI descriptor from `GET /api/plugins/contributions`. */
+export type NovaPluginContribution = {
+    plugin: string;
+    id: string;
+    client: "both" | "gui" | "tui";
+    slot: string;
+    order: number;
+    kind: string;
+    props?: Record<string, unknown>;
+};
+
 export type NovaStreamEvent = {
     type: string;
     /** SSE `id:` sequence assigned by the backend stream buffer. Absent when

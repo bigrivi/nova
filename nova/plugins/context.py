@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +49,37 @@ class ToolSpec:
 
 
 @dataclass
+class UiPanelSpec:
+    """One declarative UI panel contribution, served as a descriptor dict.
+
+    ``panel_id`` and ``id`` are two names for the same identifier (manifest
+    entries call it ``id``); they are kept in sync so either spelling works.
+    ``props`` is arbitrary JSON-serializable data (also exposed as ``data``).
+    """
+
+    panel_id: str = ""
+    client: str = "both"
+    slot: str = ""
+    order: int = 100
+    kind: str = ""
+    props: Any = None
+    id: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.panel_id and self.id:
+            self.panel_id = self.id
+        if not self.id and self.panel_id:
+            self.id = self.panel_id
+        if not self.client:
+            self.client = "both"
+
+    @property
+    def data(self) -> Any:
+        """Alias for ``props`` (manifest entries may spell it ``data``)."""
+        return self.props
+
+
+@dataclass
 class HookContext:
     """What a tool hook sees. ``args`` is a copy; mutate via the return value.
 
@@ -85,6 +117,7 @@ class PluginContext:
         self.sections: list[PromptSection] = []
         self.tools: list[ToolSpec] = []
         self.hooks: list[HookSpec] = []
+        self.ui_panels: list[UiPanelSpec] = []
         self.cleanups: list[Callable[..., object]] = []
 
     def register_agent(self, spec: AgentSpec) -> None:
@@ -101,6 +134,71 @@ class PluginContext:
 
     def register_hook(self, spec: HookSpec) -> None:
         self.hooks.append(spec)
+
+    def register_ui_panel(
+        self,
+        client: str | UiPanelSpec = "both",
+        slot: str = "",
+        order: int = 100,
+        kind: str = "",
+        props: Any = None,
+        panel_id: str = "",
+        *,
+        id: str = "",
+        data: Any = None,
+    ) -> UiPanelSpec:
+        """Register a UI panel, validating ``props`` at registration time.
+
+        Accepts either a ready ``UiPanelSpec`` as the first argument or the
+        field values directly: ``register_ui_panel(client, slot, order,
+        kind, props=None, panel_id=...)``. ``id`` aliases ``panel_id`` and
+        ``data`` aliases ``props`` (props wins when both are given).
+
+        Returns:
+            The stored ``UiPanelSpec``.
+
+        Raises:
+            ValueError: when the panel id, slot or kind is missing, when
+                ``order`` is not an int, or when ``props`` is not
+                JSON-serializable.
+        """
+        if isinstance(client, UiPanelSpec):
+            spec = client
+        else:
+            effective_id = panel_id or id
+            if not effective_id:
+                raise ValueError("register_ui_panel requires a panel_id")
+            if not slot:
+                raise ValueError(
+                    f"register_ui_panel panel {effective_id!r} requires a slot"
+                )
+            if not kind:
+                raise ValueError(
+                    f"register_ui_panel panel {effective_id!r} requires a kind"
+                )
+            if isinstance(order, bool) or not isinstance(order, int):
+                raise ValueError(
+                    f"register_ui_panel panel {effective_id!r} requires an "
+                    f"integer order, got {order!r}"
+                )
+            effective_props = props if props is not None else data
+            spec = UiPanelSpec(
+                panel_id=effective_id,
+                client=client or "both",
+                slot=slot,
+                order=order,
+                kind=kind,
+                props=effective_props,
+            )
+        try:
+            json.dumps(spec.props)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"register_ui_panel panel {spec.panel_id or spec.id!r}: "
+                f"props must be JSON-serializable ({exc})"
+            ) from exc
+        self.ui_panels.append(spec)
+        return spec
 
     def on_shutdown(self, callback: Callable[..., object]) -> None:
         self.cleanups.append(callback)

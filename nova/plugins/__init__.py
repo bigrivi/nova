@@ -8,6 +8,7 @@ from nova.plugins.context import (
     PromptSection,
     SkillSpec,
     ToolSpec,
+    UiPanelSpec,
 )
 from nova.plugins.manager import (
     ensure_plugins_loaded,
@@ -24,6 +25,7 @@ __all__ = [
     "PromptSection",
     "SkillSpec",
     "ToolSpec",
+    "UiPanelSpec",
     "ensure_plugins_loaded",
     "get_plugin_marker",
     "get_shared",

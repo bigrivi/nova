@@ -27,10 +27,10 @@ function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-function makeApi(): TuiPluginApi {
+function makeApi(pluginId: string): TuiPluginApi {
     return {
         slots: {
-            register: ({ slots: registrations }) => {
+            register: ({ slots: registrations }, options) => {
                 if (
                     registrations === null ||
                     typeof registrations !== "object"
@@ -45,10 +45,11 @@ function makeApi(): TuiPluginApi {
                             `slots.register: renderer for "${name}" is not a function`,
                         );
                     }
-                    registerSlot(
-                        name as keyof TuiSlotMap,
-                        renderer as never,
-                    );
+                    registerSlot(name as keyof TuiSlotMap, renderer as never, {
+                        pluginId,
+                        id: options?.id,
+                        order: options?.order,
+                    });
                 }
             },
         },
@@ -179,7 +180,7 @@ export async function loadTuiPlugins(
                     "expected a default export { id: string, tui(api, options) }",
                 );
             }
-            await plugin.tui(makeApi(), parsed.options);
+            await plugin.tui(makeApi(plugin.id), parsed.options);
             loaded.push(plugin.id);
         } catch (error: unknown) {
             const problem = `${parsed.path} (${resolved}): ${messageOf(error)}`;

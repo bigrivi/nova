@@ -6,6 +6,7 @@
  */
 import { useTheme } from "../context/theme.tsx";
 import { exitSubagentView } from "../lib/subagent-nav.ts";
+import { renderPanelSlots } from "../plugins/registry.ts";
 import { useApprovalStore } from "../stores/approval-store.ts";
 import { useAskUserStore } from "../stores/ask-user-store.ts";
 import { useChatStore } from "../stores/chat-store.ts";
@@ -141,6 +142,10 @@ export function BottomDock({
             alignItems={launching ? "center" : "stretch"}
         >
             {launching ? <LaunchScreen /> : null}
+            {renderPanelSlots("composer-above", {
+                theme,
+                sessionId: activeSessionId,
+            })}
             <LaunchFrame active={launching}>
                 <Composer
                     onCommand={onCommand}

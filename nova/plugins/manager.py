@@ -24,6 +24,7 @@ from nova.plugins.context import (
     PluginContext,
     PromptSection,
     ToolSpec,
+    UiPanelSpec,
 )
 from nova.settings import Settings, _load_config_payload, get_settings
 
@@ -40,6 +41,105 @@ def _sensitive_keys(manifest: dict[str, object]) -> list[str]:
     if not isinstance(raw, list):
         return []
     return [k for k in raw if isinstance(k, str) and k]
+
+
+def _manifest_ui_panels(
+    manifest: dict[str, object], plugin_name: str
+) -> list[UiPanelSpec]:
+    """Parse ``[[contributions.ui]]`` manifest entries; malformed ones are
+    skipped with a warning so one bad entry never fails the plugin load."""
+    contributions = manifest.get("contributions")
+    if not isinstance(contributions, dict):
+        return []
+    raw = contributions.get("ui")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        log.warning(
+            "Plugin '%s': contributions.ui must be an array of tables; ignoring it",
+            plugin_name,
+        )
+        return []
+    panels: list[UiPanelSpec] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            log.warning(
+                "Plugin '%s': skipping non-table contributions.ui entry %r",
+                plugin_name,
+                entry,
+            )
+            continue
+        panel_id = entry.get("id") or entry.get("panel_id")
+        slot = entry.get("slot")
+        kind = entry.get("kind")
+        if (
+            not isinstance(panel_id, str)
+            or not panel_id.strip()
+            or not isinstance(slot, str)
+            or not slot.strip()
+            or not isinstance(kind, str)
+            or not kind.strip()
+        ):
+            log.warning(
+                "Plugin '%s': skipping contributions.ui entry without id/slot/kind: %r",
+                plugin_name,
+                entry,
+            )
+            continue
+        client = entry.get("client", "both")
+        if not isinstance(client, str) or not client.strip():
+            log.warning(
+                "Plugin '%s': skipping contributions.ui entry %r with "
+                "invalid client %r",
+                plugin_name,
+                panel_id,
+                client,
+            )
+            continue
+        order = entry.get("order", 100)
+        if isinstance(order, bool) or not isinstance(order, int):
+            log.warning(
+                "Plugin '%s': skipping contributions.ui entry %r with invalid order %r",
+                plugin_name,
+                panel_id,
+                order,
+            )
+            continue
+        props: object = entry["props"] if "props" in entry else entry.get("data")
+        try:
+            json.dumps(props)
+        except (TypeError, ValueError):
+            log.warning(
+                "Plugin '%s': skipping contributions.ui entry %r whose "
+                "props are not JSON-serializable",
+                plugin_name,
+                panel_id,
+            )
+            continue
+        panels.append(
+            UiPanelSpec(
+                panel_id=panel_id,
+                client=client,
+                slot=slot,
+                order=order,
+                kind=kind,
+                props=props,
+            )
+        )
+    return panels
+
+
+def _merge_ui_panels(
+    registered: list[UiPanelSpec], manifest_panels: list[UiPanelSpec]
+) -> list[UiPanelSpec]:
+    """Merge register()-collected panels with manifest ones; manifest wins
+    on a duplicate panel id."""
+    merged: dict[str, UiPanelSpec] = {}
+    for spec in registered:
+        merged[spec.panel_id or spec.id] = spec
+    for spec in manifest_panels:
+        merged[spec.panel_id or spec.id] = spec
+    return list(merged.values())
 
 
 def _plugin_options(
@@ -177,6 +277,7 @@ class PluginManager:
         self._hook_specs: list[tuple[str, HookSpec]] = []
         self._cleanups: list[tuple[str, Callable[..., object]]] = []
         self._status: dict[str, dict[str, object]] = {}
+        self._ui_panels: list[tuple[str, UiPanelSpec]] = []
         self._mcp_servers: dict[str, dict] = {}
         self._mcp_sources: dict[str, str] = {}
         self._bundle_plugins: set[str] = set()
@@ -281,6 +382,9 @@ class PluginManager:
                 else:
                     log.warning("Skipping plugin '%s': plugin.py is missing", name)
                     continue
+                ctx.ui_panels = _merge_ui_panels(
+                    list(ctx.ui_panels), _manifest_ui_panels(manifest, name)
+                )
                 contexts[name] = ctx
                 for server, config in bundle_mcp.items():
                     if server in pending_mcp:
@@ -317,6 +421,7 @@ class PluginManager:
         self._hook_specs = []
         self._cleanups = []
         self._status = {}
+        self._ui_panels = []
         self._mcp_servers = pending_mcp
         self._mcp_sources = pending_mcp_sources
         self._bundle_plugins = pending_bundle
@@ -470,6 +575,8 @@ class PluginManager:
             self._hook_specs.append((plugin_name, hook_spec))
         for cleanup in ctx.cleanups:
             self._cleanups.append((plugin_name, cleanup))
+        for panel in ctx.ui_panels:
+            self._ui_panels.append((plugin_name, panel))
         self._status[plugin_name] = {
             "agents": [a.key for a in ctx.agents],
             "skills": [s.name for s in ctx.skills],
@@ -522,6 +629,37 @@ class PluginManager:
 
     def is_bundle_plugin(self, name: str) -> bool:
         return name in self._bundle_plugins
+
+    def contributions(self) -> list[dict[str, object]]:
+        """JSON-serializable UI panel descriptors for loaded (enabled)
+        plugins only. Descriptors only -- plugin options/settings (above
+        all sensitive ones) are never included."""
+        items: list[dict[str, object]] = []
+        for plugin_name, spec in self._ui_panels:
+            props: object = None
+            if spec.props is not None:
+                try:
+                    props = json.loads(json.dumps(spec.props))
+                except (TypeError, ValueError):
+                    log.warning(
+                        "Plugin '%s': skipping panel %r with "
+                        "non-JSON-serializable props",
+                        plugin_name,
+                        spec.panel_id or spec.id,
+                    )
+                    continue
+            items.append(
+                {
+                    "plugin": plugin_name,
+                    "id": spec.panel_id or spec.id,
+                    "client": spec.client or "both",
+                    "slot": spec.slot,
+                    "order": spec.order,
+                    "kind": spec.kind,
+                    "props": props,
+                }
+            )
+        return items
 
     def status(self) -> dict[str, dict[str, object]]:
         return {name: dict(info) for name, info in self._status.items()}

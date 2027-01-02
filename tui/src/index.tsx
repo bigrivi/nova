@@ -18,6 +18,10 @@ import {
     flushComposerDrafts,
     hydrateComposerDrafts,
 } from "./lib/composer-drafts.ts";
+import {
+    getPluginContributions,
+    registerPluginContributions,
+} from "./lib/contributions.ts";
 import { loadTuiPlugins } from "./plugins/loader.ts";
 import { disposeTuiPlugins } from "./plugins/registry.ts";
 
@@ -80,6 +84,16 @@ async function main(): Promise<void> {
     } catch (err: unknown) {
         console.error(
             `[tui plugin] load failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+    }
+
+    // Descriptor contributions (e.g. a task-board panel) register their
+    // built-in renderers once here; a missing endpoint is not fatal.
+    try {
+        registerPluginContributions(await getPluginContributions());
+    } catch (err: unknown) {
+        console.error(
+            `[tui plugin] contributions load failed: ${err instanceof Error ? err.message : String(err)}`,
         );
     }
 

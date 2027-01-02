@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -6,11 +6,14 @@ import { createElement } from "react";
 
 import { LaunchScreen } from "../components/screens/LaunchScreen.tsx";
 import { AppProvider } from "../context/app.tsx";
+import { darkTheme } from "../themes/index.ts";
 import {
     disposeTuiPlugins,
     getSlot,
+    listPanelSlots,
     registerDisposer,
     registerSlot,
+    renderPanelSlots,
     resetTuiHost,
 } from "./registry.ts";
 import { loadTuiPlugins } from "./loader.ts";
@@ -221,6 +224,104 @@ test("disposeTuiPlugins runs onDispose callbacks once", async () => {
     expect(
         (globalThis as Record<string, unknown>).__tuiPluginOptions,
     ).toBe(1);
+});
+
+test("panel slots stack many contributions ordered by (order, plugin id)", () => {
+    registerSlot("sidebar-panel", () => null, {
+        pluginId: "zeta",
+        id: "z",
+        order: 0,
+    });
+    registerSlot("sidebar-panel", () => null, {
+        pluginId: "alpha",
+        id: "a",
+        order: 0,
+    });
+    registerSlot("composer-above", () => null, {
+        pluginId: "beta",
+        id: "b-first",
+        order: -1,
+    });
+    registerSlot("sidebar-panel", () => null, {
+        pluginId: "beta",
+        id: "b",
+        order: -1,
+    });
+
+    expect(listPanelSlots("sidebar-panel").map((e) => e.id)).toEqual([
+        "b",
+        "a",
+        "z",
+    ]);
+    // Slots are independent: the composer-above entry stays out of the sidebar.
+    expect(listPanelSlots("composer-above").map((e) => e.id)).toEqual([
+        "b-first",
+    ]);
+});
+
+test("a duplicate panel id disables the later registration and logs it", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const first = () => null;
+    const unregisterFirst = registerSlot("sidebar-panel", first, {
+        pluginId: "p.one",
+        id: "board",
+    });
+    const unregisterSecond = registerSlot("sidebar-panel", () => null, {
+        pluginId: "p.two",
+        id: "board",
+    });
+
+    expect(listPanelSlots("sidebar-panel")).toHaveLength(1);
+    expect(listPanelSlots("sidebar-panel")[0]?.renderer).toBe(first);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain("duplicate");
+    expect(String(warn.mock.calls[0]?.[0])).toContain("board");
+    warn.mockRestore();
+
+    // The disabled registration cannot unregister the winner.
+    unregisterSecond();
+    expect(listPanelSlots("sidebar-panel")).toHaveLength(1);
+    unregisterFirst();
+    expect(listPanelSlots("sidebar-panel")).toEqual([]);
+});
+
+test("panel unregister removes only its own contribution", () => {
+    const unregister = registerSlot("composer-above", () => null, {
+        pluginId: "p.one",
+        id: "one",
+    });
+    registerSlot("composer-above", () => null, {
+        pluginId: "p.two",
+        id: "two",
+    });
+
+    unregister();
+
+    expect(listPanelSlots("composer-above").map((e) => e.id)).toEqual(["two"]);
+});
+
+test("renderPanelSlots isolates a throwing renderer", () => {
+    registerSlot(
+        "sidebar-panel",
+        () => {
+            throw new Error("kaboom");
+        },
+        { pluginId: "p.bad", id: "bad" },
+    );
+    registerSlot("sidebar-panel", () => "ok", {
+        pluginId: "p.good",
+        id: "good",
+    });
+    const error = spyOn(console, "error").mockImplementation(() => {});
+
+    const nodes = renderPanelSlots("sidebar-panel", {
+        theme: darkTheme,
+        sessionId: "s1",
+    });
+
+    expect(nodes).toHaveLength(1);
+    expect(error).toHaveBeenCalledTimes(1);
+    error.mockRestore();
 });
 
 test("resetTuiHost clears slots and runs disposers", () => {
